@@ -19,10 +19,31 @@ struct k_work_delayable {
 };
 
 #define K_MSEC(ms) (ms)
+#define K_FOREVER (-1)
+
+struct k_mutex {
+    int lock_count;
+};
+
+#define K_MUTEX_DEFINE(name) struct k_mutex name = {0}
+
+static inline int k_mutex_lock(struct k_mutex *mutex, int timeout) {
+    (void)timeout;
+    mutex->lock_count++;
+    return 0;
+}
+
+static inline int k_mutex_unlock(struct k_mutex *mutex) {
+    if (mutex->lock_count > 0) {
+        mutex->lock_count--;
+    }
+    return 0;
+}
 
 /* Implemented in mock_runtime.c — they register/cancel into the mock timer table. */
 void k_work_init_delayable(struct k_work_delayable *w, k_work_handler_t h);
 int  k_work_schedule(struct k_work_delayable *w, int delay);
+int  k_work_reschedule(struct k_work_delayable *w, int delay);
 int  k_work_cancel_delayable(struct k_work_delayable *w);
 int64_t k_uptime_get(void);
 
@@ -36,4 +57,3 @@ int64_t k_uptime_get(void);
 #define DT_PROP(node, prop)               0
 #define DT_NODE_HAS_PROP(node, prop)      0
 #define DT_FOREACH_PROP_ELEM(node, prop, fn)
-

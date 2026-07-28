@@ -408,6 +408,21 @@ static void test_overlap_promote_newest_on_active_release(void) {
     TEST_END();
 }
 
+static void test_overlap_same_side_positions_are_independent(void) {
+    TEST_BEGIN("overlap: two physical thumbs on the same side remain independent");
+    uint32_t kana[CHORDIS_KANA_SLOTS] = {
+        KANA_SI, KANA_KA, KANA_NONE, KANA_NONE, KANA_NONE
+    };
+
+    press_thumb(CHORDIS_SHIFT_0, 30, 0);
+    press_thumb(CHORDIS_SHIFT_0, 31, 10);
+    release_thumb(CHORDIS_SHIFT_0, 30, 20);
+    press_kana(kana, 10, 30);
+    expect_romaji("ka");
+    release_thumb(CHORDIS_SHIFT_0, 31, 40);
+    TEST_END();
+}
+
 /*
  * Multi-thumb overlap: non-active thumb release does not stop the
  * tap-on-final-release semantic. A then B pressed, B released first (non-
@@ -1527,7 +1542,8 @@ static void test_holdtap_prior_combo_marker_key_release_unblocks_hold(void) {
     CHECK(!chordis_is_hold_active(), "hold should still be inactive before tapping_term");
 
     CHECK(mock_fire_pending_timer(), "char_timeout fires");
-    CHECK(mock_fire_pending_timer(), "tapping_term fires and should promote");
+    CHECK(mock_fire_pending_timer(), "early tapping_term firing is deadline-guarded");
+    CHECK(mock_fire_pending_timer(), "rescheduled tapping_term fires and should promote");
     CHECK(chordis_is_hold_active(), "hold should activate after prior combo key release");
 
     release_char(10, 260);
@@ -1700,6 +1716,30 @@ static void test_holdtap_flush_releases_hold(void) {
     release_char(10, 400);
     CHECK(mock_event_count == 2, "no extra events on late release, got %d",
           mock_event_count);
+    TEST_END();
+}
+
+static void test_flush_cancels_reused_tracker_timer(void) {
+    TEST_BEGIN("regression: flush cancels timers before tracker reuse");
+    uint32_t kana[CHORDIS_KANA_SLOTS] = {
+        KANA_KA, KANA_NONE, KANA_NONE, KANA_NONE, KANA_NONE
+    };
+
+    chordis_on_char_pressed(kana,
+        (struct zmk_behavior_binding_event){ .position = 10, .timestamp = 0 },
+        &hold_lshft_200);
+    mock_advance_time(50);
+    chordis_engine_flush(50);
+    mock_reset();
+
+    chordis_on_char_pressed(kana,
+        (struct zmk_behavior_binding_event){ .position = 10, .timestamp = 60 },
+        &hold_lshft_200);
+    mock_advance_time(259);
+    CHECK(!chordis_is_hold_active(), "reused tracker must not inherit the old deadline");
+    mock_advance_time(260);
+    CHECK(chordis_is_hold_active(), "new tracker resolves only at its own deadline");
+    release_char(10, 270);
     TEST_END();
 }
 
@@ -2067,6 +2107,7 @@ int main(int argc, char **argv) {
     test_thumb_release_after_use();
     test_non_active_thumb_release_preserves_active_thumb();
     test_overlap_promote_newest_on_active_release();
+    test_overlap_same_side_positions_are_independent();
     test_overlap_tap_on_last_release();
     test_overlap_promotion_inherits_used_state();
     test_buffered_char_thumb_wait_stable_across_promotion();
@@ -2119,6 +2160,7 @@ int main(int argc, char **argv) {
     test_holdtap_hrkp_combo_partner_not_allowed();
     test_holdtap_hrkp_order_latching();
     test_holdtap_flush_releases_hold();
+    test_flush_cancels_reused_tracker_timer();
     test_holdtap_hold_invisible_to_combo_iter();
     test_holdtap_plain_partner_flush_on_promotion();
     test_holdtap_option_a_both_tap();

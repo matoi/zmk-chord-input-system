@@ -13,6 +13,7 @@
 #include <zephyr/device.h>
 #include <drivers/behavior.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/sys/util.h>
 
 #include <zmk/behavior.h>
 #include <zmk/hid.h>
@@ -53,9 +54,10 @@ enum passthrough_mode {
     PT_DIRECT,      /* we sent the keycode directly, we handle release */
 };
 
-#define MAX_POSITIONS 128
-static uint8_t passthrough_state[MAX_POSITIONS];
-static uint32_t passthrough_keycode[MAX_POSITIONS]; /* only valid when PT_DIRECT */
+#include <zmk/matrix.h>
+
+static uint8_t passthrough_state[ZMK_KEYMAP_LEN];
+static uint32_t passthrough_keycode[ZMK_KEYMAP_LEN]; /* only valid when PT_DIRECT */
 
 struct behavior_cdis_config {
     uint32_t kana[CHORDIS_KANA_SLOTS]; /* [unshifted, shift0, shift1, ...] */
@@ -71,6 +73,10 @@ struct behavior_cdis_config {
 static int cdis_binding_pressed(struct zmk_behavior_binding *binding,
                                   struct zmk_behavior_binding_event event) {
     uint32_t pos = event.position;
+    if (pos >= ARRAY_SIZE(passthrough_state)) {
+        LOG_ERR("position %u is outside the physical keymap", pos);
+        return ZMK_BEHAVIOR_OPAQUE;
+    }
 
     /* Passthrough triggers:
      *   1. external modifier held (existing shortcut path)
@@ -88,25 +94,19 @@ static int cdis_binding_pressed(struct zmk_behavior_binding *binding,
                     zmk_hid_get_explicit_mods(), binding->param1, pos);
             raise_zmk_keycode_state_changed_from_encoded(
                 binding->param1, true, event.timestamp);
-            if (pos < MAX_POSITIONS) {
-                passthrough_state[pos] = PT_DIRECT;
-                passthrough_keycode[pos] = binding->param1;
-            }
+            passthrough_state[pos] = PT_DIRECT;
+            passthrough_keycode[pos] = binding->param1;
             return ZMK_BEHAVIOR_OPAQUE;
         }
 
         /* Called from keymap — let layer walk fall through to base layer */
         LOG_DBG("modifier active (0x%02x), transparent pos=%d",
                 zmk_hid_get_explicit_mods(), pos);
-        if (pos < MAX_POSITIONS) {
-            passthrough_state[pos] = PT_TRANSPARENT;
-        }
+        passthrough_state[pos] = PT_TRANSPARENT;
         return ZMK_BEHAVIOR_TRANSPARENT;
     }
 
-    if (pos < MAX_POSITIONS) {
-        passthrough_state[pos] = PT_NONE;
-    }
+    passthrough_state[pos] = PT_NONE;
 
     const struct device *dev = zmk_behavior_get_binding(binding->behavior_dev);
     const struct behavior_cdis_config *cfg = dev->config;
@@ -130,11 +130,13 @@ static int cdis_binding_pressed(struct zmk_behavior_binding *binding,
 static int cdis_binding_released(struct zmk_behavior_binding *binding,
                                    struct zmk_behavior_binding_event event) {
     uint32_t pos = event.position;
-    enum passthrough_mode mode = (pos < MAX_POSITIONS) ? passthrough_state[pos] : PT_NONE;
-
-    if (pos < MAX_POSITIONS) {
-        passthrough_state[pos] = PT_NONE;
+    if (pos >= ARRAY_SIZE(passthrough_state)) {
+        LOG_ERR("position %u is outside the physical keymap", pos);
+        return ZMK_BEHAVIOR_OPAQUE;
     }
+    enum passthrough_mode mode = passthrough_state[pos];
+
+    passthrough_state[pos] = PT_NONE;
 
     switch (mode) {
     case PT_TRANSPARENT:
@@ -176,6 +178,11 @@ static const struct behavior_driver_api behavior_cdis_driver_api = {
         (DT_INST_PROP(n, hold_param)), (0))
 
 #define NC_INST(n)                                                                                 \
+    BUILD_ASSERT(DT_INST_PROP_LEN(n, kana) >= 3 && DT_INST_PROP_LEN(n, kana) <= 5,                \
+                 "chord-input kana must contain between 3 and 5 entries");                        \
+    BUILD_ASSERT(!DT_INST_NODE_HAS_PROP(n, hold_behavior) ||                                      \
+                     DT_INST_NODE_HAS_PROP(n, hold_param),                                         \
+                 "hold-param is required when hold-behavior is set");                             \
     static const struct behavior_cdis_config behavior_cdis_config_##n = {                       \
         .kana = { _NC_KANA_PAD_1(n, 0), _NC_KANA_PAD_1(n, 1), _NC_KANA_PAD_1(n, 2),             \
                   _NC_KANA_PAD_1(n, 3), _NC_KANA_PAD_1(n, 4) },                                   \

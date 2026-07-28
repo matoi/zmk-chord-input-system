@@ -11,6 +11,7 @@
 #include <zephyr/device.h>
 #include <zephyr/init.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/sys/util.h>
 
 #include <zmk-chordis/chordis_engine.h>
 #include <zmk-chordis/keys.h>
@@ -18,6 +19,11 @@
 LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 
 #define DT_DRV_COMPAT zmk_chord_input_char_combo
+
+BUILD_ASSERT(DT_NUM_INST_STATUS_OKAY(DT_DRV_COMPAT) <=
+                 CONFIG_ZMK_CHORDIS_MAX_CHAR_COMBOS,
+             "CONFIG_ZMK_CHORDIS_MAX_CHAR_COMBOS is smaller than the "
+             "number of enabled zmk,chord-input-char-combo nodes");
 
 #define REGISTER_COMBO(n)                                             \
     chordis_register_char_combo(                                       \

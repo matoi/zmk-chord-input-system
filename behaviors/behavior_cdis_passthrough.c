@@ -31,10 +31,12 @@
 #include <zephyr/device.h>
 #include <drivers/behavior.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/sys/util.h>
 
 #include <zmk/behavior.h>
 #include <zmk/hid.h>
 #include <zmk/keymap.h>
+#include <zmk/matrix.h>
 #include <dt-bindings/zmk/keys.h>
 #include <dt-bindings/zmk/modifiers.h>
 #include <zmk-chordis/caps_word_detect.h>
@@ -56,20 +58,21 @@ enum pt_mode {
     PT_TRANSPARENT, /* returned TRANSPARENT, base layer handles it */
 };
 
-#define MAX_POSITIONS 128
-static uint8_t pt_state[MAX_POSITIONS];
+static uint8_t pt_state[ZMK_KEYMAP_LEN];
 
 static int cdis_pt_binding_pressed(struct zmk_behavior_binding *binding,
                                      struct zmk_behavior_binding_event event) {
     uint32_t pos = event.position;
+    if (pos >= ARRAY_SIZE(pt_state)) {
+        LOG_ERR("position %u is outside the physical keymap", pos);
+        return ZMK_BEHAVIOR_OPAQUE;
+    }
 
     if (chordis_is_passthrough_behavior_active() ||
         (zmk_hid_get_explicit_mods() & ANY_MODS)) {
         LOG_DBG("passthrough: modifier active (0x%02x), transparent pos=%d",
                 zmk_hid_get_explicit_mods(), pos);
-        if (pos < MAX_POSITIONS) {
-            pt_state[pos] = PT_TRANSPARENT;
-        }
+        pt_state[pos] = PT_TRANSPARENT;
         return ZMK_BEHAVIOR_TRANSPARENT;
     }
 
@@ -79,9 +82,7 @@ static int cdis_pt_binding_pressed(struct zmk_behavior_binding *binding,
     LOG_DBG("passthrough: invoking inner binding %s pos=%d",
             cfg->binding.behavior_dev, pos);
 
-    if (pos < MAX_POSITIONS) {
-        pt_state[pos] = PT_NORMAL;
-    }
+    pt_state[pos] = PT_NORMAL;
 
     return zmk_behavior_invoke_binding(&cfg->binding, event, true);
 }
@@ -89,11 +90,13 @@ static int cdis_pt_binding_pressed(struct zmk_behavior_binding *binding,
 static int cdis_pt_binding_released(struct zmk_behavior_binding *binding,
                                       struct zmk_behavior_binding_event event) {
     uint32_t pos = event.position;
-    enum pt_mode mode = (pos < MAX_POSITIONS) ? pt_state[pos] : PT_NORMAL;
-
-    if (pos < MAX_POSITIONS) {
-        pt_state[pos] = PT_NORMAL;
+    if (pos >= ARRAY_SIZE(pt_state)) {
+        LOG_ERR("position %u is outside the physical keymap", pos);
+        return ZMK_BEHAVIOR_OPAQUE;
     }
+    enum pt_mode mode = pt_state[pos];
+
+    pt_state[pos] = PT_NORMAL;
 
     if (mode == PT_TRANSPARENT) {
         LOG_DBG("passthrough: transparent release pos=%d", pos);

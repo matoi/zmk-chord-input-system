@@ -167,7 +167,7 @@ void chordis_clear_active_layer(void);
  * Set via Kconfig CONFIG_ZMK_CHORDIS_MAX_CHAR_COMBOS.
  */
 #ifndef CONFIG_ZMK_CHORDIS_MAX_CHAR_COMBOS
-#define CONFIG_ZMK_CHORDIS_MAX_CHAR_COMBOS 64
+#define CONFIG_ZMK_CHORDIS_MAX_CHAR_COMBOS 128
 #endif
 
 /**

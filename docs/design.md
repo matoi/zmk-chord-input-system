@@ -453,9 +453,9 @@ NICOLA 規格書 第5章に基づく同時打鍵判定アルゴリズム。実�
 
 規格書の状態遷移図では THUMB_WAIT（親指バッファ中、文字キー待ち）が独立状態として存在するが、実装上 THUMB_WAIT と THUMB_HELD は文字キー到着時の動作が同一（シフトかな出力）であり、タイムアウト後は THUMB_HELD に遷移するだけで何も出力しない。
 
-**親指キーは物理的に押し続けている限り常にシフトとして機能すべき**であり、タイムアウトで出力を確定する必要がない。従って THUMB_WAIT は不要であり、親指キー押下で直接 THUMB_HELD に遷移する。タイマーは **CHAR_WAIT でのみ** 使用する。
+**親指キーは物理的に押し続けている限り常にシフトとして機能すべき**であり、タイムアウトで出力を確定する必要がない。従って THUMB_WAIT は不要であり、親指キー押下で直接 THUMB_HELD に遷移する。タイマーは文字判定、hold-tap、hold-commit、および THUMB_HELD watchdog に使用する。
 
-### States (4-state)
+### States (5-state)
 
 ```
 IDLE ──(char key)──→ CHAR_WAIT ──(timeout)──→ output unshifted kana → IDLE
@@ -486,7 +486,7 @@ IDLE ──(char key)──→ CHAR_WAIT ──(timeout)──→ output unshift
 
 The engine tracks three distinct thumb-related pieces of state:
 
-- **Physical held set** (`thumb_slots[SHIFT_0..SHIFT_3]`): every thumb/shift key that is physically down, with per-side press timestamp, tap binding, and position. Multiple thumbs may be held simultaneously; this tracking is independent of the state machine.
+- **Physical held set** (`thumb_slots[]`): every physical thumb key that is down, keyed by position and carrying its side, press timestamp, tap binding, and position. Multiple physical thumbs configured with the same side remain independent.
 - **Logical active thumb** (`active_thumb`): the single shift source used for *new* input. When the active thumb is released while another remains held, it is promoted to the **newest still-held thumb** (by press timestamp), and `thumb_tap_binding`/`thumb_position` are refreshed from the promoted slot. The watchdog re-entry path applies the same rule.
 - **Buffered thumb context** (`buffered_thumb_side`): the shift source frozen at entry to `CHAR_THUMB_WAIT` / `THUMB_CHAR_WAIT`. All shifted output and shifted-combo lookups that resolve these buffered interactions use this frozen side — promotion never retroactively changes the combo interpretation of an already-buffered interaction. The field is cleared when the buffered interaction resolves.
 
@@ -660,7 +660,7 @@ if (t1 <= t2) {
 
 ### 親指-文字-親指 の振り分け（規格書 5.4.2 末尾）
 
-規格書は「親指キーa ON → 文字キー ON → 親指キーb ON」のケースも適切に振り分ける必要があると規定している。THUMB_WAIT 中に文字キーが来た後、さらに短い間隔で別の親指キーが来る場合:
+規格書は「親指キーa ON → 文字キー ON → 親指キーb ON」のケースも振り分け対象としている。ただし現在の実装は prefix 型（親指先行）の文字を低遅延で確定するため、2つ目の親指は物理的な held set にだけ記録し、次の式による再振り分けは行わない:
 
 ```c
 // 親指a ON (t=0) → 文字c ON (t=t1) → 親指b ON (t=t1+t2)
@@ -675,7 +675,7 @@ if (t1 <= t2) {
 }
 ```
 
-注: 実用上このパターンの発生頻度は低い（両親指を交互に素早く打つケース）が、規格準拠のため実装する。
+したがって、この限定ケースは規格との差分である。通常の文字-親指-文字の振り分けと、同側を含む複数親指の押下・昇格はサポートする。
 
 ### 逐次打鍵との識別（規格書 5.5.2）
 
@@ -1468,7 +1468,13 @@ char_released による確定は combo candidate に限定:
 | 半濁音 | 5 | HANDAKUTEN+HA→PA |
 | 濁音拗音 | 12 | DAKUTEN+SYO→ZYO, DAKUTEN+KYA→GYA |
 | 半濁音拗音 | 3 | HANDAKUTEN+HYA→PYA |
-| **合計** | **74** | CONFIG_ZMK_CHORDIS_MAX_CHAR_COMBOS = 80 |
+| 小書き等 | 11 | KOGAKI+YO→XYO など |
+| **合計** | **85** | CONFIG_ZMK_CHORDIS_MAX_CHAR_COMBOS = 128 |
+
+既定値 128 は現行プリセットに 43 エントリの余裕を持たせる。80 から 128
+への増加分は、1エントリ12バイトの実装では RAM 576バイトである。実際の
+有効ノード数が設定値を超える場合はビルド時 assertion で失敗し、黙って
+末尾のコンボを捨てない。
 
 ### 設計原則
 

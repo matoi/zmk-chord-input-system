@@ -10,8 +10,22 @@ config ZMK_BEHAVIOR_CHORDIS_PASSTHROUGH_WORD
 
 config ZMK_CHORDIS_MAX_CHAR_COMBOS
     int "Maximum number of character-character combos"
-    default 80
+    default 128
+    range 1 512
     help
       Maximum number of character-character combo entries
       (e.g. き+や → きゃ for naginata-style yōon input).
       Each entry takes 12 bytes of RAM.
+
+config ZMK_CHORDIS_MAX_TRACKERS
+    int "Maximum number of simultaneously tracked character/thumb keys"
+    default 10
+    range 2 32
+    help
+      Sizes the logical and physical key tracker tables. Increase this only
+      for layouts that can report more than ten relevant keys simultaneously.
+
+config ZMK_BEHAVIOR_CHORDIS_PASSTHROUGH
+    bool
+    default y
+    depends on DT_HAS_ZMK_BEHAVIOR_CHORD_INPUT_PASSTHROUGH_ENABLED

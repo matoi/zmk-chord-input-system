@@ -9,7 +9,7 @@
 #   make clean
 
 CC      ?= cc
-CFLAGS  ?= -std=c11 -Wall -Wextra -Wno-unused-parameter -g -O0
+CFLAGS  ?= -std=c11 -Wall -Wextra -Wno-unused-parameter -g -O0 -DCHORDIS_HOST_TEST
 ROOT    := ../..
 
 INCLUDES := \

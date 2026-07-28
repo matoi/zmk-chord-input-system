@@ -177,6 +177,21 @@ void k_work_init_delayable(struct k_work_delayable *w, k_work_handler_t h) {
 int k_work_schedule(struct k_work_delayable *w, int delay) {
     int idx = find_or_alloc_slot(w);
     if (idx < 0) return -1;
+    /* Match Zephyr: scheduling an already-pending delayable item is a no-op. */
+    if (mock_timers[idx].active) {
+        return 0;
+    }
+    mock_timers[idx].active   = true;
+    mock_timers[idx].delay_ms = delay;
+    mock_timers[idx].due_at_ms = mock_now_ms + delay;
+    w->scheduled = true;
+    w->delay_ms  = delay;
+    return 0;
+}
+
+int k_work_reschedule(struct k_work_delayable *w, int delay) {
+    int idx = find_or_alloc_slot(w);
+    if (idx < 0) return -1;
     mock_timers[idx].active   = true;
     mock_timers[idx].delay_ms = delay;
     mock_timers[idx].due_at_ms = mock_now_ms + delay;

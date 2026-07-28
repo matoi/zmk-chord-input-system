@@ -51,17 +51,25 @@ static int cdis_toggle_binding_pressed(struct zmk_behavior_binding *binding,
     int ret;
     if (cfg->action == NICOLA_TOGGLE_ON) {
         ret = zmk_keymap_layer_activate(layer);
-        chordis_set_active_layer(layer);
+        if (ret >= 0) {
+            chordis_set_active_layer(layer);
+        }
     } else {
-        chordis_clear_active_layer();
         ret = zmk_keymap_layer_deactivate(layer);
+        if (ret >= 0) {
+            chordis_clear_active_layer();
+        }
     }
     LOG_DBG("layer %s layer=%d ret=%d", cfg->action == NICOLA_TOGGLE_ON ? "activate" : "deactivate",
             layer, ret);
 
-    /* Send IME switch keycode (LANG1 or LANG2) */
-    raise_zmk_keycode_state_changed_from_encoded(cfg->ime_keycode, true, event.timestamp);
-    raise_zmk_keycode_state_changed_from_encoded(cfg->ime_keycode, false, event.timestamp);
+    /* Keep layer state and the host IME in sync if layer mutation fails. */
+    if (ret >= 0) {
+        raise_zmk_keycode_state_changed_from_encoded(cfg->ime_keycode, true, event.timestamp);
+        raise_zmk_keycode_state_changed_from_encoded(cfg->ime_keycode, false, event.timestamp);
+    } else {
+        LOG_ERR("layer mutation failed: layer=%d ret=%d", layer, ret);
+    }
 
     return ZMK_BEHAVIOR_OPAQUE;
 }
