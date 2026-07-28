@@ -12,18 +12,21 @@ properties:
     description: |
       Simultaneous key press detection window in milliseconds.
       NICOLA spec recommends 50-200ms, with 100ms as the typical default.
+      Valid range: 1-60000.
   sequential-threshold:
     type: int
     default: 2
     description: |
       Coefficient n for sequential typing detection (spec 5.5.2).
       If t1 > t2 * n, the input is judged as sequential (not simultaneous).
+      Valid range: 1-1000.
   sequential-min-overlap-ms:
     type: int
     default: 20
     description: |
       Minimum overlap time (t2) in ms. If t2 is below this threshold,
       the input is always judged as sequential regardless of t1.
+      Valid range: 0-60000.
   default-tapping-term-ms:
     type: int
     default: 200
@@ -31,7 +34,7 @@ properties:
       Global default for hold-tap tapping-term-ms. Applied when a
       character behavior has hold-behavior set but leaves tapping-term-ms
       at the inherit sentinel (0). Lets multi-key home-row-mod setups
-      tune all keys at once.
+      tune all keys at once. Valid range: 1-60000.
   default-quick-tap-ms:
     type: int
     default: 0
@@ -40,7 +43,7 @@ properties:
       window). Applied when a character behavior has hold-behavior set
       but leaves quick-tap-ms at the inherit sentinel (0). To explicitly
       disable per key while a non-zero global is configured, set the
-      per-key value to 1.
+      per-key value to 1. Valid range: 0-60000.
   default-require-prior-idle-ms:
     type: int
     default: 0
@@ -48,7 +51,7 @@ properties:
       Global default for hold-tap require-prior-idle-ms. Applied when a
       character behavior has hold-behavior set but leaves
       require-prior-idle-ms at the inherit sentinel (0). The default 0
-      keeps the feature opt-in (legacy behavior).
+      keeps the feature opt-in (legacy behavior). Valid range: 0-60000.
   hold-after-partner-release-ms:
     type: int
     default: 30
@@ -60,7 +63,7 @@ properties:
       via the base layer. This never makes HOLD commit earlier than
       tapping-term-ms. Keep this much smaller than tapping-term-ms; it
       absorbs release-order jitter rather than defining the primary
-      hold/tap threshold.
+      hold/tap threshold. Valid range: 0-60000.
   auto-off-keys:
     type: array
     description: |

@@ -201,6 +201,9 @@ some_layer {
 非継続キーで終了するときは、先に `LANG1` でかな入力へ復帰してから、その
 非継続キーをホストへ送る。
 
+複数 instance を定義しても active なのは常に1つだけ。別 instance を押すと、
+`LANG1` を挟まずに新しい設定へ排他的に切り替わる。
+
 ## Auto-Off
 
 特定の modifier+key 組み合わせで自動的に chord input layer を抜けたい場合は、`&cdis_config` に `auto-off-keys` を設定する。
@@ -262,6 +265,12 @@ Hold-Tap のタイミング系プロパティは `&cdis_config` にグローバ�
 3. ビルトインの fallback（`default-tapping-term-ms = 200`, `default-quick-tap-ms = 0`, `default-require-prior-idle-ms = 0`, `hold-after-partner-release-ms = 30`）
 
 `hold-after-partner-release-ms` は、plain combo partner が離されてから HT 未確定キーが combo へ転ぶ短い猶予時間（ms）。HOLD 確定を `tapping-term-ms` より早めることはない。partner release が `tapping-term-ms` 境界付近で起きた場合、結果として HOLD 確定が tapping term を少し越えることがある。これは release 順序の揺れを吸収して意図しない modifier 発火を避けるためのものなので、`tapping-term-ms` よりかなり小さく設定する。
+
+timing 設定は絶対的な安全範囲だけをビルド時に検証し、値同士の大小関係は
+強制しない。有効範囲は `timeout-ms` 1–60000、
+`sequential-threshold` 1–1000、`sequential-min-overlap-ms` 0–60000、
+`default-tapping-term-ms` 1–60000、その他のグローバル timing 0–60000、
+per-key timing 0–60000（0 は inherit）。
 
 HT ごとの HOLD 確定 deadline は次の遅い方になる。
 

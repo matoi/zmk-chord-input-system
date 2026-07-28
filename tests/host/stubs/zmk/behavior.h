@@ -14,6 +14,7 @@ struct zmk_behavior_binding {
 };
 
 struct zmk_behavior_binding_event {
+    uint32_t layer;
     uint32_t position;
     int64_t  timestamp;
 };

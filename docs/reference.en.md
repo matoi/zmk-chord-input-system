@@ -201,6 +201,9 @@ Typical configuration:
 When a non-continuation key ends the mode, `LANG1` restores kana input before
 that terminating key is sent to the host.
 
+Only one instance can be active. Pressing another instance switches
+exclusively to its configuration without sending `LANG1` between them.
+
 ## Auto-Off
 
 Use `auto-off-keys` on `&cdis_config` to leave the chord input layer automatically when certain modifier-key combinations are pressed.
@@ -264,6 +267,13 @@ Resolution order (per knob):
 3. Built-in fallback (`default-tapping-term-ms = 200`, `default-quick-tap-ms = 0`, `default-require-prior-idle-ms = 0`, `hold-after-partner-release-ms = 30`).
 
 `hold-after-partner-release-ms` is a short grace period after a plain combo partner is released during which an HT-undecided peer can still flip the press to a combo. It never makes HOLD commit earlier than `tapping-term-ms`. If the partner release happens near the `tapping-term-ms` boundary, this can delay HOLD slightly beyond the tapping term. Keep it much smaller than `tapping-term-ms`; it is meant to absorb release-order jitter and avoid unintended modifier activation, not to define the primary hold/tap threshold.
+
+Timing values are checked at build time only against absolute safety bounds;
+no ordering relationship between settings is enforced. Valid ranges are
+`timeout-ms` 1–60000, `sequential-threshold` 1–1000,
+`sequential-min-overlap-ms` 0–60000, `default-tapping-term-ms` 1–60000,
+all other global timing values 0–60000, and all per-key timing values
+0–60000 (where 0 means inherit).
 
 For each HT, the HOLD commit deadline is:
 

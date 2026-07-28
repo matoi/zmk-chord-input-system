@@ -248,6 +248,9 @@ modifier passthrough は chord-input の通常機能。Ctrl、Shift、Alt、GUI�
 
 プリセットが `&cdis_pt_word` を提供している場合、そのキーを押すことで、chord-input layer を完全には抜けずに一時的に ASCII passthrough へ切り替えられる。短い英単語や識別子を入れたいときに便利。
 
+`passthrough-word` を複数定義しても active になるのは常に1つだけ。別 instance を
+押すと、IME をかなへ戻さずに新しい instance へ排他的に切り替わる。
+
 ただし、この挙動は host IME が設定された IME 切替キーコードに期待通り反応することを前提にしている。現在のプリセットでは、通常 `LANG2` / `japanese_eisuu` で有効化し、`LANG1` / `japanese_kana` で復帰する。OS、IME、keyboard 設定によっては、期待通りに切り替わらない場合がある。
 
 ```dts

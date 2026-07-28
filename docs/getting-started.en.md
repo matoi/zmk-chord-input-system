@@ -242,6 +242,10 @@ In practice, this helps in two common situations:
 
 If your preset provides `&cdis_pt_word`, you can place it on a key to temporarily switch from kana input to ASCII passthrough for a word or short run of text. This is useful when you want to type Latin text without leaving the chord-input layer completely.
 
+If several passthrough-word instances are defined, only one can be active.
+Pressing another instance switches exclusively to it without first restoring
+the IME to kana mode.
+
 This behavior depends on the host IME reacting as expected to the configured IME switch keycodes. In the current presets, that typically means `LANG2` / `japanese_eisuu` on activation and `LANG1` / `japanese_kana` on restore. Depending on the OS, IME, and keyboard settings, temporary ASCII mode may not behave exactly as intended or may not switch modes at all.
 
 ```dts

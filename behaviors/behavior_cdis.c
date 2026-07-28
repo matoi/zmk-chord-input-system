@@ -173,12 +173,21 @@ static const struct behavior_driver_api behavior_cdis_driver_api = {
     COND_CODE_1(DT_INST_NODE_HAS_PROP(n, hold_param), \
         (DT_INST_PROP(n, hold_param)), (0))
 
+#define _NC_ASSERT_TIMING_RANGE(n, prop)                                                          \
+    BUILD_ASSERT(DT_INST_PROP_OR(n, prop, 0) >= 0 &&                                             \
+                     DT_INST_PROP_OR(n, prop, 0) <= 60000,                                       \
+                 #prop " must be in the range 0-60000")
+
 #define NC_INST(n)                                                                                 \
     BUILD_ASSERT(DT_INST_PROP_LEN(n, kana) >= 3 && DT_INST_PROP_LEN(n, kana) <= 5,                \
                  "chord-input kana must contain between 3 and 5 entries");                        \
     BUILD_ASSERT(!DT_INST_NODE_HAS_PROP(n, hold_behavior) ||                                      \
                      DT_INST_NODE_HAS_PROP(n, hold_param),                                         \
                  "hold-param is required when hold-behavior is set");                             \
+    _NC_ASSERT_TIMING_RANGE(n, tapping_term_ms);                                                   \
+    _NC_ASSERT_TIMING_RANGE(n, quick_tap_ms);                                                      \
+    _NC_ASSERT_TIMING_RANGE(n, require_prior_idle_ms);                                             \
+    _NC_ASSERT_TIMING_RANGE(n, hold_after_partner_release_ms);                                     \
     static const struct behavior_cdis_config behavior_cdis_config_##n = {                       \
         .kana = { _NC_KANA_PAD_1(n, 0), _NC_KANA_PAD_1(n, 1), _NC_KANA_PAD_1(n, 2),             \
                   _NC_KANA_PAD_1(n, 3), _NC_KANA_PAD_1(n, 4) },                                   \

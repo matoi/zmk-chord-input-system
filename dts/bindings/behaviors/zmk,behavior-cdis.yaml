@@ -34,7 +34,7 @@ properties:
       when hold-behavior is set. The default value 0 is an inherit
       sentinel: the engine substitutes &cdis_config's
       default-tapping-term-ms (built-in fallback 200 ms). Set explicitly
-      to override per key.
+      to override per key. Valid range: 0-60000.
   quick-tap-ms:
     type: int
     default: 0
@@ -44,7 +44,7 @@ properties:
       value 0 is an inherit sentinel: the engine substitutes
       &cdis_config's default-quick-tap-ms (built-in fallback 0 = feature
       off). To explicitly disable per key while a non-zero global is
-      configured, set the per-key value to 1.
+      configured, set the per-key value to 1. Valid range: 0-60000.
   require-prior-idle-ms:
     type: int
     default: 0
@@ -56,7 +56,7 @@ properties:
       sentinel: the engine substitutes &cdis_config's
       default-require-prior-idle-ms (built-in fallback 0 = feature off).
       To explicitly disable per key while a non-zero global is
-      configured, set the per-key value to 1.
+      configured, set the per-key value to 1. Valid range: 0-60000.
   hold-after-partner-release-ms:
     type: int
     default: 0
@@ -68,7 +68,7 @@ properties:
       but never makes HOLD commit earlier than tapping-term-ms. Keep it
       much smaller than tapping-term-ms. Default 0 is the inherit sentinel:
       the engine substitutes &cdis_config's hold-after-partner-release-ms
-      (built-in fallback 30 ms).
+      (built-in fallback 30 ms). Valid range: 0-60000.
   hold-required-key-positions:
     type: array
     required: false

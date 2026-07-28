@@ -973,6 +973,45 @@ static void test_holdtap_multi_mod_both_tap(void) {
     TEST_END();
 }
 
+/* A pending combo must retain the identity of its two participants when an
+ * unrelated HT sidecar is also tracked. Releasing the combo HT first resolves
+ * HI+YU and preserves KA for its own later tap. */
+static void test_holdtap_multi_mod_combo_pair_identity(void) {
+    TEST_BEGIN("regression: combo pair identity survives unrelated HT sidecar");
+    press_char_ht(KANA_HI, 10, 0, &hold_lshft_200);
+    press_char_ht(KANA_KA, 11, 5, &hold_lctl_200);
+    press_char(KANA_YU, 12, 10);
+
+    release_char(10, 50);
+    expect_romaji("hyu");
+
+    release_char(11, 60);
+    expect_romaji("hyuka");
+
+    release_char(12, 70);
+    CHECK(!chordis_is_hold_active(), "no hold should remain");
+    TEST_END();
+}
+
+/* A negative hold press result suppresses that HT episode and restores a
+ * usable state instead of advertising a hold which never reached HID. */
+static void test_holdtap_press_failure_recovers(void) {
+    TEST_BEGIN("regression: failed hold press is suppressed and recovers");
+    press_char_ht(KANA_HI, 10, 0, &hold_lshft_200);
+    mock_binding_press_error = -5;
+    mock_advance_time(200);
+    CHECK(mock_event_count == 0, "failed hold press must emit nothing");
+    CHECK(!chordis_is_hold_active(), "failed hold must not become active");
+
+    mock_binding_press_error = 0;
+    release_char(10, 250);
+    press_char(KANA_KA, 11, 300);
+    release_char(11, 320);
+    CHECK(mock_fire_pending_timer(), "normal input should still resolve");
+    expect_romaji("ka");
+    TEST_END();
+}
+
 /*
  * 23. Slice D-1.5: hold-commit with no base-layer binding registered for plain B
  *     should still resolve HT → HOLD without crashing or emitting passthrough.
@@ -2211,6 +2250,8 @@ int main(int argc, char **argv) {
     test_holdtap_combo_partner_ht_first();
     test_holdtap_multi_mod_hold_commit();
     test_holdtap_multi_mod_both_tap();
+    test_holdtap_multi_mod_combo_pair_identity();
+    test_holdtap_press_failure_recovers();
     test_holdtap_hold_commit_no_base_binding();
     test_holdtap_ht_release_hold_commit_recovery();
     test_holdtap_globals_inherit_tapping_term();

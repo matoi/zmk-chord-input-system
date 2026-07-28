@@ -821,6 +821,11 @@ NICOLA モードの入力中に一時的に半角英字を入力する必要が�
 count を acquire/release する。別 translation unit の device data layout は
 参照しない。
 
+**複数 instance**: 同時に active になれるのは1つだけ。別 instance を有効化すると、
+既存 instance は `LANG1` を送らずに inactive となり、新しい instance の設定へ
+排他的に切り替わる。host の単一 IME mode と module の active state が食い違う
+ことを防ぐ。
+
 **`continue-list` / `strict-modifiers` のセマンティクス**: `zmk-shift-word` と互換。`zmk_key_param` による modifier-aware マッチングを使用し、`strict-modifiers` 有効時は explicit modifier が押されている場合に alpha/numeric の built-in continuation をバイパスする。
 
 **IME キーコード**: DTS プロパティ `ime-keycode`（アクティベーション時）と `ime-restore-keycode`（デアクティベーション時）で設定。macOS の標準日本語 IME では、変換保留中に `LANG2`（japanese_eisuu）を1回タップすると英字入力モードに切り替わり、`LANG1`（japanese_kana）でかなモードに復帰する。`= <0>` でタップを無効化できる。
@@ -1124,6 +1129,12 @@ nicola_layer {
 | `sequential-threshold` | int | 2 | 逐次打鍵判定の係数 n（規格書 5.5.2: t1 > t2×n で逐次打鍵）|
 | `sequential-min-overlap-ms` | int | 20 | t2 がこの値以下なら無条件で逐次打鍵と判定（ぶれ対策）|
 
+有効範囲は `timeout-ms` が 1–60000、`sequential-threshold` が 1–1000、
+`sequential-min-overlap-ms` が 0–60000。hold-tap のグローバル
+`default-tapping-term-ms` は 1–60000、それ以外のグローバル timing と
+per-key timing は 0–60000（per-key の 0 は inherit）。これらは絶対範囲だけを
+ビルド時に検証し、設定値同士の大小関係は強制しない。
+
 ### `zmk,behavior-chord-input` プロパティ（文字キー、per-instance）
 
 | Property | Type | Description |
@@ -1156,6 +1167,8 @@ binding-cells: `<layer>` — キーマップからレイヤー番号を指定（
 | `strict-modifiers` | boolean | false | true の場合、explicit modifier 押下時は alpha/numeric も continue-list で判定 |
 
 binding-cells: `<0>` — パラメータなし（例: `&cdis_pt_word`）。トグル動作（再押下で deactivate）。
+複数 instance を定義した場合も active なのは常に1つで、別 instance の activation
+は以前の instance を `LANG1` なしで置き換える。
 
 ### Kconfig
 
@@ -1422,6 +1435,10 @@ NICOLA の同時打鍵判定時間（100ms）をそのまま文字コンボに�
 ### combo_pending: 2キー以上のバッファリング
 
 2つ目のキーが到着して直接コンボが見つかった場合、または `has_potential_chain()` が true（3キーチェーンの可能性がある）の場合、即出力せず `combo_pending` 状態に入る。この間:
+
+`combo_pending` は boolean だけでなく、参加する2つの tracker の identity を
+mask で保持する。別の hold-tap tracker が sidecar として同時に存在しても、
+押下時刻順の先頭2件へ誤って組み替えない。
 
 - **3つ目のキー押下 (char_pressed)**: チェーンコンボを試行。3つのキーの全ペアリング（(1,2)+3, (1,3)+2, (2,3)+1）を中間結果経由で探索する
 - **キーリリース (char_released)**: コンボを即解決（直接コンボがあれば出力、なければ両方を個別出力）。リリース = 「そのキーは参加完了」の意思表示

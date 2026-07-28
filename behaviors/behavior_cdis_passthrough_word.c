@@ -142,6 +142,14 @@ static bool pt_word_should_continue(const struct behavior_cdis_pt_word_config *c
     return key_list_contains(cfg->continue_keys, ev->usage_page, ev->keycode, modifiers);
 }
 
+static void deactivate_state_only(struct behavior_cdis_pt_word_data *data) {
+    if (!data->active) {
+        return;
+    }
+    data->active = false;
+    chordis_passthrough_state_release();
+}
+
 static void deactivate(struct behavior_cdis_pt_word_data *data,
                        const struct behavior_cdis_pt_word_config *cfg,
                        int64_t timestamp) {
@@ -149,8 +157,7 @@ static void deactivate(struct behavior_cdis_pt_word_data *data,
         return;
     }
 
-    data->active = false;
-    chordis_passthrough_state_release();
+    deactivate_state_only(data);
     LOG_DBG("passthrough-word deactivated");
 
     /*
@@ -205,6 +212,21 @@ static int pt_word_binding_pressed(struct zmk_behavior_binding *binding,
     if (data->active) {
         deactivate(data, cfg, event.timestamp);
     } else {
+        /* The host has one IME mode, so passthrough-word instances are
+         * mutually exclusive. Retire any previous instance without sending
+         * LANG1; the activation below keeps the host in alphabet mode. */
+        for (int i = 0; i < ARRAY_SIZE(devs); i++) {
+            if (devs[i] == dev) {
+                continue;
+            }
+            struct behavior_cdis_pt_word_data *other =
+                (struct behavior_cdis_pt_word_data *)devs[i]->data;
+            if (other->active) {
+                LOG_DBG("passthrough-word: replacing active instance");
+                deactivate_state_only(other);
+            }
+        }
+
         /* Tap the IME keycode first, before setting active — otherwise
          * the listener would see this keycode and immediately deactivate. */
         if (cfg->ime_keycode != 0) {

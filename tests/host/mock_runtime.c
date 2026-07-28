@@ -24,6 +24,7 @@ int                     mock_event_count = 0;
 int                     mock_verbose     = 0;
 uint8_t                 mock_explicit_mods = 0;
 int64_t                 mock_now_ms = 0;
+int                     mock_binding_press_error = 0;
 
 struct mock_timer_slot  mock_timers[MOCK_MAX_TIMERS];
 
@@ -38,6 +39,7 @@ void mock_reset(void) {
     mock_event_count   = 0;
     mock_explicit_mods = 0;
     mock_now_ms        = 0;
+    mock_binding_press_error = 0;
     memset(mock_event_log, 0, sizeof(mock_event_log));
     memset(mock_keymap,    0, sizeof(mock_keymap));
     for (int i = 0; i < MOCK_MAX_TIMERS; i++) {
@@ -142,6 +144,9 @@ int zmk_behavior_invoke_binding(const struct zmk_behavior_binding *binding,
                                 struct zmk_behavior_binding_event event,
                                 bool pressed) {
     (void)event;
+    if (pressed && mock_binding_press_error < 0) {
+        return mock_binding_press_error;
+    }
     capture_event(pressed ? MOCK_EVT_BINDING_PRESS : MOCK_EVT_BINDING_RELEASE,
                   binding ? binding->param1 : 0,
                   event.timestamp);
