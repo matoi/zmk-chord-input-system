@@ -176,7 +176,9 @@ combo candidate key には、通常の ZMK `hold-tap` ではなく、このモ�
 
 ## Passthrough Word
 
-プリセットが `&cdis_pt_word` を提供している場合、どの layer にでも置いて、一時的に ASCII を base layer 経由で送れる。
+プリセットが `&cdis_pt_word` を提供している場合、どの layer にでも置いて、
+一時的に同じ物理位置の default-layer binding を直接呼び出して ASCII を送れる。
+途中の non-default layer は探索しない。
 
 ```dts
 some_layer {
@@ -196,6 +198,9 @@ some_layer {
 };
 ```
 
+非継続キーで終了するときは、先に `LANG1` でかな入力へ復帰してから、その
+非継続キーをホストへ送る。
+
 ## Auto-Off
 
 特定の modifier+key 組み合わせで自動的に chord input layer を抜けたい場合は、`&cdis_config` に `auto-off-keys` を設定する。
@@ -210,14 +215,20 @@ some_layer {
 
 ## 暗黙 Modifier Behavior 用の Passthrough
 
-一部の behavior は内部で modifier を適用するため、通常の modifier passthrough では検出できません。
-必要に応じて、それらを `passthrough-behaviors` に列挙する。
+ZMK は `&caps_word` / `&shift_word` の active state を読み取る公開 getter を
+提供していない。このため `passthrough-behaviors` は明示的な provider ABI として
+扱う。指定する behavior の device data は先頭メンバーが `bool active` でなければ
+ならない。対応中の ZMK に含まれる `&caps_word` / `&shift_word` はこの契約を満たす。
 
 ```dts
 &cdis_config {
-    passthrough-behaviors = <&caps_word>;
+    passthrough-behaviors = <&caps_word &shift_word>;
 };
 ```
+
+別の ZMK revision や外部 behavior へ更新するときは、この provider 契約を再確認
+する。独自 C behavior は active/inactive 遷移時に
+`chordis_passthrough_state_acquire()` / `release()` を呼ぶ方法でも連携できる。
 
 ## Timing 設定
 

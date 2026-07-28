@@ -4,8 +4,8 @@
 description: |
   NICOLA Passthrough Behavior.
   Wraps an arbitrary binding and adds modifier-aware passthrough:
-  when any modifier is held, returns TRANSPARENT to let the base
-  layer handle the key instead.
+  when passthrough is active, directly invokes the binding at the
+  same position on the default layer instead.
 
 compatible: "zmk,behavior-chord-input-passthrough"
 

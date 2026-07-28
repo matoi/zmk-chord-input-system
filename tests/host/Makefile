@@ -18,12 +18,13 @@ INCLUDES := \
 
 SRCS := \
   $(ROOT)/behaviors/chordis_engine.c \
+  $(ROOT)/behaviors/chordis_passthrough_state.c \
   mock_runtime.c \
   test_runner.c
 
 BIN := test_runner
 
-.PHONY: all build run clean
+.PHONY: all build run isolated clean
 
 all: run
 
@@ -34,6 +35,9 @@ $(BIN): $(SRCS) mock_runtime.h stubs/zephyr/kernel.h
 
 run: $(BIN)
 	./$(BIN)
+
+isolated:
+	sh ./run_isolated.sh
 
 clean:
 	rm -f $(BIN)

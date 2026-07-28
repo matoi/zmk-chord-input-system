@@ -18,12 +18,13 @@ config ZMK_CHORDIS_MAX_CHAR_COMBOS
       Each entry takes 12 bytes of RAM.
 
 config ZMK_CHORDIS_MAX_TRACKERS
-    int "Maximum number of simultaneously tracked character/thumb keys"
+    int "Per-table capacity for tracked character and thumb keys"
     default 10
     range 2 32
     help
-      Sizes the logical and physical key tracker tables. Increase this only
-      for layouts that can report more than ten relevant keys simultaneously.
+      Independently sizes each logical-character, physical-character, and
+      physical-thumb tracker table. Increase this only for layouts that can
+      report more than ten relevant keys of one kind simultaneously.
 
 config ZMK_BEHAVIOR_CHORDIS_PASSTHROUGH
     bool

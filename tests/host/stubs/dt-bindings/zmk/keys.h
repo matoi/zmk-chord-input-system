@@ -82,5 +82,6 @@
 #define RIGHT_ARROW (ZMK_HID_USAGE(HID_USAGE_KEY, HID_USAGE_KEY_KEYBOARD_RIGHTARROW))
 #define RIGHT       (RIGHT_ARROW)
 
-/* Used by auto_off (compiled out via DT stub) but referenced as bare token */
-#define LANG2 0
+/* IME language keys used by passthrough-word defaults. */
+#define LANG1 ZMK_HID_USAGE(HID_USAGE_KEY, 0x90)
+#define LANG2 ZMK_HID_USAGE(HID_USAGE_KEY, 0x91)

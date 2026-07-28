@@ -6,7 +6,8 @@ description: |
   Temporarily enables ASCII passthrough on the NICOLA layer.
   On activation, taps the ime-keycode (default: LANG2) to switch the
   IME to alphabet input mode during an active composition.
-  While active, NICOLA keys fall through to the base layer.
+  While active, NICOLA keys invoke the binding at the same position
+  on the default layer.
   Deactivates on any key not in the continuation set (alpha, numeric,
   modifiers, or the configurable continue-list).
 

@@ -176,7 +176,9 @@ Available hold-tap helper variants:
 
 ## Passthrough-Word
 
-When the preset provides `&cdis_pt_word`, you can place it on any layer to temporarily send ASCII through the base layer.
+When the preset provides `&cdis_pt_word`, you can place it on any layer to
+temporarily send ASCII by directly invoking the default-layer binding at the
+same physical position. Intermediate non-default layers are not searched.
 
 ```dts
 some_layer {
@@ -196,6 +198,9 @@ Typical configuration:
 };
 ```
 
+When a non-continuation key ends the mode, `LANG1` restores kana input before
+that terminating key is sent to the host.
+
 ## Auto-Off
 
 Use `auto-off-keys` on `&cdis_config` to leave the chord input layer automatically when certain modifier-key combinations are pressed.
@@ -210,14 +215,22 @@ Use `auto-off-keys` on `&cdis_config` to leave the chord input layer automatical
 
 ## Passthrough for Implicit-Modifier Behaviors
 
-Some behaviors apply modifiers internally and are not detected by the normal modifier passthrough path.
-List them in `passthrough-behaviors` when needed.
+ZMK does not expose a public getter for the active state of `&caps_word` or
+`&shift_word`. Therefore, `passthrough-behaviors` is an explicit provider ABI:
+each referenced behavior's device data must begin with a `bool active` member.
+The ZMK `&caps_word` and `&shift_word` implementations at the supported
+revision satisfy this contract.
 
 ```dts
 &cdis_config {
-    passthrough-behaviors = <&caps_word>;
+    passthrough-behaviors = <&caps_word &shift_word>;
 };
 ```
+
+Revalidate this provider contract when updating ZMK or an external behavior.
+A custom C behavior may alternatively call
+`chordis_passthrough_state_acquire()` and
+`chordis_passthrough_state_release()` on its state transitions.
 
 ## Timing Configuration
 

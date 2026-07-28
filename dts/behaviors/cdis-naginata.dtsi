@@ -113,8 +113,6 @@
         cdis_pt_word: cdis_pt_word {
             compatible = "zmk,behavior-chord-input-passthrough-word";
             #binding-cells = <0>;
-            ime-keycode = <LANG2>;
-            ime-restore-keycode = <LANG1>;
             continue-list = <UNDERSCORE BACKSPACE DELETE MINUS>;
         };
 

@@ -14,7 +14,7 @@ Highlights:
 - プレーンな ZMK keymap / overlay で使える
 - NICOLA、薙刀式、その他の同時打鍵かな配列をサポートする
 - [NICOLA 標準規格](http://nicola.sunicom.co.jp/spec/kikaku.htm) のキー入力規則を、ZMK ファームウェアの範囲でできるだけそのまま実装することを目指している。これは汎用キーリマッパーのコンボ機能の上にかな入力を載せるのとの大きな違い
-- 通常のショートカット用に passthrough を備え、修飾付き入力時はかな入力ではなくベースレイヤー側へフォールスルーできる
+- 通常のショートカット用に passthrough を備え、修飾付き入力時はかな入力ではなく同じ位置の default-layer binding を呼び出せる
 - chord input key 用の built-in hold-tap を備え、home row mods のような combo-aware な用途にも対応できる
 - 拗音、濁音、半濁音、小書きなどが必要な配列向けに built-in char combo を備える
 - 1 キーあたり最大 4 種類のシフトと最大 5 面を扱える
@@ -46,8 +46,11 @@ manifest:
   projects:
     - name: zmk-chord-input-system
       remote: matoi
-      revision: main
+      revision: "REPLACE_WITH_RELEASE_TAG_OR_COMMIT_SHA"
 ```
+
+再現可能なビルドにするため、`revision` は利用するリリースタグまたは commit
+SHA に固定する。`main` は更新を自動的に取り込みたい場合にだけ使用する。
 
 ビルド方法によっては、`ZMK_EXTRA_MODULES` で追加してもよい。
 

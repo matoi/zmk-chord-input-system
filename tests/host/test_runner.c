@@ -19,7 +19,10 @@
 
 #include <zmk-chordis/chordis_engine.h>
 #include <zmk-chordis/keys.h>
+#include <zmk-chordis/passthrough_state.h>
+#include <zmk-chordis/passthrough_word_defaults.h>
 #include <dt-bindings/zmk/keys.h>     /* BSPC, LEFT, RIGHT etc. for NC_KEY tests */
+#include <dt-bindings/zmk/modifiers.h>
 
 /* ── HID encoding (matches stubs/dt-bindings/zmk/keys.h) ──────── */
 
@@ -41,9 +44,8 @@ static int         tests_failed = 0;
 static const char *current_test = NULL;
 static bool        current_failed = false;
 
-/* Clear engine-internal physical-key state that flush() intentionally
- * preserves (thumb_physically_held). Without this, tests that press thumb
- * without releasing poison the next test's IDLE case (re-enters THUMB_HELD). */
+/* Return the singleton engine to a neutral state between scenarios. The
+ * explicit releases also exercise harmless late-release handling. */
 static void test_state_cleanup(void) {
     chordis_engine_flush(0);
     /* Release both sides — noop if not active, but always clears thumb_physically_held */
@@ -228,6 +230,69 @@ static void release_thumb(enum chordis_thumb_side side, uint32_t position, int64
     chordis_on_thumb_released(side, ev);
 }
 
+/*
+ * Run in a dedicated CONFIG_ZMK_CHORDIS_MAX_TRACKERS=2 binary. Two
+ * independent HT trackers occupy the table; the third press must recover
+ * deterministically instead of entering a state which later dereferences a
+ * missing tracker.
+ */
+static void test_tracker_exhaustion_recovers(void) {
+    TEST_BEGIN("tracker exhaustion flushes safely");
+    static const struct chordis_hold_config long_hold = {
+        .binding = {
+            .behavior_dev = "hold_dummy",
+            .param1 = 0xE1,
+            .param2 = 0,
+        },
+        .tapping_term_ms = 10000,
+    };
+
+    press_char_ht(KANA_HI, 10, 0, &long_hold);
+    press_char_ht(KANA_KA, 11, 1, &long_hold);
+    press_char_ht(KANA_SI, 12, 2, &long_hold);
+
+    expect_romaji("hikasi");
+    CHECK(!chordis_is_hold_active(), "overflow recovery must clear hold state");
+    CHECK(!mock_fire_pending_timer(), "overflow recovery must cancel pending timers");
+    TEST_END();
+}
+
+static void test_passthrough_state_reference_count(void) {
+    TEST_BEGIN("passthrough state uses a safe reference count");
+
+    CHECK(!chordis_is_passthrough_behavior_active(), "initial state should be inactive");
+    CHECK(!chordis_should_passthrough(), "initial common predicate should be inactive");
+    chordis_passthrough_state_acquire();
+    chordis_passthrough_state_acquire();
+    CHECK(chordis_is_passthrough_behavior_active(), "acquired state should be active");
+    CHECK(chordis_should_passthrough(), "owned state should activate common predicate");
+    chordis_passthrough_state_release();
+    CHECK(chordis_is_passthrough_behavior_active(), "one active owner should remain");
+    chordis_passthrough_state_release();
+    CHECK(!chordis_is_passthrough_behavior_active(), "balanced release should deactivate");
+    chordis_passthrough_state_release();
+    CHECK(!chordis_is_passthrough_behavior_active(), "extra release must not underflow");
+
+    mock_explicit_mods = MOD_LCTL;
+    CHECK(chordis_should_passthrough(), "explicit modifier should activate common predicate");
+    mock_explicit_mods = 0;
+    TEST_END();
+}
+
+static void test_passthrough_word_defaults(void) {
+    TEST_BEGIN("passthrough-word defaults switch IME");
+
+    CHECK(CHORDIS_PT_WORD_DEFAULT_IME_KEYCODE == LANG2,
+          "activation default must be LANG2");
+    CHECK(CHORDIS_PT_WORD_DEFAULT_IME_RESTORE_KEYCODE == LANG1,
+          "deactivation default must be LANG1");
+    CHECK(CHORDIS_PT_WORD_DEFAULT_IME_KEYCODE != 0,
+          "activation default must not silently disable IME switching");
+    CHECK(CHORDIS_PT_WORD_DEFAULT_IME_RESTORE_KEYCODE != 0,
+          "restore default must not silently disable IME switching");
+    TEST_END();
+}
+
 /* ── Scenarios ────────────────────────────────────────────── */
 
 /*
@@ -369,19 +434,15 @@ static void test_thumb_release_after_use(void) {
 
 /*
  * 11. Releasing a non-active thumb must not clear the active thumb's
- *     physical-held state. After watchdog reset, the next char should
- *     re-enter THUMB_HELD and emit the shifted face immediately.
+ *     physical-held state during a live thumb episode.
  */
 static void test_non_active_thumb_release_preserves_active_thumb(void) {
-    TEST_BEGIN("non-active thumb release preserves active thumb re-entry");
+    TEST_BEGIN("non-active thumb release preserves active thumb");
     uint32_t kana[CHORDIS_KANA_SLOTS] = { KANA_SI, KANA_KA, KANA_NONE, KANA_NONE, KANA_NONE };
 
     press_thumb(CHORDIS_SHIFT_0, 30, 0);
     press_thumb(CHORDIS_SHIFT_1, 31, 10);      /* ignored as second thumb */
     release_thumb(CHORDIS_SHIFT_1, 31, 20);    /* must not clear active thumb */
-
-    CHECK(mock_fire_pending_timer(), "watchdog should fire");
-    CHECK(mock_event_count == 0, "watchdog reset should be silent");
 
     press_kana(kana, 10, 30);
     expect_romaji("ka");
@@ -529,20 +590,33 @@ static void test_char_thumb_wait_d1_le_d2_clears_buffered(void) {
 }
 
 /*
- * Watchdog re-entry with overlap: both thumbs held when watchdog fires.
- * After reset, the next char must use the newest held thumb (SHIFT_1).
+ * The watchdog is the recovery boundary for a dropped thumb release. It must
+ * expire every remembered held thumb so later characters are not shifted
+ * forever. A fresh physical press starts a new shift episode.
  */
-static void test_watchdog_reentry_picks_newest_held(void) {
-    TEST_BEGIN("watchdog re-entry picks newest held thumb");
+static void test_watchdog_expires_stale_held_thumbs(void) {
+    TEST_BEGIN("watchdog expires stale held thumbs");
     uint32_t kana[CHORDIS_KANA_SLOTS] = { KANA_SI, KANA_KA, KANA_TO, KANA_NONE, KANA_NONE };
 
     press_thumb(CHORDIS_SHIFT_0, 30, 0);
     press_thumb(CHORDIS_SHIFT_1, 31, 10);    /* newer */
     CHECK(mock_fire_pending_timer(), "watchdog should fire");
     CHECK(mock_event_count == 0, "watchdog silent");
+
     press_kana(kana, 10, 30);
-    /* newest held is SHIFT_1 → shift-1 face "to" */
-    expect_romaji("to");
+    CHECK(mock_event_count == 0, "stale thumb must not shift the next key");
+    CHECK(mock_fire_pending_timer(), "unshifted char timeout should fire");
+    expect_romaji("si");
+
+    /* Late releases for the expired episode are harmless and must not tap. */
+    int before_release = mock_event_count;
+    release_thumb(CHORDIS_SHIFT_0, 30, 40);
+    release_thumb(CHORDIS_SHIFT_1, 31, 50);
+    CHECK(mock_event_count == before_release, "expired thumb releases must be silent");
+
+    press_thumb(CHORDIS_SHIFT_1, 31, 60);
+    press_kana(kana, 11, 70);
+    expect_romaji("sito");
     TEST_END();
 }
 
@@ -695,6 +769,8 @@ static void test_holdtap_hold(void) {
 
     /* Verify is_hold_active returns true while held */
     CHECK(chordis_is_hold_active(), "hold should be active");
+    CHECK(chordis_should_passthrough(),
+          "engine-owned hold should activate the common passthrough predicate");
 
     /* Now release the key — should fire hold_binding release. */
     release_char(10, 500);
@@ -2093,8 +2169,17 @@ int main(int argc, char **argv) {
     }
 
     chordis_engine_init();
+
+    if (argc > 1 && strcmp(argv[1], "--tracker-overflow") == 0) {
+        test_tracker_exhaustion_recovers();
+        fprintf(stderr, "\n%d run, %d failed\n", tests_run, tests_failed);
+        return tests_failed ? 1 : 0;
+    }
+
     register_test_combos();
 
+    test_passthrough_state_reference_count();
+    test_passthrough_word_defaults();
     test_single_char_unshifted();
     test_char_release_before_timeout();
     test_char_thumb_timeout();
@@ -2113,7 +2198,7 @@ int main(int argc, char **argv) {
     test_buffered_char_thumb_wait_stable_across_promotion();
     test_buffered_char_thumb_wait_release_active_with_replacement();
     test_char_thumb_wait_d1_le_d2_clears_buffered();
-    test_watchdog_reentry_picks_newest_held();
+    test_watchdog_expires_stale_held_thumbs();
     test_spec_552_sequential_short_overlap();
     test_char_combo_basic();
     test_combo_candidate_alone();

@@ -14,7 +14,7 @@ Highlights:
 - Works with plain ZMK keymaps and overlays
 - Supports NICOLA, Naginata, and custom chorded kana layouts
 - Aims to implement [NICOLA](http://nicola.sunicom.co.jp/spec/kikaku.htm) standard key input rules as faithfully as practical within ZMK firmware, which is a key difference from simply building kana input on top of a generic key-remapper combo feature
-- Supports passthrough for normal shortcuts, so modified keys can fall through to the base layer instead of being treated as kana input
+- Supports passthrough for normal shortcuts, invoking the binding at the same position on the default layer instead of treating modified keys as kana input
 - Includes built-in hold-tap support for chord input keys, including combo-aware use cases such as home row mods
 - Includes built-in char combo support for layouts that need yoon, dakuten, handakuten, or kogaki rules
 - Supports up to 4 shift types and up to 5 faces per character key
@@ -46,8 +46,11 @@ manifest:
   projects:
     - name: zmk-chord-input-system
       remote: matoi
-      revision: main
+      revision: "REPLACE_WITH_RELEASE_TAG_OR_COMMIT_SHA"
 ```
+
+For reproducible builds, pin `revision` to the release tag or commit SHA you
+intend to use. Use `main` only when automatically following updates is desired.
 
 You can also add it through `ZMK_EXTRA_MODULES` in your build command if that matches your setup better.
 

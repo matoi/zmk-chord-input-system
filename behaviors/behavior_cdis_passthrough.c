@@ -5,11 +5,11 @@
  *
  * NICOLA passthrough behavior.
  * Wraps an arbitrary binding (e.g. &kp LCTRL, &mo LY_SCRL) and adds
- * modifier-aware passthrough: when any modifier is physically held,
- * returns TRANSPARENT so the base layer key is sent instead.
+ * modifier-aware passthrough: when passthrough is active, invokes the binding
+ * at the same position on the default layer instead.
  *
  * This solves the problem where non-nicola keys on the NICOLA layer
- * (modifiers, layer switches, etc.) block access to base layer keys
+ * (modifiers, layer switches, etc.) block access to default-layer keys
  * when used with hold-tap modifiers.
  *
  * Usage in DTS:
@@ -19,14 +19,16 @@
  *   };
  *
  * In keymap:
- *   &cdis_pt_ctrl   // mod inactive -> &kp LCTRL; mod active -> base layer key
+ *   &cdis_pt_ctrl   // inactive -> &kp LCTRL; active -> default-layer binding
  *
  * Limitation: modifier stacking (e.g. Ctrl+Shift where both are on
  * the NICOLA layer) is not possible -- a held modifier causes all
- * passthrough keys to fall through to the base layer.
+ * passthrough keys to invoke their default-layer bindings.
  */
 
 #define DT_DRV_COMPAT zmk_behavior_chord_input_passthrough
+
+#include <string.h>
 
 #include <zephyr/device.h>
 #include <drivers/behavior.h>
@@ -37,16 +39,11 @@
 #include <zmk/hid.h>
 #include <zmk/keymap.h>
 #include <zmk/matrix.h>
-#include <dt-bindings/zmk/keys.h>
-#include <dt-bindings/zmk/modifiers.h>
-#include <zmk-chordis/caps_word_detect.h>
+#include <zmk-chordis/passthrough_state.h>
 
 LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 
 #if DT_HAS_COMPAT_STATUS_OKAY(DT_DRV_COMPAT)
-
-#define ANY_MODS (MOD_LCTL | MOD_RCTL | MOD_LSFT | MOD_RSFT | \
-                  MOD_LALT | MOD_RALT | MOD_LGUI | MOD_RGUI)
 
 struct behavior_cdis_passthrough_config {
     struct zmk_behavior_binding binding;
@@ -54,11 +51,13 @@ struct behavior_cdis_passthrough_config {
 
 /* Per-position state to track how press was handled */
 enum pt_mode {
-    PT_NORMAL,      /* invoked inner binding */
-    PT_TRANSPARENT, /* returned TRANSPARENT, base layer handles it */
+    PT_NORMAL,     /* invoked inner binding */
+    PT_BASE,       /* invoked the default-layer binding */
+    PT_SUPPRESSED, /* passthrough press failed; consume the matching release */
 };
 
 static uint8_t pt_state[ZMK_KEYMAP_LEN];
+static struct zmk_behavior_binding pt_base_binding[ZMK_KEYMAP_LEN];
 
 static int cdis_pt_binding_pressed(struct zmk_behavior_binding *binding,
                                      struct zmk_behavior_binding_event event) {
@@ -68,12 +67,30 @@ static int cdis_pt_binding_pressed(struct zmk_behavior_binding *binding,
         return ZMK_BEHAVIOR_OPAQUE;
     }
 
-    if (chordis_is_passthrough_behavior_active() ||
-        (zmk_hid_get_explicit_mods() & ANY_MODS)) {
-        LOG_DBG("passthrough: modifier active (0x%02x), transparent pos=%d",
-                zmk_hid_get_explicit_mods(), pos);
-        pt_state[pos] = PT_TRANSPARENT;
-        return ZMK_BEHAVIOR_TRANSPARENT;
+    if (chordis_should_passthrough()) {
+        const struct zmk_behavior_binding *base =
+            zmk_keymap_get_layer_binding_at_idx(zmk_keymap_layer_default(), pos);
+        if (base == NULL || base->behavior_dev == NULL ||
+            strcmp(base->behavior_dev, binding->behavior_dev) == 0) {
+            LOG_ERR("passthrough: missing or recursive default-layer binding at pos=%d", pos);
+            pt_state[pos] = PT_SUPPRESSED;
+            return ZMK_BEHAVIOR_OPAQUE;
+        }
+
+        pt_base_binding[pos] = *base;
+        struct zmk_behavior_binding_event base_event = event;
+        base_event.layer = zmk_keymap_layer_default();
+        LOG_DBG("passthrough: invoking default-layer binding %s pos=%d",
+                pt_base_binding[pos].behavior_dev, pos);
+        int ret = zmk_behavior_invoke_binding(&pt_base_binding[pos], base_event, true);
+        if (ret < 0) {
+            LOG_ERR("passthrough: default-layer press failed pos=%d err=%d", pos, ret);
+            pt_state[pos] = PT_SUPPRESSED;
+            return ret;
+        }
+
+        pt_state[pos] = PT_BASE;
+        return ZMK_BEHAVIOR_OPAQUE;
     }
 
     const struct device *dev = zmk_behavior_get_binding(binding->behavior_dev);
@@ -98,9 +115,19 @@ static int cdis_pt_binding_released(struct zmk_behavior_binding *binding,
 
     pt_state[pos] = PT_NORMAL;
 
-    if (mode == PT_TRANSPARENT) {
-        LOG_DBG("passthrough: transparent release pos=%d", pos);
-        return ZMK_BEHAVIOR_TRANSPARENT;
+    if (mode == PT_BASE) {
+        struct zmk_behavior_binding base = pt_base_binding[pos];
+        struct zmk_behavior_binding_event base_event = event;
+        base_event.layer = zmk_keymap_layer_default();
+        pt_base_binding[pos].behavior_dev = NULL;
+        LOG_DBG("passthrough: releasing default-layer binding %s pos=%d",
+                base.behavior_dev, pos);
+        int ret = zmk_behavior_invoke_binding(&base, base_event, false);
+        return ret < 0 ? ret : ZMK_BEHAVIOR_OPAQUE;
+    }
+
+    if (mode == PT_SUPPRESSED) {
+        return ZMK_BEHAVIOR_OPAQUE;
     }
 
     const struct device *dev = zmk_behavior_get_binding(binding->behavior_dev);

@@ -6,8 +6,8 @@
  * NICOLA passthrough-word behavior.
  *
  * Temporarily switches NICOLA keys to ASCII passthrough mode.
- * While active, NICOLA character keys fall through to the base layer
- * (detected via chordis_is_passthrough_behavior_active()).
+ * While active, NICOLA character keys invoke the binding at the same position
+ * on the default layer (detected via chordis_should_passthrough()).
  *
  * On activation, taps a configurable IME keycode (default: LANG2 /
  * japanese_eisuu) to switch the IME from kana to alphabet input mode
@@ -36,6 +36,8 @@
 #include <dt-bindings/zmk/modifiers.h>
 #include <dt-bindings/zmk/hid_usage.h>
 #include <dt-bindings/zmk/hid_usage_pages.h>
+#include <zmk-chordis/passthrough_state.h>
+#include <zmk-chordis/passthrough_word_defaults.h>
 
 LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 
@@ -69,7 +71,7 @@ struct behavior_cdis_pt_word_config {
 };
 
 struct behavior_cdis_pt_word_data {
-    bool active;              /* must be first — read by caps_word_detect.h */
+    bool active;
 };
 
 static int pt_word_keycode_state_changed_listener(const zmk_event_t *eh);
@@ -143,10 +145,20 @@ static bool pt_word_should_continue(const struct behavior_cdis_pt_word_config *c
 static void deactivate(struct behavior_cdis_pt_word_data *data,
                        const struct behavior_cdis_pt_word_config *cfg,
                        int64_t timestamp) {
+    if (!data->active) {
+        return;
+    }
+
     data->active = false;
+    chordis_passthrough_state_release();
     LOG_DBG("passthrough-word deactivated");
 
-    /* Tap the restore keycode to switch IME back to kana mode */
+    /*
+     * Restore synchronously. When deactivation was triggered by a
+     * non-continuation key, the nested LANG1 event therefore reaches HID
+     * before the original key continues bubbling; the terminator belongs to
+     * the restored kana-input context by design.
+     */
     if (cfg->ime_restore_keycode != 0) {
         LOG_DBG("passthrough-word: tapping restore keycode 0x%08x",
                 cfg->ime_restore_keycode);
@@ -204,6 +216,7 @@ static int pt_word_binding_pressed(struct zmk_behavior_binding *binding,
         }
 
         data->active = true;
+        chordis_passthrough_state_acquire();
         LOG_DBG("passthrough-word activated");
     }
 
@@ -238,8 +251,10 @@ static const struct behavior_driver_api behavior_cdis_pt_word_driver_api = {
         PROP_KEY_LIST(n, continue_list);                                                           \
     static const struct behavior_cdis_pt_word_config                                             \
         behavior_cdis_pt_word_config_##n = {                                                     \
-            .ime_keycode = DT_INST_PROP_OR(n, ime_keycode, 0),                                    \
-            .ime_restore_keycode = DT_INST_PROP_OR(n, ime_restore_keycode, 0),                    \
+            .ime_keycode = DT_INST_PROP_OR(                                                       \
+                n, ime_keycode, CHORDIS_PT_WORD_DEFAULT_IME_KEYCODE),                             \
+            .ime_restore_keycode = DT_INST_PROP_OR(                                               \
+                n, ime_restore_keycode, CHORDIS_PT_WORD_DEFAULT_IME_RESTORE_KEYCODE),             \
             .continue_keys = &pt_word_continue_list_##n,                                           \
             .strict_modifiers = DT_INST_PROP(n, strict_modifiers),                                 \
         };                                                                                         \

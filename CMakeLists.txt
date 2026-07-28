@@ -4,6 +4,7 @@ if ((NOT CONFIG_ZMK_SPLIT) OR CONFIG_ZMK_SPLIT_ROLE_CENTRAL)
   target_sources_ifdef(
     CONFIG_ZMK_BEHAVIOR_CHORDIS app PRIVATE
     behaviors/chordis_engine.c
+    behaviors/chordis_passthrough_state.c
     behaviors/behavior_cdis.c
     behaviors/behavior_cdis_kana.c
     behaviors/behavior_cdis_thumb.c

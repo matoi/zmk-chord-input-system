@@ -209,13 +209,15 @@ hold 側が有効になると、modifier passthrough も自動で有効になる
 
 ## Modifier Passthrough
 
-modifier passthrough は chord-input の通常機能。Ctrl、Shift、Alt、GUI、または hold-tap 由来の modifier が有効な間、chord-input key はかな入力にならず、base layer 側へフォールスルーする。
+modifier passthrough は chord-input の通常機能。Ctrl、Shift、Alt、GUI、または hold-tap 由来の modifier が有効な間、chord-input key はかな入力にならず、同じ物理位置の default-layer binding を直接呼び出す。途中の non-default layer は探索しない。
 
-`&caps_word` のように、暗黙に modifier を効かせる behavior を使う場合は、`passthrough-behaviors` に列挙する。
+`&caps_word` / `&shift_word` のように暗黙 modifier を適用する behavior は
+`passthrough-behaviors` に列挙する。指定先は device data の先頭が
+`bool active` である provider ABI を満たす必要がある。
 
 ```dts
 &cdis_config {
-    passthrough-behaviors = <&caps_word>;
+    passthrough-behaviors = <&caps_word &shift_word>;
 };
 ```
 

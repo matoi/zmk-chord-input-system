@@ -10,6 +10,8 @@
 
 #define DT_DRV_COMPAT zmk_behavior_chord_input
 
+#include <string.h>
+
 #include <zephyr/device.h>
 #include <drivers/behavior.h>
 #include <zephyr/logging/log.h>
@@ -17,47 +19,32 @@
 
 #include <zmk/behavior.h>
 #include <zmk/hid.h>
-#include <zmk/events/keycode_state_changed.h>
+#include <zmk/keymap.h>
 #include <zmk-chordis/chordis_engine.h>
-#include <zmk-chordis/caps_word_detect.h>
+#include <zmk-chordis/passthrough_state.h>
 
 LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 
 #if DT_HAS_COMPAT_STATUS_OKAY(DT_DRV_COMPAT)
 
-/* Any modifier mask: Ctrl, Shift, Alt, GUI (both sides).
- * NICOLA users never press Shift themselves (thumb-shift instead),
- * so any modifier held means a shortcut — pass through to default layer. */
-#define ANY_MODS (MOD_LCTL | MOD_RCTL | MOD_LSFT | MOD_RSFT | \
-                  MOD_LALT | MOD_RALT | MOD_LGUI | MOD_RGUI)
-
-/* Modifier passthrough tracking.
- *
- * When a modifier is held and a NICOLA key is pressed, we want the ASCII
- * keycode (from the base layer) to be sent instead of the kana.
- *
- * Two call paths exist:
- *   (a) Keymap layer walk → TRANSPARENT causes fallthrough to base layer.
- *   (b) hold-tap direct invoke → TRANSPARENT is ignored; we must send
- *       the keycode ourselves.  hold-tap passes the tap param in
- *       binding->param1 (e.g. J = 0x0007000D).
- *
- * We distinguish (a) vs (b) by checking binding->param1:
- *   - 0  → called from keymap (zero binding-cells) → return TRANSPARENT
- *   - !0 → called from hold-tap → raise the keycode directly, return OPAQUE
+/*
+ * Modifier passthrough always invokes the binding at the same physical
+ * position on the default layer. Returning TRANSPARENT is insufficient when
+ * this behavior was invoked by another behavior (rather than by the keymap
+ * layer walk), and binding->param1 does not identify the call path.
  */
 
 /* Per-position state for modifier passthrough */
 enum passthrough_mode {
-    PT_NONE,        /* normal NICOLA processing */
-    PT_TRANSPARENT, /* returned TRANSPARENT, base layer handles release */
-    PT_DIRECT,      /* we sent the keycode directly, we handle release */
+    PT_NONE,       /* normal NICOLA processing */
+    PT_BASE,       /* default-layer binding was invoked directly */
+    PT_SUPPRESSED, /* passthrough press failed; consume the matching release */
 };
 
 #include <zmk/matrix.h>
 
 static uint8_t passthrough_state[ZMK_KEYMAP_LEN];
-static uint32_t passthrough_keycode[ZMK_KEYMAP_LEN]; /* only valid when PT_DIRECT */
+static struct zmk_behavior_binding passthrough_binding[ZMK_KEYMAP_LEN];
 
 struct behavior_cdis_config {
     uint32_t kana[CHORDIS_KANA_SLOTS]; /* [unshifted, shift0, shift1, ...] */
@@ -84,26 +71,31 @@ static int cdis_binding_pressed(struct zmk_behavior_binding *binding,
      *      &kp LSHFT). The engine knows authoritatively whether any
      *      tracker resolved to TRK_HOLD; we trust that over the HID
      *      modifier state to also cover non-modifier hold bindings. */
-    if (chordis_is_hold_active() ||
-        chordis_is_passthrough_behavior_active() ||
-        (zmk_hid_get_explicit_mods() & ANY_MODS)) {
-        if (binding->param1 != 0) {
-            /* Called from hold-tap — send the keycode directly.
-             * param1 is the ZMK encoded keycode (e.g. J with usage page). */
-            LOG_DBG("modifier active (0x%02x), direct kp 0x%08x pos=%d",
-                    zmk_hid_get_explicit_mods(), binding->param1, pos);
-            raise_zmk_keycode_state_changed_from_encoded(
-                binding->param1, true, event.timestamp);
-            passthrough_state[pos] = PT_DIRECT;
-            passthrough_keycode[pos] = binding->param1;
+    if (chordis_should_passthrough()) {
+        const struct zmk_behavior_binding *base =
+            zmk_keymap_get_layer_binding_at_idx(zmk_keymap_layer_default(), pos);
+        if (base == NULL || base->behavior_dev == NULL ||
+            strcmp(base->behavior_dev, binding->behavior_dev) == 0) {
+            LOG_ERR("passthrough: missing or recursive default-layer binding at pos=%d", pos);
+            passthrough_state[pos] = PT_SUPPRESSED;
             return ZMK_BEHAVIOR_OPAQUE;
         }
 
-        /* Called from keymap — let layer walk fall through to base layer */
-        LOG_DBG("modifier active (0x%02x), transparent pos=%d",
-                zmk_hid_get_explicit_mods(), pos);
-        passthrough_state[pos] = PT_TRANSPARENT;
-        return ZMK_BEHAVIOR_TRANSPARENT;
+        passthrough_binding[pos] = *base;
+        struct zmk_behavior_binding_event base_event = event;
+        base_event.layer = zmk_keymap_layer_default();
+        LOG_DBG("passthrough: invoke default-layer binding %s pos=%d mods=0x%02x",
+                passthrough_binding[pos].behavior_dev, pos,
+                zmk_hid_get_explicit_mods());
+        int ret = zmk_behavior_invoke_binding(&passthrough_binding[pos], base_event, true);
+        if (ret < 0) {
+            LOG_ERR("passthrough: default-layer press failed pos=%d err=%d", pos, ret);
+            passthrough_state[pos] = PT_SUPPRESSED;
+            return ret;
+        }
+
+        passthrough_state[pos] = PT_BASE;
+        return ZMK_BEHAVIOR_OPAQUE;
     }
 
     passthrough_state[pos] = PT_NONE;
@@ -139,14 +131,18 @@ static int cdis_binding_released(struct zmk_behavior_binding *binding,
     passthrough_state[pos] = PT_NONE;
 
     switch (mode) {
-    case PT_TRANSPARENT:
-        LOG_DBG("transparent release pos=%d", pos);
-        return ZMK_BEHAVIOR_TRANSPARENT;
+    case PT_BASE: {
+        struct zmk_behavior_binding base = passthrough_binding[pos];
+        struct zmk_behavior_binding_event base_event = event;
+        base_event.layer = zmk_keymap_layer_default();
+        passthrough_binding[pos].behavior_dev = NULL;
+        LOG_DBG("passthrough: release default-layer binding %s pos=%d",
+                base.behavior_dev, pos);
+        int ret = zmk_behavior_invoke_binding(&base, base_event, false);
+        return ret < 0 ? ret : ZMK_BEHAVIOR_OPAQUE;
+    }
 
-    case PT_DIRECT:
-        LOG_DBG("direct kp release 0x%08x pos=%d", passthrough_keycode[pos], pos);
-        raise_zmk_keycode_state_changed_from_encoded(
-            passthrough_keycode[pos], false, event.timestamp);
+    case PT_SUPPRESSED:
         return ZMK_BEHAVIOR_OPAQUE;
 
     default:

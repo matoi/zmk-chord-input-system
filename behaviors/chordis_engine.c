@@ -360,8 +360,8 @@ static int thumb_newest_held(void) {
 }
 
 /* Copy physical slot state into the logical sm.active_thumb / tap_binding /
- * position fields. Used for release-time promotion and watchdog re-entry so
- * the tap binding and position match the thumb currently driving shift. */
+ * position fields. Used for release-time promotion so the tap binding and
+ * position match the thumb currently driving shift. */
 static void thumb_promote_active(int slot) {
     if (slot < 0 || slot >= CHORDIS_MAX_TRACKERS || !sm.thumb_slots[slot].held) return;
     sm.active_thumb       = sm.thumb_slots[slot].side;
@@ -425,6 +425,7 @@ static int64_t quick_tap_lookup(uint32_t position) {
 
 static void tapping_term_handler_locked(struct k_work *work);
 static void hold_commit_handler_locked(struct k_work *work);
+static void chordis_engine_flush_locked(int64_t timestamp);
 static void tapping_term_handler(struct k_work *work) {
     ENGINE_LOCK();
     tapping_term_handler_locked(work);
@@ -1118,6 +1119,28 @@ static struct key_tracker *tracker_alloc_for_key(
     return t;
 }
 
+/*
+ * Tracker exhaustion is a recoverable configuration/runtime error, not a
+ * state-machine invariant. Flush the already-buffered interaction and emit
+ * the incoming key unshifted so allocation failure can never leave
+ * combo_pending/CHAR_WAIT pointing at trackers which do not exist.
+ */
+static bool tracker_alloc_for_key_or_recover(
+    const uint32_t kana[CHORDIS_KANA_SLOTS],
+    struct zmk_behavior_binding_event event,
+    const struct chordis_hold_config *hold,
+    bool blocked_by_prior_plain) {
+    if (tracker_alloc_for_key(kana, event, hold, blocked_by_prior_plain) != NULL) {
+        return true;
+    }
+
+    LOG_ERR("tracker allocation failed; flushing state and emitting pos=%u unshifted",
+            event.position);
+    chordis_engine_flush_locked(event.timestamp);
+    output_kana(kana[0], event.timestamp);
+    return false;
+}
+
 static void chordis_on_char_pressed_locked(const uint32_t kana[CHORDIS_KANA_SLOTS],
                                            struct zmk_behavior_binding_event event,
                                            const struct chordis_hold_config *hold) {
@@ -1144,12 +1167,9 @@ static void chordis_on_char_pressed_locked(const uint32_t kana[CHORDIS_KANA_SLOT
 
     case CHORDIS_IDLE:
         if (thumb_any_held()) {
-            /* Thumb is still held after watchdog reset — re-enter THUMB_HELD.
-             * Recompute active_thumb from currently-held thumbs using the
-             * same newest-held rule as release-time promotion. This refreshes
-             * tap_binding / position too, so a later release of the
-             * now-promoted thumb fires its own tap binding (not a stale one
-             * from a thumb released earlier). */
+            /* A physical thumb can coexist with logical IDLE after another
+             * interaction resets the state. Recompute active_thumb from the
+             * currently-held set using the same newest-held promotion rule. */
             int newest = thumb_newest_held();
             if (newest >= 0) {
                 thumb_promote_active(newest);
@@ -1162,7 +1182,10 @@ static void chordis_on_char_pressed_locked(const uint32_t kana[CHORDIS_KANA_SLOT
             start_watchdog();
         } else {
             /* Buffer this character, start timer, wait for thumb */
-            tracker_alloc_for_key(kana, event, hold, blocked_by_prior_plain);
+            if (!tracker_alloc_for_key_or_recover(
+                    kana, event, hold, blocked_by_prior_plain)) {
+                return;
+            }
             start_char_timeout();
             sm.state = CHORDIS_CHAR_WAIT;
         }
@@ -1173,6 +1196,14 @@ static void chordis_on_char_pressed_locked(const uint32_t kana[CHORDIS_KANA_SLOT
 
         struct key_tracker *t1 = tracker_first();
         struct key_tracker *t2 = tracker_second();
+
+        if (t1 == NULL || (sm.combo_pending && t2 == NULL)) {
+            LOG_ERR("invalid CHAR_WAIT tracker state; recovering");
+            sm.combo_pending = false;
+            chordis_engine_flush_locked(event.timestamp);
+            output_kana(kana[0], event.timestamp);
+            return;
+        }
 
         if (sm.combo_pending) {
             /* 3rd char while combo pending — try chained combo first.
@@ -1231,7 +1262,10 @@ static void chordis_on_char_pressed_locked(const uint32_t kana[CHORDIS_KANA_SLOT
                 tracker_free(t1);
                 tracker_free(t2);
                 sm.combo_pending = false;
-                tracker_alloc_for_key(kana, event, hold, blocked_by_prior_plain);
+                if (!tracker_alloc_for_key_or_recover(
+                        kana, event, hold, blocked_by_prior_plain)) {
+                    return;
+                }
                 start_char_timeout();
             }
             break;
@@ -1247,7 +1281,10 @@ static void chordis_on_char_pressed_locked(const uint32_t kana[CHORDIS_KANA_SLOT
              * potential 3rd key that could chain (e.g. し+る→しょ,
              * then しょ+濁点→じょ). */
             LOG_DBG("combo pending (direct): %d", combo_result);
-            tracker_alloc_for_key(kana, event, hold, blocked_by_prior_plain);
+            if (!tracker_alloc_for_key_or_recover(
+                    kana, event, hold, blocked_by_prior_plain)) {
+                return;
+            }
             sm.combo_pending = true;
             start_char_timeout();
             /* Stay in CHAR_WAIT */
@@ -1257,7 +1294,10 @@ static void chordis_on_char_pressed_locked(const uint32_t kana[CHORDIS_KANA_SLOT
              * (e.g. る+濁点: combo(し,る)=しょ → combo(しょ,濁点)=じょ).
              * Buffer both and wait. */
             LOG_DBG("combo pending (potential chain)");
-            tracker_alloc_for_key(kana, event, hold, blocked_by_prior_plain);
+            if (!tracker_alloc_for_key_or_recover(
+                    kana, event, hold, blocked_by_prior_plain)) {
+                return;
+            }
             sm.combo_pending = true;
             start_char_timeout();
             /* Stay in CHAR_WAIT */
@@ -1271,7 +1311,10 @@ static void chordis_on_char_pressed_locked(const uint32_t kana[CHORDIS_KANA_SLOT
                 output_kana(plain->kana[0], plain->pressed_ts);
                 tracker_free(plain);
             }
-            tracker_alloc_for_key(kana, event, hold, blocked_by_prior_plain);
+            if (!tracker_alloc_for_key_or_recover(
+                    kana, event, hold, blocked_by_prior_plain)) {
+                return;
+            }
             start_char_timeout();
             /* Stay in CHAR_WAIT */
         }
@@ -1288,6 +1331,13 @@ static void chordis_on_char_pressed_locked(const uint32_t kana[CHORDIS_KANA_SLOT
 
         struct key_tracker *t1 = tracker_first();
         enum chordis_thumb_side bside = sm.buffered_thumb_side;
+
+        if (t1 == NULL) {
+            LOG_ERR("invalid CHAR_THUMB_WAIT tracker state; recovering");
+            chordis_engine_flush_locked(event.timestamp);
+            output_kana(kana[0], event.timestamp);
+            return;
+        }
 
         uint32_t combo_result = KANA_NONE;
         if (combo_count > 0) {
@@ -1314,7 +1364,10 @@ static void chordis_on_char_pressed_locked(const uint32_t kana[CHORDIS_KANA_SLOT
                  * side so the next interaction uses active_thumb afresh. */
                 output_shifted_kana(t1->kana, bside, t1->pressed_ts);
                 tracker_free(t1);
-                tracker_alloc_for_key(kana, event, hold, blocked_by_prior_plain);
+                if (!tracker_alloc_for_key_or_recover(
+                        kana, event, hold, blocked_by_prior_plain)) {
+                    return;
+                }
                 start_char_timeout();
                 sm.has_buffered_thumb = false;
                 sm.state = CHORDIS_CHAR_WAIT;
@@ -1337,7 +1390,10 @@ static void chordis_on_char_pressed_locked(const uint32_t kana[CHORDIS_KANA_SLOT
         if (combo_count > 0 && is_any_combo_candidate(kana)) {
             /* Buffer this char and wait for a combo partner */
             LOG_DBG("THUMB_HELD: buffering combo candidate");
-            tracker_alloc_for_key(kana, event, hold, blocked_by_prior_plain);
+            if (!tracker_alloc_for_key_or_recover(
+                    kana, event, hold, blocked_by_prior_plain)) {
+                return;
+            }
             sm.thumb_used = true;
             cancel_watchdog();
             start_char_timeout();
@@ -1359,6 +1415,12 @@ static void chordis_on_char_pressed_locked(const uint32_t kana[CHORDIS_KANA_SLOT
         cancel_timeout();
         struct key_tracker *t1 = tracker_first();
         enum chordis_thumb_side bside = sm.buffered_thumb_side;
+        if (t1 == NULL) {
+            LOG_ERR("invalid THUMB_CHAR_WAIT tracker state; recovering");
+            chordis_engine_flush_locked(event.timestamp);
+            output_kana(kana[0], event.timestamp);
+            return;
+        }
         uint32_t combo_result = lookup_shifted_combo(t1->kana, kana, bside);
 
         if (combo_result != KANA_NONE) {
@@ -1491,6 +1553,12 @@ static void chordis_on_char_released_locked(struct zmk_behavior_binding_event ev
         cancel_timeout();
         struct key_tracker *t1 = tracker_first();
         struct key_tracker *t2 = tracker_second();
+        if (t1 == NULL || t2 == NULL) {
+            LOG_ERR("invalid combo tracker state on release; recovering");
+            sm.combo_pending = false;
+            chordis_engine_flush_locked(event.timestamp);
+            return;
+        }
         uint32_t result = lookup_any_combo(t1->kana, t2->kana);
         if (result != KANA_NONE) {
             output_kana(result, t1->pressed_ts);
@@ -1698,6 +1766,12 @@ static void chordis_on_thumb_pressed_locked(enum chordis_thumb_side side,
             /* Two chars buffered + thumb → resolve shifted combo */
             struct key_tracker *t1 = tracker_first();
             struct key_tracker *t2 = tracker_second();
+            if (t1 == NULL || t2 == NULL) {
+                LOG_ERR("invalid combo tracker state on thumb press; recovering");
+                sm.combo_pending = false;
+                chordis_engine_flush_locked(event.timestamp);
+                return;
+            }
             uint32_t result = lookup_shifted_combo(t1->kana, t2->kana, side);
             if (result == KANA_NONE) {
                 result = lookup_any_combo(t1->kana, t2->kana);
@@ -1842,10 +1916,8 @@ static void chordis_on_thumb_released_locked(enum chordis_thumb_side side,
 
     default:
         /* IDLE / CHAR_WAIT — no buffered thumb interaction to disturb.
-         * Physical tracking was already updated above; if the active thumb
-         * was this one but sm.state is not thumb-related (e.g. we were
-         * forced to IDLE by a watchdog or flush while the thumb stayed
-         * physically down), just promote for consistency. */
+         * Physical tracking was already updated above; promote any remaining
+         * thumb for consistency. */
         if (has_replacement) {
             thumb_promote_active(promoted);
         }
@@ -1884,16 +1956,37 @@ static void chordis_engine_flush_locked(int64_t timestamp) {
         struct key_tracker *t1 = tracker_first();
         if (sm.combo_pending) {
             struct key_tracker *t2 = tracker_second();
-            uint32_t result = lookup_any_combo(t1->kana, t2->kana);
-            if (result != KANA_NONE) {
-                output_kana(result, t1->pressed_ts);
+            if (t1 != NULL && t2 != NULL) {
+                uint32_t result = lookup_any_combo(t1->kana, t2->kana);
+                if (result != KANA_NONE) {
+                    output_kana(result, t1->pressed_ts);
+                } else {
+                    output_kana(t1->kana[0], t1->pressed_ts);
+                    output_kana(t2->kana[0], t2->pressed_ts);
+                }
             } else {
-                output_kana(t1->kana[0], t1->pressed_ts);
-                output_kana(t2->kana[0], t2->pressed_ts);
+                LOG_ERR("invalid combo tracker state during flush");
+                if (t1 != NULL) {
+                    output_kana(t1->kana[0], t1->pressed_ts);
+                }
+                if (t2 != NULL) {
+                    output_kana(t2->kana[0], t2->pressed_ts);
+                }
             }
             sm.combo_pending = false;
-        } else if (t1) {
-            output_kana(t1->kana[0], timestamp);
+        } else {
+            /* CHAR_WAIT can contain several independent HT-undecided
+             * sidecars even when no character combo is pending. Flush every
+             * one in logical press order; emitting only t1 would silently
+             * discard the rest during overflow/mode-switch recovery. */
+            for (;;) {
+                struct key_tracker *t = tracker_first();
+                if (t == NULL) {
+                    break;
+                }
+                output_kana(t->kana[0], t->pressed_ts);
+                tracker_free(t);
+            }
         }
         break;
     }
@@ -1990,12 +2083,22 @@ static void timeout_handler_locked(struct k_work *work) {
         if (sm.combo_pending) {
             struct key_tracker *t2 = tracker_second();
             /* Keys released, no more input — resolve combo or flush both */
-            uint32_t result = lookup_any_combo(t1->kana, t2->kana);
-            if (result != KANA_NONE) {
-                output_kana(result, t1->pressed_ts);
+            if (t1 != NULL && t2 != NULL) {
+                uint32_t result = lookup_any_combo(t1->kana, t2->kana);
+                if (result != KANA_NONE) {
+                    output_kana(result, t1->pressed_ts);
+                } else {
+                    output_kana(t1->kana[0], t1->pressed_ts);
+                    output_kana(t2->kana[0], t2->pressed_ts);
+                }
             } else {
-                output_kana(t1->kana[0], t1->pressed_ts);
-                output_kana(t2->kana[0], t2->pressed_ts);
+                LOG_ERR("invalid combo tracker state during timeout");
+                if (t1 != NULL) {
+                    output_kana(t1->kana[0], t1->pressed_ts);
+                }
+                if (t2 != NULL) {
+                    output_kana(t2->kana[0], t2->pressed_ts);
+                }
             }
             tracker_free(t2);
             sm.combo_pending = false;
@@ -2236,11 +2339,17 @@ static void watchdog_handler_locked(struct k_work *work) {
         return;
     }
 
-    LOG_WRN("watchdog: THUMB_HELD timeout — resetting to IDLE (BLE drop?)");
+    LOG_WRN("watchdog: THUMB_HELD timeout — expiring held thumbs and resetting to IDLE");
 
-    /* Silent reset — no output. If any thumb is still physically held,
-     * the next char_pressed will re-enter THUMB_HELD via thumb_any_held()
-     * and promote the newest held thumb to active. */
+    /*
+     * A missing release event is indistinguishable from an unusually long
+     * inactive hold. The watchdog is explicitly the recovery boundary:
+     * expire every remembered thumb so stale physical state cannot shift all
+     * subsequent characters forever. A still-held physical thumb must be
+     * released and pressed again to begin a fresh shift episode.
+     */
+    thumb_clear_all_physical();
+    sm.has_buffered_thumb = false;
     sm.state = CHORDIS_IDLE;
 }
 

@@ -73,13 +73,10 @@ properties:
   passthrough-behaviors:
     type: phandles
     description: |
-      List of behavior devices whose "active" state triggers NICOLA
-      passthrough (keys fall through to the base layer instead of
-      producing kana). Intended for behaviors like &caps_word or
-      &shift_word that apply implicit modifiers which would corrupt
-      romaji output.
-      The referenced behavior's device data must have `bool active`
-      as its first struct field (matching caps_word / shift_word layout).
-      Example:
-        passthrough-behaviors = <&shift_word>;
-        passthrough-behaviors = <&caps_word &shift_word>;
+      List of behavior state providers which activate chord-input passthrough.
+      Each referenced device explicitly opts into the provider ABI: its device
+      data must begin with a `bool active` field. ZMK &caps_word and
+      &shift_word satisfy this contract at the currently supported revision.
+      Revalidate the contract when updating ZMK or a provider module.
+      Custom behaviors owned by this module may instead use the explicit
+      chordis_passthrough_state_acquire()/release() C API.

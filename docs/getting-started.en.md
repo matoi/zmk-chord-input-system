@@ -205,13 +205,15 @@ When the hold side activates, modifier passthrough follows automatically. In oth
 
 ## Modifier Passthrough
 
-Modifier passthrough is a normal part of chord-input behavior. When Ctrl, Shift, Alt, GUI, or a hold-tap modifier is active, chord-input keys fall through to the base layer path instead of producing kana.
+Modifier passthrough is a normal part of chord-input behavior. When Ctrl, Shift, Alt, GUI, or a hold-tap modifier is active, chord-input keys directly invoke the binding at the same physical position on the default layer instead of producing kana. Intermediate non-default layers are not searched.
 
-If your setup uses behaviors such as `&caps_word` that apply modifiers implicitly, list them in `passthrough-behaviors` so chord-input keys fall through correctly:
+List implicit-modifier behaviors such as `&caps_word` and `&shift_word` in
+`passthrough-behaviors`. Each provider must satisfy the documented ABI by
+placing `bool active` first in its device data.
 
 ```dts
 &cdis_config {
-    passthrough-behaviors = <&caps_word>;
+    passthrough-behaviors = <&caps_word &shift_word>;
 };
 ```
 

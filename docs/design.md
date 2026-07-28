@@ -453,7 +453,10 @@ NICOLA 規格書 第5章に基づく同時打鍵判定アルゴリズム。実�
 
 規格書の状態遷移図では THUMB_WAIT（親指バッファ中、文字キー待ち）が独立状態として存在するが、実装上 THUMB_WAIT と THUMB_HELD は文字キー到着時の動作が同一（シフトかな出力）であり、タイムアウト後は THUMB_HELD に遷移するだけで何も出力しない。
 
-**親指キーは物理的に押し続けている限り常にシフトとして機能すべき**であり、タイムアウトで出力を確定する必要がない。従って THUMB_WAIT は不要であり、親指キー押下で直接 THUMB_HELD に遷移する。タイマーは文字判定、hold-tap、hold-commit、および THUMB_HELD watchdog に使用する。
+通常は、親指キーを物理的に押し続けている間はシフトとして機能する。従って
+THUMB_WAIT は不要であり、親指キー押下で直接 THUMB_HELD に遷移する。ただし、
+release event 消失から回復するため、1秒間入力のない THUMB_HELD は watchdog の
+回復境界として失効する。この場合は一度親指を離して再押下する必要がある。
 
 ### States (5-state)
 
@@ -480,14 +483,19 @@ IDLE ──(char key)──→ CHAR_WAIT ──(timeout)──→ output unshift
 
 **CHAR_THUMB_WAIT** is an intermediate state where both a character key and a thumb key have been buffered, but the output is not yet decided. This enables spec 5.4.2 partitioning (char-thumb-char timing comparison) and spec 5.5.2 sequential detection (char release timing). If neither a second char nor a char release arrives within the timeout, the buffered char+thumb is output as shifted kana and the machine transitions to THUMB_HELD.
 
-**THUMB_HELD watchdog** (1 second): a safety timer that resets to IDLE if no character key activity occurs while in THUMB_HELD. This mitigates BLE event drops on split keyboards where a thumb release event may be lost, leaving the engine stuck in THUMB_HELD. The watchdog is reset on each character key press. After a silent watchdog reset, if any thumb is still physically held (`thumb_any_held()`), the next character key press re-enters THUMB_HELD, selecting the newest still-held thumb as the shift source.
+**THUMB_HELD watchdog** (1 second): a safety timer that resets to IDLE if no
+character key activity occurs while in THUMB_HELD. On expiry it also clears the
+remembered physical thumb set. This is the only deterministic way to recover
+when a split-keyboard BLE release event is lost, because firmware cannot
+distinguish a lost release from an unusually long inactive hold. A thumb still
+held after expiry must be released and pressed again.
 
 ### Thumb / shift tracking model
 
 The engine tracks three distinct thumb-related pieces of state:
 
 - **Physical held set** (`thumb_slots[]`): every physical thumb key that is down, keyed by position and carrying its side, press timestamp, tap binding, and position. Multiple physical thumbs configured with the same side remain independent.
-- **Logical active thumb** (`active_thumb`): the single shift source used for *new* input. When the active thumb is released while another remains held, it is promoted to the **newest still-held thumb** (by press timestamp), and `thumb_tap_binding`/`thumb_position` are refreshed from the promoted slot. The watchdog re-entry path applies the same rule.
+- **Logical active thumb** (`active_thumb`): the single shift source used for *new* input. When the active thumb is released while another remains held, it is promoted to the **newest still-held thumb** (by press timestamp), and `thumb_tap_binding`/`thumb_position` are refreshed from the promoted slot.
 - **Buffered thumb context** (`buffered_thumb_side`): the shift source frozen at entry to `CHAR_THUMB_WAIT` / `THUMB_CHAR_WAIT`. All shifted output and shifted-combo lookups that resolve these buffered interactions use this frozen side — promotion never retroactively changes the combo interpretation of an already-buffered interaction. The field is cleared when the buffered interaction resolves.
 
 The `thumb_used` flag remains global for the whole thumb-active episode: a promoted thumb inherits `thumb_used=true` from its predecessor, so the final release of a used episode never emits a tap even if the originally-pressed thumb was released earlier. No multi-shift composition is introduced — at most one logical shift source is active at any time.
@@ -639,7 +647,9 @@ unchanged).
 | Thumb key release (`thumb_used = false`) | Output thumb-tap binding (Space) | IDLE |
 | Watchdog timeout (1s) | Silent reset (no output) | IDLE |
 
-Note: After watchdog reset, the physical held set is preserved. If any thumb is still physically held when the next char key arrives in IDLE, the engine re-enters THUMB_HELD using the newest still-held thumb as active.
+Note: watchdog reset expires the complete physical held set. Late release
+events are ignored, and a still-held thumb must be released and pressed again
+before it can shift another character.
 
 ### 文字-親指-文字 の振り分け（規格書 5.4.2）
 
@@ -732,69 +742,70 @@ NICOLA レイヤーがアクティブな状態でも、Ctrl+A, Shift+Z 等のシ
                   MOD_LALT | MOD_RALT | MOD_LGUI | MOD_RGUI)
 ```
 
-#### 2つの呼び出し経路
+#### Default-layer binding の直接 invoke
 
-NICOLA behavior が呼び出される経路は 2 つあり、それぞれパススルーの実装が異なる:
+NICOLA behavior は keymap の layer walk から呼ばれる場合と、別 behavior から
+`zmk_behavior_invoke_binding()` で呼ばれる場合がある。後者では
+`ZMK_BEHAVIOR_TRANSPARENT` を返しても layer walk が再開されない。また
+`binding->param1` は呼び出し元を識別する ABI ではないため、値の有無から経路を
+推測してはならない。
 
-**(a) Keymap レイヤー走査からの直接呼び出し**（`&cdis_to` 等が直接キーマップに配置されている場合）:
-
-`ZMK_BEHAVIOR_TRANSPARENT` を返し、ZMK keymap の走査が次の下位レイヤーに継続する。デフォルトレイヤーの `&kp A` が呼ばれ、Ctrl+A として OS に送信される。`binding->param1 == 0`（zero binding cells）で判別。
-
-**(b) hold-tap からの直接 invoke**（`bindings = <&kp>, <&cdis_to>` の tap 発火）:
-
-hold-tap は `zmk_behavior_invoke_binding()` で tap binding を直接呼び出す。この場合 `ZMK_BEHAVIOR_TRANSPARENT` を返してもレイヤー走査は発生しない。代わりに `binding->param1`（hold-tap が渡す tap パラメータ、例: `J` = 0x0007000D）を使い、`raise_zmk_keycode_state_changed_from_encoded()` でキーコードを直接発行する。
+そこでパススルー時は、呼び出し経路によらず `event.position` に対応する
+default layer の binding を取得し、press/release の両方を直接 invoke する。
 
 ```c
 static int cdis_binding_pressed(struct zmk_behavior_binding *binding,
                                   struct zmk_behavior_binding_event event) {
-    if (zmk_hid_get_explicit_mods() & ANY_MODS) {
-        if (binding->param1 != 0) {
-            // (b) hold-tap 経由: キーコードを直接発行
-            raise_zmk_keycode_state_changed_from_encoded(
-                binding->param1, true, event.timestamp);
-            // position ごとに PT_DIRECT として記録（release で対になる release を発行）
-            return ZMK_BEHAVIOR_OPAQUE;
-        }
-        // (a) keymap 経由: レイヤーフォールスルー
-        // position ごとに PT_TRANSPARENT として記録（release でも TRANSPARENT を返す）
-        return ZMK_BEHAVIOR_TRANSPARENT;
+    if (chordis_should_passthrough()) {
+        const struct zmk_behavior_binding *base =
+            zmk_keymap_get_layer_binding_at_idx(
+                zmk_keymap_layer_default(), event.position);
+        passthrough_binding[event.position] = *base;
+        zmk_behavior_invoke_binding(
+            &passthrough_binding[event.position], event, true);
+        passthrough_state[event.position] = PT_BASE;
+        return ZMK_BEHAVIOR_OPAQUE;
     }
     // ... normal NICOLA processing
 }
 ```
 
-#### Release の対称性
+この方式は「現在の layer のすぐ下」ではなく、常に default layer を参照する。
+複数の non-default layer を重ね、途中 layer の binding をショートカットとして
+利用したい構成では、その途中 layer はパススルー対象にならない。代わりに、
+keymap walk由来か直接invoke由来かを曖昧な値から推測せず、同じ安全な結果に
+統一できる。
 
-**press と release で同じパススルー経路を使わなければならない。** press で TRANSPARENT を返した position の release で OPAQUE を返すと、base layer の key release が呼ばれず HID レポートにキーが残留する（stuck key）。
+#### Press/release の対称性
+
+**press と release で同じ binding を使わなければならない。** press 時に取得
+した default-layer binding のコピーをpositionごとに保存し、release 時にも
+そのコピーをinvokeする。押下中にlayerやkeymapが変化しても別bindingへreleaseを
+送らないため、stuck keyを防げる。
 
 per-position の状態を追跡し、release 時に対応する処理を行う:
 
 | Press 時の判定 | Release 時の動作 |
 |---|---|
-| PT_TRANSPARENT | `ZMK_BEHAVIOR_TRANSPARENT` を返す（keymap が base layer の release を呼ぶ） |
-| PT_DIRECT | `raise_zmk_keycode_state_changed_from_encoded(keycode, false, ...)` を発行 |
+| PT_BASE | press 時に保存した default-layer binding を直接 release |
+| PT_SUPPRESSED | press 失敗時の対応する release を安全にconsume |
 | PT_NONE（通常） | `chordis_on_char_released()` を呼ぶ |
 
-### Caps-word パススルー
+### 暗黙 modifier behavior と安全なパススルー連携
 
 ZMK の `&caps_word` は **implicit modifiers** を使用してシフトを適用する（`ev->implicit_modifiers |= MOD_LSFT`）。これは `zmk_hid_get_explicit_mods()` には反映されないため、通常の修飾キーパススルー検出では caps-word を検知できない。
 
 caps-word がアクティブな状態で NICOLA 処理を行うと、ローマ字出力（例: "ka"）が caps-word により大文字化（"Ka"）され、IME が正しく変換できなくなる。
 
-**解決策**: `zmk,chord-input-config` の DTS プロパティ `passthrough-behaviors` にパススルー対象の behavior デバイスを列挙する。対象の `data->active` フラグ（struct の先頭フィールド）を直接読み取り、いずれかが `true` であればパススルーを発動する。
+ZMK は外部 behavior の active state を取得する公開 getter を提供していない。
+そこで `passthrough-behaviors` を明示的な provider ABI とする。列挙された
+device は data の先頭メンバーを `bool active` とする契約へ opt-in する。
+読み取りは別 struct への cast ではなく `memcpy` で行い、strict-aliasing 違反を
+避ける。対応中の ZMK の `&caps_word` / `&shift_word` はこの契約を満たすが、
+ZMK や外部 provider の revision 更新時には再確認が必要である。
 
-```dts
-cdis_config: cdis_config {
-    compatible = "zmk,chord-input-config";
-    passthrough-behaviors = <&shift_word>;  /* or <&caps_word &shift_word> */
-};
-```
-
-- プロパティ未設定の場合: `chordis_is_passthrough_behavior_active()` は定数 `false` にコンパイルされる（ゼロオーバーヘッド）
-- behavior 名をハードコードしない: caps_word、shift_word、その他の互換 behavior に対応可能
-- 要件: 対象 behavior の device data 先頭が `bool active` であること（caps_word / shift_word 共通）
-
-この検出は `behavior_cdis.c` と `behavior_cdis_passthrough.c` の両方のパススルー判定に組み込まれている。
+module 内の behavior は、device data を経由せず atomic reference count API
+`chordis_passthrough_state_acquire()` / `release()` で状態を通知できる。
 
 ### Passthrough-word（一時的 ASCII パススルー）
 
@@ -803,16 +814,18 @@ NICOLA モードの入力中に一時的に半角英字を入力する必要が�
 **動作**:
 
 1. `&cdis_pt_word` を押す → `ime-keycode`（デフォルト: `LANG2`）をタップし、IME を英字入力モードに切り替え → `active = true`
-2. NICOLA 文字キーは `chordis_is_passthrough_behavior_active()` 経由で検知 → ベースレイヤーにフォールスルー → ASCII キーが出力される
+2. NICOLA 文字キーと wrapper は共通の `chordis_should_passthrough()` 経由で検知 → 同じ position の default-layer binding を直接 invoke → ASCII キーが出力される
 3. 非継続キー（alpha/numeric/modifier/continue-list 以外）を押す → 自動的に `active = false` に戻る
 
-**`passthrough-behaviors` への登録は不要**: `caps_word_detect.h` が `DT_HAS_COMPAT_STATUS_OKAY(zmk_behavior_chord_input_passthrough_word)` で自動検出する。外部 behavior（`&caps_word` / `&shift_word`）のみ `passthrough-behaviors` プロパティへの登録が必要。
+**状態連携**: activation/deactivation 時に module-owned の atomic reference
+count を acquire/release する。別 translation unit の device data layout は
+参照しない。
 
 **`continue-list` / `strict-modifiers` のセマンティクス**: `zmk-shift-word` と互換。`zmk_key_param` による modifier-aware マッチングを使用し、`strict-modifiers` 有効時は explicit modifier が押されている場合に alpha/numeric の built-in continuation をバイパスする。
 
 **IME キーコード**: DTS プロパティ `ime-keycode`（アクティベーション時）と `ime-restore-keycode`（デアクティベーション時）で設定。macOS の標準日本語 IME では、変換保留中に `LANG2`（japanese_eisuu）を1回タップすると英字入力モードに切り替わり、`LANG1`（japanese_kana）でかなモードに復帰する。`= <0>` でタップを無効化できる。
 
-**イベント順序**: IME キーコードのタップは `active = true` の設定前に行われる。これにより、リスナーが IME キーコードのイベントを「非継続キー」として検出して即座に deactivate することを防ぐ。
+**イベント順序**: IME キーコードのタップは `active = true` の設定前に行われる。これにより、リスナーが IME キーコードのイベントを「非継続キー」として検出して即座に deactivate することを防ぐ。非継続キーによる終了時は、先に `active = false` として `LANG1` を同期的にタップし、その後で元の非継続キーをbubbleさせる。したがって終了キーは復帰後のかな入力コンテキストで処理される。
 
 ```dts
 cdis_pt_word: cdis_pt_word {
@@ -932,7 +945,7 @@ manifest:
   projects:
     - name: zmk-chord-input-system
       remote: matoi
-      revision: main
+      revision: "REPLACE_WITH_RELEASE_TAG_OR_COMMIT_SHA"
 ```
 
 User's keymap:
@@ -1137,8 +1150,8 @@ binding-cells: `<layer>` — キーマップからレイヤー番号を指定（
 
 | Property | Type | Default | Description |
 |---|---|---|---|
-| `ime-keycode` | int | 0 | アクティベーション時にタップする IME 切り替えキーコード（例: LANG2）。0 でタップ無効 |
-| `ime-restore-keycode` | int | 0 | デアクティベーション時にタップする IME 復帰キーコード（例: LANG1）。0 でタップ無効 |
+| `ime-keycode` | int | LANG2 | アクティベーション時にタップする IME 切り替えキーコード。0 でタップ無効 |
+| `ime-restore-keycode` | int | LANG1 | デアクティベーション時にタップする IME 復帰キーコード。0 でタップ無効 |
 | `continue-list` | array | (required) | パススルーを継続するキーコード（alpha/numeric/modifier に追加） |
 | `strict-modifiers` | boolean | false | true の場合、explicit modifier 押下時は alpha/numeric も continue-list で判定 |
 
@@ -1194,19 +1207,14 @@ void chordis_engine_flush(int64_t timestamp);  // モード切り替え時のバ
 ```c
 static int cdis_binding_pressed(struct zmk_behavior_binding *binding,
                                   struct zmk_behavior_binding_event event) {
-    // 修飾キーパススルー（2経路、Section 5 参照）
-    if (zmk_hid_get_explicit_mods() & ANY_MODS) {
-        if (binding->param1 != 0) {
-            // hold-tap 経由: キーコードを直接発行
-            raise_zmk_keycode_state_changed_from_encoded(
-                binding->param1, true, event.timestamp);
-            passthrough_state[pos] = PT_DIRECT;
-            passthrough_keycode[pos] = binding->param1;
-            return ZMK_BEHAVIOR_OPAQUE;
-        }
-        // keymap 経由: レイヤーフォールスルー
-        passthrough_state[pos] = PT_TRANSPARENT;
-        return ZMK_BEHAVIOR_TRANSPARENT;
+    if (chordis_should_passthrough()) {
+        const struct zmk_behavior_binding *base =
+            zmk_keymap_get_layer_binding_at_idx(
+                zmk_keymap_layer_default(), event.position);
+        passthrough_binding[pos] = *base;
+        zmk_behavior_invoke_binding(&passthrough_binding[pos], event, true);
+        passthrough_state[pos] = PT_BASE;
+        return ZMK_BEHAVIOR_OPAQUE;
     }
 
     passthrough_state[pos] = PT_NONE;
@@ -1218,10 +1226,11 @@ static int cdis_binding_pressed(struct zmk_behavior_binding *binding,
 static int cdis_binding_released(struct zmk_behavior_binding *binding,
                                    struct zmk_behavior_binding_event event) {
     switch (passthrough_state[pos]) {
-    case PT_TRANSPARENT: return ZMK_BEHAVIOR_TRANSPARENT;
-    case PT_DIRECT:
-        raise_zmk_keycode_state_changed_from_encoded(
-            passthrough_keycode[pos], false, event.timestamp);
+    case PT_BASE:
+        zmk_behavior_invoke_binding(
+            &passthrough_binding[pos], event, false);
+        return ZMK_BEHAVIOR_OPAQUE;
+    case PT_SUPPRESSED:
         return ZMK_BEHAVIOR_OPAQUE;
     default:
         chordis_on_char_released(event);
@@ -1468,10 +1477,10 @@ char_released による確定は combo candidate に限定:
 | 半濁音 | 5 | HANDAKUTEN+HA→PA |
 | 濁音拗音 | 12 | DAKUTEN+SYO→ZYO, DAKUTEN+KYA→GYA |
 | 半濁音拗音 | 3 | HANDAKUTEN+HYA→PYA |
-| 小書き等 | 11 | KOGAKI+YO→XYO など |
-| **合計** | **85** | CONFIG_ZMK_CHORDIS_MAX_CHAR_COMBOS = 128 |
+| 小書き等 | 10 | KOGAKI+YO→XYO など |
+| **合計** | **84** | CONFIG_ZMK_CHORDIS_MAX_CHAR_COMBOS = 128 |
 
-既定値 128 は現行プリセットに 43 エントリの余裕を持たせる。80 から 128
+既定値 128 は現行プリセットに 44 エントリの余裕を持たせる。80 から 128
 への増加分は、1エントリ12バイトの実装では RAM 576バイトである。実際の
 有効ノード数が設定値を超える場合はビルド時 assertion で失敗し、黙って
 末尾のコンボを捨てない。
