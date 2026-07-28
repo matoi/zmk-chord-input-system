@@ -174,6 +174,23 @@ combo candidate key には、通常の ZMK `hold-tap` ではなく、このモ�
 - `CHORD_INPUT_BEHAVIOR5_HT`
 - `CHORD_INPUT_BEHAVIOR5_HT_T`
 
+rolling 時の判定は押下順を基準にする。
+
+- plain 文字の後に hold-tap 文字を押し、後者が tap になった場合は、登録済みなら
+  2文字の combo として確定する。
+- 同じ順序で後者が hold になった場合は、先行文字をかなとして先に commit
+  してから hold binding を押す。先行文字に modifier が遡及して適用されることはない。
+- hold-tap 文字の後に押した文字は、hold の相手として default-layer binding
+  へ渡され得る。
+- 複数の保留文字が新しいキーと combo を作れる場合は、押下時刻が最も新しい
+  適合キーを選ぶ。同時刻の場合は position 順で決定する。
+- thumb が tapping-term より先に文字を取得した場合、その文字は tap 側に確定し、
+  後から hold へ昇格しない。
+
+`ZMK_NC_PASSTHROUGH` で包んだ modifier や layer behavior を押す場合も、
+inner binding の press より前に保留中の chord input を commit する。たとえば
+保留中の `ひ` の後に `&kp LCTRL` が来ても、`Ctrl-H` / `Ctrl-I` にはならない。
+
 ## Passthrough Word
 
 プリセットが `&cdis_pt_word` を提供している場合、どの layer にでも置いて、

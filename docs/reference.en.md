@@ -174,6 +174,24 @@ Available hold-tap helper variants:
 - `CHORD_INPUT_BEHAVIOR5_HT`
 - `CHORD_INPUT_BEHAVIOR5_HT_T`
 
+Rolling decisions are based on press order:
+
+- If a plain character is followed by a hold-tap character and the latter
+  resolves as a tap, the registered character combo wins.
+- If the latter resolves as a hold, the earlier character is committed as
+  kana before the hold binding is pressed. The modifier never applies
+  retroactively to the earlier character.
+- A character pressed after the hold-tap key may instead become its hold
+  partner and be delivered through its default-layer binding.
+- If several buffered keys can combo with a new key, the most recently pressed
+  matching key wins. Position order breaks an equal-timestamp tie.
+- If a thumb claims the character before its tapping term, the character is
+  committed to its tap role and cannot later promote to hold.
+
+Pressing a modifier or layer behavior wrapped by `ZMK_NC_PASSTHROUGH` also
+commits pending chord input before the inner binding is pressed. For example,
+a buffered `hi` followed by `&kp LCTRL` cannot turn into Ctrl-H / Ctrl-I.
+
 ## Passthrough-Word
 
 When the preset provides `&cdis_pt_word`, you can place it on any layer to

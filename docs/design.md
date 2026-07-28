@@ -514,6 +514,16 @@ input:
   emitted/freed still blocks lone HOLD until its physical release arrives.
 - Once the older plain key is physically released, the HT may promote on its
   own `tapping_term` if no other older plain remains held.
+- If the older plain and later HT form a registered character combo, releasing
+  the older key does not destroy that pair. A later HT tap resolves the combo;
+  a later HT hold first commits the older key as kana and only then presses the
+  hold binding.
+- A hold boundary is directional. Buffered characters older than the HT are
+  committed before its hold binding; characters pressed after the HT may be
+  delivered through the default layer under that hold.
+- Thumb participation commits the participating tracker to its tap role and
+  cancels its hold timer. This keeps every valid absolute timing combination
+  deterministic even when `tapping-term-ms < timeout-ms`.
 
 This keeps rolling protection intact while avoiding the bug where an HT could
 remain stuck in `TRK_UNDECIDED` forever after the original blocker had already

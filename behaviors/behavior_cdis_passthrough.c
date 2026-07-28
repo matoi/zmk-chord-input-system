@@ -39,6 +39,7 @@
 #include <zmk/hid.h>
 #include <zmk/keymap.h>
 #include <zmk/matrix.h>
+#include <zmk-chordis/chordis_engine.h>
 #include <zmk-chordis/passthrough_state.h>
 
 LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
@@ -99,9 +100,17 @@ static int cdis_pt_binding_pressed(struct zmk_behavior_binding *binding,
     LOG_DBG("passthrough: invoking inner binding %s pos=%d",
             cfg->binding.behavior_dev, pos);
 
+    /* This key is outside the chord-input grammar. Commit all earlier kana
+     * before a modifier/layer binding can change their interpretation. */
+    chordis_engine_commit_before_external_binding(event.timestamp);
+    int ret = zmk_behavior_invoke_binding(&cfg->binding, event, true);
+    if (ret < 0) {
+        LOG_ERR("passthrough: inner press failed pos=%d err=%d", pos, ret);
+        pt_state[pos] = PT_SUPPRESSED;
+        return ret;
+    }
     pt_state[pos] = PT_NORMAL;
-
-    return zmk_behavior_invoke_binding(&cfg->binding, event, true);
+    return ret;
 }
 
 static int cdis_pt_binding_released(struct zmk_behavior_binding *binding,
@@ -113,20 +122,23 @@ static int cdis_pt_binding_released(struct zmk_behavior_binding *binding,
     }
     enum pt_mode mode = pt_state[pos];
 
-    pt_state[pos] = PT_NORMAL;
-
     if (mode == PT_BASE) {
         struct zmk_behavior_binding base = pt_base_binding[pos];
         struct zmk_behavior_binding_event base_event = event;
         base_event.layer = zmk_keymap_layer_default();
-        pt_base_binding[pos].behavior_dev = NULL;
         LOG_DBG("passthrough: releasing default-layer binding %s pos=%d",
                 base.behavior_dev, pos);
         int ret = zmk_behavior_invoke_binding(&base, base_event, false);
-        return ret < 0 ? ret : ZMK_BEHAVIOR_OPAQUE;
+        if (ret < 0) {
+            return ret;
+        }
+        pt_base_binding[pos].behavior_dev = NULL;
+        pt_state[pos] = PT_NORMAL;
+        return ZMK_BEHAVIOR_OPAQUE;
     }
 
     if (mode == PT_SUPPRESSED) {
+        pt_state[pos] = PT_NORMAL;
         return ZMK_BEHAVIOR_OPAQUE;
     }
 
@@ -136,7 +148,11 @@ static int cdis_pt_binding_released(struct zmk_behavior_binding *binding,
     LOG_DBG("passthrough: releasing inner binding %s pos=%d",
             cfg->binding.behavior_dev, pos);
 
-    return zmk_behavior_invoke_binding(&cfg->binding, event, false);
+    int ret = zmk_behavior_invoke_binding(&cfg->binding, event, false);
+    if (ret >= 0) {
+        pt_state[pos] = PT_NORMAL;
+    }
+    return ret;
 }
 
 static const struct behavior_driver_api behavior_cdis_passthrough_driver_api = {

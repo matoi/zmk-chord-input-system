@@ -2021,6 +2021,140 @@ static void test_holdtap_option_a_hold_base_layer(void) {
     TEST_END();
 }
 
+/* The newest matching tracker wins even when an older unrelated HT sidecar
+ * remains undecided. */
+static void test_combo_uses_newest_matching_tracker(void) {
+    TEST_BEGIN("combo selection: newest matching tracker wins");
+    press_char_ht(KANA_KA, 10, 0, &hold_lshft_200);
+    press_char_ht(KANA_HI, 11, 5, &hold_lshft_200);
+    press_char(KANA_YU, 12, 10);
+    release_char(12, 20);
+    release_char(11, 25);
+    release_char(10, 30);
+    expect_romaji("hyuka");
+    TEST_END();
+}
+
+/* Earlier plain + later HT: a tap keeps the explicit combo pair even when
+ * the earlier key is released first. */
+static void test_prior_plain_later_ht_tap_forms_combo(void) {
+    TEST_BEGIN("rolling: prior plain + later HT tap → combo");
+    press_char(KANA_HI, 10, 0);
+    press_char_ht(KANA_YU, 11, 20, &hold_lshft_200);
+    release_char(10, 80);
+    CHECK(mock_event_count == 0, "prior plain must remain pending");
+    release_char(11, 120);
+    expect_romaji("hyu");
+    TEST_END();
+}
+
+/* Earlier plain + later HT: once hold wins, the earlier kana must be emitted
+ * before the modifier binding is pressed. */
+static void test_prior_plain_later_ht_hold_commits_prior_first(void) {
+    TEST_BEGIN("rolling: prior plain + later HT hold → prior kana then hold");
+    press_char(KANA_HI, 10, 0);
+    press_char_ht(KANA_YU, 11, 20, &hold_lshft_200);
+    release_char(10, 80);
+    mock_advance_time(250);
+
+    int next = expect_romaji_at(0, "hi");
+    CHECK(next < mock_event_count, "hold press must follow prior kana");
+    CHECK(mock_event_log[next].kind == MOCK_EVT_BINDING_PRESS,
+          "expected hold press after prior kana");
+    CHECK(mock_event_log[next].value == HOLD_BINDING_PARAM,
+          "expected configured hold binding");
+    CHECK(chordis_is_hold_active(), "later HT should be held");
+
+    release_char(11, 300);
+    CHECK(!chordis_is_hold_active(), "hold should release");
+    TEST_END();
+}
+
+/* A thumb interaction claims the character's tap role even when the
+ * per-key tapping term is shorter than the global thumb timeout. */
+static void test_thumb_claim_cancels_short_hold_timer(void) {
+    static const struct chordis_hold_config hold_lshft_50 = {
+        .binding = { .behavior_dev = "hold_dummy",
+                     .param1 = HOLD_BINDING_PARAM, .param2 = 0 },
+        .tapping_term_ms = 50,
+    };
+    TEST_BEGIN("timing: thumb claim beats short tapping-term");
+    press_char_ht_shift(KANA_HI, KANA_KA, 10, 0, &hold_lshft_50);
+    press_thumb(CHORDIS_SHIFT_0, 30, 20);
+    mock_advance_time(60);
+    release_char(10, 70);
+    mock_advance_time(130);
+    expect_romaji("ka");
+    CHECK(!chordis_is_hold_active(), "thumb-claimed tracker must not become hold");
+    release_thumb(CHORDIS_SHIFT_0, 30, 80);
+    TEST_END();
+}
+
+/* A pending combo may coexist with another HT tracker. Explicit flush must
+ * preserve both the combo and the sidecar. */
+static void test_flush_pending_combo_preserves_sidecar(void) {
+    TEST_BEGIN("flush: pending combo preserves unrelated HT sidecar");
+    press_char_ht(KANA_HI, 10, 0, &hold_lshft_200);
+    press_char_ht(KANA_KA, 11, 5, &hold_lshft_200);
+    press_char(KANA_YU, 12, 10);
+    chordis_engine_flush(20);
+    expect_romaji("hyuka");
+    TEST_END();
+}
+
+/* Releasing an unrelated HT sidecar after combo+thumb resolution must consume
+ * it as a tap and cancel its hold timer. */
+static void test_combo_thumb_does_not_strand_ht_sidecar(void) {
+    TEST_BEGIN("thumb: combo resolution does not strand HT sidecar");
+    press_char_ht(KANA_HI, 10, 0, &hold_lshft_200);
+    press_char_ht(KANA_KA, 11, 5, &hold_lshft_200);
+    press_char(KANA_YU, 12, 10);
+    press_thumb(CHORDIS_SHIFT_0, 30, 20);
+    release_char(11, 30);
+    mock_advance_time(250);
+    expect_romaji("hyuka");
+    CHECK(!chordis_is_hold_active(), "released sidecar must not activate hold");
+    release_thumb(CHORDIS_SHIFT_0, 30, 260);
+    TEST_END();
+}
+
+static void test_external_binding_boundary_commits_pending_kana(void) {
+    TEST_BEGIN("external binding boundary commits earlier kana first");
+    press_char(KANA_HI, 10, 0);
+    chordis_engine_commit_before_external_binding(20);
+    struct zmk_behavior_binding modifier = {
+        .behavior_dev = "kp_dummy", .param1 = HOLD_BINDING_PARAM,
+    };
+    struct zmk_behavior_binding_event event = {
+        .position = 20, .timestamp = 20,
+    };
+    zmk_behavior_invoke_binding(&modifier, event, true);
+
+    int next = expect_romaji_at(0, "hi");
+    CHECK(next < mock_event_count, "modifier press should follow prior kana");
+    CHECK(mock_event_log[next].kind == MOCK_EVT_BINDING_PRESS,
+          "expected external binding press after prior kana");
+    TEST_END();
+}
+
+static void test_hold_release_failure_retries_without_losing_state(void) {
+    TEST_BEGIN("release failure keeps hold state until retry succeeds");
+    press_char_ht(KANA_KA, 10, 0, &hold_lshft_200);
+    mock_advance_time(250);
+    CHECK(chordis_is_hold_active(), "hold should be active");
+
+    mock_binding_release_error = -5;
+    release_char(10, 260);
+    CHECK(chordis_is_hold_active(), "failed release must retain hold state");
+
+    mock_binding_release_error = 0;
+    mock_advance_time(280);
+    CHECK(!chordis_is_hold_active(), "scheduled retry should clear hold");
+    CHECK(mock_event_log[mock_event_count - 1].kind == MOCK_EVT_BINDING_RELEASE,
+          "successful retry should invoke release");
+    TEST_END();
+}
+
 /* ── Main ─────────────────────────────────────────────────── */
 
 /* ── Kogaki (小書き) combo tests ──────────────────────────── */
@@ -2291,6 +2425,14 @@ int main(int argc, char **argv) {
     test_holdtap_plain_partner_flush_on_promotion();
     test_holdtap_option_a_both_tap();
     test_holdtap_option_a_hold_base_layer();
+    test_combo_uses_newest_matching_tracker();
+    test_prior_plain_later_ht_tap_forms_combo();
+    test_prior_plain_later_ht_hold_commits_prior_first();
+    test_thumb_claim_cancels_short_hold_timer();
+    test_flush_pending_combo_preserves_sidecar();
+    test_combo_thumb_does_not_strand_ht_sidecar();
+    test_external_binding_boundary_commits_pending_kana();
+    test_hold_release_failure_retries_without_losing_state();
 
     /* Kogaki (小書き) combos */
     test_kogaki_combo_basic();

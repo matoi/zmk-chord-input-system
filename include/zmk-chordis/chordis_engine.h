@@ -141,6 +141,13 @@ void chordis_on_thumb_released(enum chordis_thumb_side side,
 void chordis_engine_flush(int64_t timestamp);
 
 /**
+ * Commit the current chord-input episode before invoking an external binding
+ * whose press may change modifier/layer interpretation. The external binding
+ * must be invoked only after this function returns.
+ */
+void chordis_engine_commit_before_external_binding(int64_t timestamp);
+
+/**
  * Output a single kana code as HID key events (tap: press+release).
  * Handles plain kana, shifted kana (small), dakuten, handakuten.
  * Can be called from any behavior (e.g. &cdis_kana for thumb tap kana output).
