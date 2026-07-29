@@ -292,6 +292,58 @@ static void test_thumb_tracker_exhaustion_recovers(void) {
     TEST_END();
 }
 
+static void test_suppressed_thumb_releases_cannot_evict_tracked_off(void) {
+    TEST_BEGIN("retry: suppressed thumb releases cannot evict tracked OFF");
+
+    static const struct chordis_hold_config hold_200 = {
+        .binding = {
+            .behavior_dev = "hold_dummy",
+            .param1 = 0xCAFE0200,
+        },
+        .tapping_term_ms = 200,
+    };
+    press_char_ht(KANA_KA, 10, 0, &hold_200);
+
+    struct zmk_behavior_binding external = {
+        .behavior_dev = "external_dummy",
+        .param1 = 0xDEAD,
+    };
+    struct zmk_behavior_binding_event external_event = {
+        .position = 50,
+        .timestamp = 0,
+    };
+    mock_binding_release_error = -5;
+    CHECK(chordis_binding_release_or_defer(&external, external_event) < 0,
+          "external release failure must enter retry state");
+
+    /* With MAX_TRACKERS=2, the deferred queue has four entries. These presses
+     * are all suppressed by the pending release, so their matching OFF events
+     * must not consume any of those entries. */
+    for (uint32_t position = 30; position < 34; position++) {
+        int64_t timestamp = (int64_t)(position - 29);
+        press_thumb(CHORDIS_SHIFT_0, position, timestamp);
+        release_thumb(CHORDIS_SHIFT_0, position, timestamp);
+    }
+
+    release_char(10, 5);
+
+    mock_binding_release_error = 0;
+    mock_advance_time(10);
+    mock_advance_time(250);
+
+    CHECK(!chordis_binding_release_pending(),
+          "external release retry must complete");
+    CHECK(!chordis_is_hold_active(),
+          "the tracked physical OFF must prevent a false HOLD");
+    CHECK(mock_event_count == 5 &&
+              mock_event_log[0].kind == MOCK_EVT_BINDING_RELEASE &&
+              mock_event_log[0].value == 0xDEAD,
+          "retry release must precede the recovered tap");
+    CHECK(expect_romaji_at(1, "ka") == mock_event_count,
+          "the original hold-tap key must resolve as kana");
+    TEST_END();
+}
+
 static void test_passthrough_state_reference_count(void) {
     TEST_BEGIN("passthrough state uses a safe reference count");
 
@@ -3046,6 +3098,7 @@ int main(int argc, char **argv) {
     if (argc > 1 && strcmp(argv[1], "--tracker-overflow") == 0) {
         test_tracker_exhaustion_recovers();
         test_thumb_tracker_exhaustion_recovers();
+        test_suppressed_thumb_releases_cannot_evict_tracked_off();
         fprintf(stderr, "\n%d run, %d failed\n", tests_run, tests_failed);
         return tests_failed ? 1 : 0;
     }

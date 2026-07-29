@@ -334,6 +334,7 @@ static struct {
      * is sufficient because each tracked press can produce at most one OFF. */
     struct deferred_release_event
         deferred_releases[CHORDIS_MAX_TRACKERS * 2];
+    bool deferred_release_recovery_needed;
 } sm;
 
 /* ── Physical thumb-slot helpers ──────────────────────────────
@@ -378,6 +379,16 @@ static void thumb_mark_released(uint32_t position) {
 static bool thumb_any_held(void) {
     for (int i = 0; i < CHORDIS_MAX_TRACKERS; i++) {
         if (sm.thumb_slots[i].held) return true;
+    }
+    return false;
+}
+
+static bool thumb_position_held(uint32_t position) {
+    for (int i = 0; i < CHORDIS_MAX_TRACKERS; i++) {
+        if (sm.thumb_slots[i].held &&
+            sm.thumb_slots[i].position == position) {
+            return true;
+        }
     }
     return false;
 }
@@ -1353,6 +1364,44 @@ static bool defer_release_event(
     return true;
 }
 
+static void defer_tracked_release_event(
+    enum deferred_release_type type,
+    enum chordis_thumb_side thumb_side,
+    struct zmk_behavior_binding_event event) {
+    bool tracked =
+        type == DEFERRED_CHAR_RELEASE
+            ? char_position_held(event.position)
+            : thumb_position_held(event.position);
+
+    /* Presses arriving after a generic release failure are suppressed before
+     * physical tracking. Their later OFF events must be consumed here rather
+     * than occupying capacity reserved for releases of accepted presses. */
+    if (!tracked) {
+        LOG_DBG("untracked release ignored during binding retry: type=%d pos=%u",
+                type, event.position);
+        return;
+    }
+
+    if (!defer_release_event(type, thumb_side, event)) {
+        /* Filtering above makes exhaustion unreachable under the table-size
+         * invariant. Preserve a safe recovery path if that invariant is ever
+         * violated instead of silently losing a physical OFF. */
+        sm.deferred_release_recovery_needed = true;
+    }
+}
+
+static void recover_deferred_release_overflow_locked(int64_t timestamp) {
+    if (!sm.deferred_release_recovery_needed ||
+        chordis_binding_release_pending()) {
+        return;
+    }
+
+    sm.deferred_release_recovery_needed = false;
+    if (chordis_engine_flush_locked(timestamp) < 0) {
+        sm.deferred_release_recovery_needed = true;
+    }
+}
+
 static int deferred_release_first(void) {
     int first = -1;
 
@@ -2102,14 +2151,14 @@ void chordis_on_char_pressed(const uint32_t kana[CHORDIS_KANA_SLOTS],
 
 static void chordis_on_char_released_locked(struct zmk_behavior_binding_event event) {
     if (chordis_binding_release_pending()) {
-        (void)defer_release_event(DEFERRED_CHAR_RELEASE, CHORDIS_SHIFT_0,
-                                  event);
+        defer_tracked_release_event(
+            DEFERRED_CHAR_RELEASE, CHORDIS_SHIFT_0, event);
         return;
     }
     process_expired_deadlines_before_event(event.timestamp);
     if (chordis_binding_release_pending()) {
-        (void)defer_release_event(DEFERRED_CHAR_RELEASE, CHORDIS_SHIFT_0,
-                                  event);
+        defer_tracked_release_event(
+            DEFERRED_CHAR_RELEASE, CHORDIS_SHIFT_0, event);
         return;
     }
     LOG_DBG("char_released pos=%d state=%d", event.position, sm.state);
@@ -2664,12 +2713,12 @@ void chordis_on_thumb_pressed(enum chordis_thumb_side side,
 static void chordis_on_thumb_released_locked(enum chordis_thumb_side side,
                                              struct zmk_behavior_binding_event event) {
     if (chordis_binding_release_pending()) {
-        (void)defer_release_event(DEFERRED_THUMB_RELEASE, side, event);
+        defer_tracked_release_event(DEFERRED_THUMB_RELEASE, side, event);
         return;
     }
     process_expired_deadlines_before_event(event.timestamp);
     if (chordis_binding_release_pending()) {
-        (void)defer_release_event(DEFERRED_THUMB_RELEASE, side, event);
+        defer_tracked_release_event(DEFERRED_THUMB_RELEASE, side, event);
         return;
     }
     LOG_DBG("thumb_released side=%d state=%d thumb_used=%d",
@@ -2820,7 +2869,11 @@ void chordis_engine_resume_after_binding_release(void) {
      * commit before the next external input arrives. */
     if (!chordis_binding_release_pending() &&
         deferred_release_first() < 0) {
-        process_expired_deadlines_before_event(k_uptime_get());
+        if (sm.deferred_release_recovery_needed) {
+            recover_deferred_release_overflow_locked(k_uptime_get());
+        } else {
+            process_expired_deadlines_before_event(k_uptime_get());
+        }
     }
 
     ENGINE_UNLOCK();
@@ -3238,6 +3291,7 @@ static void tapping_term_handler_locked(struct k_work *work) {
             if (chordis_pending_auto_off_layer >= 0) {
                 schedule_auto_off_locked(ev.timestamp);
             }
+            recover_deferred_release_overflow_locked(ev.timestamp);
         }
         return;
     }
