@@ -1,64 +1,73 @@
 # Reference
 
-This document collects the detailed usage and customization options that were intentionally removed from `README.md`.
-Examples use plain DTS and plain ZMK-style keymap snippets.
+This document is the configuration reference for chordis behaviors, macros, and
+Devicetree properties. The normative input rules and output ordering are defined
+in the Japanese [Chordis Input Specification](chordis-spec.md).
 
 Japanese version: [reference.md](reference.md)
 
-## Preset Includes
+## Presets
 
-Available preset includes:
+```dts
+#include <behaviors/cdis-naginata.dtsi>
+#include <behaviors/cdis-nicola.dtsi>
+```
 
-- `#include <behaviors/cdis-naginata.dtsi>`
-- `#include <behaviors/cdis-nicola.dtsi>`
+The Naginata preset includes character and thumb behaviors plus yōon, dakuten,
+handakuten, and small-kana combos. The NICOLA preset includes the standard
+layout's character behaviors and two thumb behaviors.
 
-`cdis-naginata.dtsi` includes built-in combo tables for yoon, dakuten, handakuten, and kogaki.
-`cdis-nicola.dtsi` provides the standard NICOLA character and thumb behaviors.
+See [Getting Started](getting-started.en.md) for layout macros and minimal
+keymaps.
 
 ## Core Behaviors
 
-Common behavior names:
+| binding | purpose | parameter |
+| --- | --- | --- |
+| `&cdis_on` | turn on the chord-input layer and IME | layer |
+| `&cdis_off` | turn off the chord-input layer and IME | layer |
+| `&cdis_thumb_l` | left thumb shift | tap-binding parameter |
+| `&cdis_thumb_r` | right thumb shift | tap-binding parameter |
+| `&cdis_pt_word` | temporary ASCII passthrough (defined by Naginata preset) | none |
+| `&cdis_*` | preset or user-defined character | none |
 
-- `&cdis_on`: turn a chord input layer on and tap the configured IME-on key
-- `&cdis_off`: turn a chord input layer off and tap the configured IME-off key
-- `&cdis_thumb_l`, `&cdis_thumb_r`: thumb-shift behaviors
-- `&cdis_*`: character behaviors defined by a preset or by your own `CHORD_INPUT_BEHAVIOR*` macro
-- `&cdis_pt_word`: temporary ASCII passthrough mode when provided by the preset
+The layer-placement constraint and exact behavior are normative in the
+[Chordis Input Specification](chordis-spec.md).
 
-## Layer Placement
+Public Devicetree compatibles:
 
-The chord input layer must be the lowest non-default layer.
-This is important because ZMK resolves bindings from higher layers first.
+| compatible | binding cells | purpose |
+| --- | ---: | --- |
+| `zmk,behavior-chord-input` | 0 | character |
+| `zmk,behavior-chord-input-kana` | 1 | direct kana-ID output |
+| `zmk,behavior-chord-input-thumb` | 1 | shift and standalone tap |
+| `zmk,behavior-chord-input-toggle` | 1 | mode on/off |
+| `zmk,behavior-chord-input-passthrough` | 0 | external-binding wrapper |
+| `zmk,behavior-chord-input-passthrough-word` | 0 | temporary ASCII mode |
+| `zmk,chord-input-config` | none | global configuration |
+| `zmk,chord-input-char-combo` | none | character-combo definition |
 
-```c
-#define LAYER_BASE 0
-#define LAYER_CDIS 1
-#define LAYER_NUM 2
-#define LAYER_FN 3
-```
+## Character Behaviors
 
-## Rearranging Keys in the Keymap
+### Rearranging a layout
 
-To change key positions, keep the behavior definitions and rearrange where they are used in `bindings`.
+To change positions without changing character faces, reorder the bindings in
+the keymap:
 
 ```dts
 nicola_layer {
     bindings = <
-        &cdis_kuten   &cdis_ka   &cdis_ta   &cdis_ko   &cdis_sa
-        &cdis_ra      &cdis_ti   &cdis_ku   &cdis_tu   &cdis_comma
-        &cdis_touten  &cdis_dakuten
-        &cdis_si      &cdis_u    &cdis_te   &cdis_ke   &cdis_se
-        &cdis_ha      &cdis_to   &cdis_ki   &cdis_i    &cdis_nn
-        &cdis_period  &cdis_hi   &cdis_su   &cdis_hu   &cdis_he
-        &cdis_me      &cdis_so   &cdis_ne   &cdis_ho   &cdis_nakaguro
-                            &cdis_thumb_l SPACE  &cdis_thumb_r SPACE
+        &cdis_kuten &cdis_ka &cdis_ta &cdis_ko &cdis_sa
+        &cdis_u     &cdis_si &cdis_te &cdis_ke &cdis_se
+        &cdis_period &cdis_hi &cdis_su &cdis_hu &cdis_he
+        &cdis_thumb_l SPACE   &cdis_thumb_r SPACE
     >;
 };
 ```
 
-## Overriding Kana on Existing Behaviors
+### Overriding faces
 
-After including a preset, you can override the `kana` property of an existing behavior.
+An existing node can be overridden after including a preset:
 
 ```dts
 #include <behaviors/cdis-nicola.dtsi>
@@ -66,23 +75,13 @@ After including a preset, you can override the `kana` property of an existing be
 &cdis_ka {
     kana = <KANA_KA KANA_E KANA_GI>;
 };
-
-&cdis_kuten {
-    kana = <KANA_WA KANA_SMALL_A KANA_SMALL_A>;
-};
 ```
 
-The `kana` property is an array of 3 to 5 values:
+`kana` takes 3–5 values in the form
+`<unshifted shift0 shift1 [shift2] [shift3]>`. Kana constants are declared by
+`<zmk-chordis/keys.h>`.
 
-- `<unshifted shift0 shift1>`
-- `<unshifted shift0 shift1 shift2>`
-- `<unshifted shift0 shift1 shift2 shift3>`
-
-Kana constants are defined in `include/zmk-chordis/keys.h`.
-
-## Defining Custom Character Behaviors
-
-Use the helper macros from `#include <zmk-chordis/chord-input-map.h>`.
+### Defining characters
 
 ```dts
 #include <zmk-chordis/keys.h>
@@ -97,36 +96,30 @@ Use the helper macros from `#include <zmk-chordis/chord-input-map.h>`.
 };
 ```
 
-These become `&cdis_my_wa`, `&cdis_my_ka`, and `&cdis_my_ta` in your keymap.
+These create `&cdis_my_wa`, `&cdis_my_ka`, and `&cdis_my_ta`.
 
-## Mixing Non-Kana Keycodes with Kana Slots
+### Raw keycodes
 
-Use `CDIS_KEY()` to place a raw ZMK keycode into a kana slot.
+Use `CDIS_KEY()` to encode a ZMK keycode as a character face:
 
 ```dts
-#include <zmk-chordis/keys.h>
-#include <zmk-chordis/chord-input-map.h>
-
-/ {
-    behaviors {
-        CHORD_INPUT_BEHAVIOR5(my_bspc, CDIS_KEY(BSPC), KANA_SA, KANA_NONE, KANA_NONE, KANA_NONE)
-        CHORD_INPUT_BEHAVIOR5(my_left, CDIS_KEY(LEFT), CDIS_KEY(LEFT), KANA_NONE, KANA_NONE, KANA_NONE)
-    };
-};
+CHORD_INPUT_BEHAVIOR5(
+    my_bspc,
+    CDIS_KEY(BSPC), KANA_SA, KANA_NONE, KANA_NONE, KANA_NONE
+)
 ```
 
-This is how presets like Naginata place navigation or backspace on character positions.
+## Thumb Behaviors
 
-## Thumb Tap Behavior
-
-Thumb behaviors default to `&kp` and receive the tap keycode from the keymap.
+Preset thumb behaviors invoke `&kp` when tapped and take its parameter from the
+keymap:
 
 ```dts
 &cdis_thumb_l SPACE
 &cdis_thumb_r SPACE
 ```
 
-You can override the underlying tap behavior on the node itself:
+Override `bindings` to select another tap behavior:
 
 ```dts
 &cdis_thumb_r {
@@ -134,17 +127,14 @@ You can override the underlying tap behavior on the node itself:
 };
 ```
 
-Then the keymap can pass a mouse button or another parameter that matches the behavior.
+The thumb node's `side` is `"left"`, `"right"`, `"shift2"`, or `"shift3"`.
+`bindings` selects the behavior invoked for a standalone tap.
 
-## Built-In Hold-Tap for Character Keys
+## Built-In Hold-Tap
 
-Combo-candidate keys should use the built-in hold-tap support instead of wrapping them in standard ZMK `hold-tap`.
-
-The simplest pattern is to extend an existing preset behavior:
+Add a hold action to an existing character:
 
 ```dts
-#include <behaviors/cdis-nicola.dtsi>
-
 &cdis_si {
     hold-behavior = <&kp>;
     hold-param = <LSHFT>;
@@ -153,94 +143,68 @@ The simplest pattern is to extend an existing preset behavior:
 };
 ```
 
-If you need a separate plain and hold-tap version of the same kana, define a new behavior:
+Or define a separate node:
 
 ```dts
-#include <zmk-chordis/chord-input-map.h>
-
-/ {
-    behaviors {
-        CHORD_INPUT_BEHAVIOR_HT(si_lshft, KANA_SI, KANA_A, KANA_ZI, &kp, LSHFT)
-    };
-};
+CHORD_INPUT_BEHAVIOR_HT(si_lshft, KANA_SI, KANA_A, KANA_ZI, &kp, LSHFT)
 ```
 
-Available hold-tap helper variants:
+Available helpers are `CHORD_INPUT_BEHAVIOR_HT`,
+`CHORD_INPUT_BEHAVIOR_HT_T`, `CHORD_INPUT_BEHAVIOR4_HT`,
+`CHORD_INPUT_BEHAVIOR4_HT_T`, `CHORD_INPUT_BEHAVIOR5_HT`, and
+`CHORD_INPUT_BEHAVIOR5_HT_T`.
 
-- `CHORD_INPUT_BEHAVIOR_HT`
-- `CHORD_INPUT_BEHAVIOR_HT_T`
-- `CHORD_INPUT_BEHAVIOR4_HT`
-- `CHORD_INPUT_BEHAVIOR4_HT_T`
-- `CHORD_INPUT_BEHAVIOR5_HT`
-- `CHORD_INPUT_BEHAVIOR5_HT_T`
+Character-node hold-tap properties:
 
-Rolling decisions are based on press order:
+| property | default | purpose |
+| --- | ---: | --- |
+| `hold-behavior` | absent | behavior invoked on hold |
+| `hold-param` | absent | parameter passed to the hold behavior |
+| `tapping-term-ms` | `0` | per-key value; `0` inherits global |
+| `quick-tap-ms` | `0` | per-key value; `0` inherits global |
+| `require-prior-idle-ms` | `0` | per-key value; `0` inherits global |
+| `hold-after-partner-release-ms` | `0` | per-key value; `0` inherits global |
+| `hold-required-key-positions` | empty | positions allowed as hold partners |
 
-- If a plain character is followed by a hold-tap character and the latter
-  resolves as a tap, the registered character combo wins.
-- If the latter resolves as a hold, the earlier character is committed as
-  kana before the hold binding is pressed. The modifier never applies
-  retroactively to the earlier character.
-- A character pressed after the hold-tap key may instead become its hold
-  partner and be delivered through its default-layer binding.
-- If several buffered keys can combo with a new key, the most recently pressed
-  matching key wins. Position order breaks an equal-timestamp tie.
-- If a thumb claims the character before its tapping term, the character is
-  committed to its tap role and cannot later promote to hold.
+The decision rules, inheritance, and boundary cases are defined in the
+[Chordis Input Specification](chordis-spec.md).
 
-Pressing a modifier or layer behavior wrapped by `ZMK_NC_PASSTHROUGH` also
-commits pending chord input before the inner binding is pressed. For example,
-a buffered `hi` followed by `&kp LCTRL` cannot turn into Ctrl-H / Ctrl-I.
+## Passthrough
 
-## Passthrough-Word
+### Explicit behaviors
 
-When the preset provides `&cdis_pt_word`, you can place it on any layer to
-temporarily send ASCII by directly invoking the default-layer binding at the
-same physical position. Intermediate non-default layers are not searched.
+Wrap modifiers and layer behaviors with `ZMK_NC_PASSTHROUGH`:
 
 ```dts
-some_layer {
-    bindings = <
-        &cdis_pt_word
-    >;
-};
+#include <zmk-chordis/helpers.h>
+
+ZMK_NC_PASSTHROUGH(cdis_lctrl, bindings = <&kp LCTRL>;)
 ```
 
-Typical configuration:
+Place `&cdis_lctrl` in the keymap. A naked `&kp LCTRL` on the chord-input
+layer is outside the supported configuration.
+The generated node's `bindings` property selects the inner binding invoked
+when passthrough is inactive.
+
+### Passthrough word
 
 ```dts
 &cdis_pt_word {
     continue-list = <UNDERSCORE BACKSPACE DELETE MINUS SPACE>;
     ime-keycode = <LANG2>;
     ime-restore-keycode = <LANG1>;
+    strict-modifiers;
 };
 ```
 
-When a non-continuation key ends the mode, `LANG1` restores kana input before
-that terminating key is sent to the host.
+| property | purpose |
+| --- | --- |
+| `continue-list` | additional keycodes that keep the mode active |
+| `ime-keycode` | IME key on activation; `0` disables it |
+| `ime-restore-keycode` | IME key on deactivation; `0` disables it |
+| `strict-modifiers` | check alphanumerics against `continue-list` while modified |
 
-Only one instance can be active. Pressing another instance switches
-exclusively to its configuration without sending `LANG1` between them.
-
-## Auto-Off
-
-Use `auto-off-keys` on `&cdis_config` to leave the chord input layer automatically when certain modifier-key combinations are pressed.
-
-```dts
-&cdis_config {
-    auto-off-keys = <(MOD_LCTL|MOD_RCTL) X
-                     (MOD_LCTL|MOD_RCTL) S
-                     (MOD_LALT|MOD_RALT) X>;
-};
-```
-
-## Passthrough for Implicit-Modifier Behaviors
-
-ZMK does not expose a public getter for the active state of `&caps_word` or
-`&shift_word`. Therefore, `passthrough-behaviors` is an explicit provider ABI:
-each referenced behavior's device data must begin with a `bool active` member.
-The ZMK `&caps_word` and `&shift_word` implementations at the supported
-revision satisfy this contract.
+### Stateful behaviors
 
 ```dts
 &cdis_config {
@@ -248,70 +212,49 @@ revision satisfy this contract.
 };
 ```
 
-Revalidate this provider contract when updating ZMK or an external behavior.
-A custom C behavior may alternatively call
-`chordis_passthrough_state_acquire()` and
-`chordis_passthrough_state_release()` on its state transitions.
+Each target must implement the provider ABI: its device data begins with
+`bool active`. See the [Chordis Input Specification](chordis-spec.md) for the
+external-provider ABI, pre-activation commit requirement, and explicit C API.
 
-## Timing Configuration
-
-Timing options are configured on `&cdis_config`.
+## Global Configuration
 
 ```dts
 &cdis_config {
     timeout-ms = <150>;
     sequential-threshold = <3>;
     sequential-min-overlap-ms = <20>;
+
+    default-tapping-term-ms = <180>;
+    default-quick-tap-ms = <120>;
+    default-require-prior-idle-ms = <100>;
+    hold-after-partner-release-ms = <30>;
+
+    auto-off-keys = <
+        (MOD_LCTL|MOD_RCTL) X
+        (MOD_LCTL|MOD_RCTL) S
+        (MOD_LALT|MOD_RALT) X
+    >;
 };
 ```
 
-## Hold-Tap Globals
+| property | DTS default | valid range |
+| --- | ---: | ---: |
+| `timeout-ms` | 100 | 1–60000 |
+| `sequential-threshold` | 2 | 1–1000 |
+| `sequential-min-overlap-ms` | 20 | 0–60000 |
+| `default-tapping-term-ms` | 200 | 1–60000 |
+| `default-quick-tap-ms` | 0 | 0–60000 |
+| `default-require-prior-idle-ms` | 0 | 0–60000 |
+| `hold-after-partner-release-ms` | 30 | 0–60000 |
 
-The hold-tap timing properties have global defaults on `&cdis_config`, used when a per-key behavior leaves the value at the inherit sentinel `0`. This avoids repeating the same value across every home-row-mod key.
+`auto-off-keys` is a sequence of `(modifier mask, encoded keycode)` pairs.
+Semantic relationships among these properties are defined in the
+[Chordis Input Specification](chordis-spec.md).
 
-```dts
-&cdis_config {
-    default-tapping-term-ms        = <180>;
-    default-quick-tap-ms           = <120>;
-    default-require-prior-idle-ms  = <100>;
-    hold-after-partner-release-ms  = <30>;
-};
-```
+## Character Combos
 
-Resolution order (per knob):
-
-1. Per-key value on the character behavior, if non-zero.
-2. Global default on `&cdis_config`.
-3. Built-in fallback (`default-tapping-term-ms = 200`, `default-quick-tap-ms = 0`, `default-require-prior-idle-ms = 0`, `hold-after-partner-release-ms = 30`).
-
-`hold-after-partner-release-ms` is a short grace period after a plain combo partner is released during which an HT-undecided peer can still flip the press to a combo. It never makes HOLD commit earlier than `tapping-term-ms`. If the partner release happens near the `tapping-term-ms` boundary, this can delay HOLD slightly beyond the tapping term. Keep it much smaller than `tapping-term-ms`; it is meant to absorb release-order jitter and avoid unintended modifier activation, not to define the primary hold/tap threshold.
-
-Timing values are checked at build time only against absolute safety bounds;
-no ordering relationship between settings is enforced. Valid ranges are
-`timeout-ms` 1–60000, `sequential-threshold` 1–1000,
-`sequential-min-overlap-ms` 0–60000, `default-tapping-term-ms` 1–60000,
-all other global timing values 0–60000, and all per-key timing values
-0–60000 (where 0 means inherit).
-
-For each HT, the HOLD commit deadline is:
-
-```text
-max(HT pressed + tapping-term-ms,
-    partner released + hold-after-partner-release-ms)
-```
-
-When several HT-undecided keys are pending on the same plain partner release, the engine uses the latest effective deadline among them. This prevents a short-window HT from truncating another HT that intentionally waits longer for combo release.
-
-`tapping-term-ms`, `quick-tap-ms`, `require-prior-idle-ms`, and `hold-after-partner-release-ms` may be overridden per key.
-
-To explicitly disable `quick-tap-ms` on a single key while a non-zero global is active, set the per-key value to `<1>` (any non-zero value bypasses inheritance, and `1` is functionally a no-op for repeat protection).
-
-`require-prior-idle-ms` is rolling-input protection: an HT key pressed less than this many milliseconds after the previous key release is forced to tap. The previous release may be from the same physical key. To explicitly disable it on a single key while a non-zero global is active, set that key's value to `<1>`.
-
-## Combo Tables
-
-Naginata includes combo tables automatically through its preset include.
-If you are defining your own layout, combo nodes use the `zmk,chord-input-char-combo` compatible.
+Register a custom two-character combo with a Devicetree node. A second node
+with the operands reversed is unnecessary.
 
 ```dts
 / {
@@ -324,7 +267,18 @@ If you are defining your own layout, combo nodes use the `zmk,chord-input-char-c
 };
 ```
 
-See also:
+## Kconfig
 
-- [getting-started.md](getting-started.md)
-- [design.md](design.md)
+| symbol | default | range | purpose |
+| --- | ---: | ---: | --- |
+| `CONFIG_ZMK_CHORDIS_MAX_CHAR_COMBOS` | 128 | 1–512 | registered character combos |
+| `CONFIG_ZMK_CHORDIS_MAX_TRACKERS` | 10 | 2–32 | entries in each tracker table |
+
+Each character combo uses 12 bytes of RAM. The tracker limit independently
+sizes the logical-character, physical-character, and physical-thumb tables.
+
+## Related Documents
+
+- [Chordis Input Specification](chordis-spec.md) (Japanese)
+- [Getting Started](getting-started.en.md)
+- [Design and Architecture](design.md) (Japanese)

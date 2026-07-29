@@ -1,0 +1,906 @@
+# Chordis 入力方式仕様書
+
+この文書は、`zmk-chord-input-system`（以下 Chordis）の入力方式を規定する。
+構成と記述粒度は、NICOLA 日本語入力コンソーシアムの
+[NICOLA配列規格書](http://nicola.sunicom.co.jp/spec/kikaku.htm) に合わせている。
+
+Chordis は NICOLA の同時打鍵判定を基礎とするが、NICOLA 配列だけを実装するもの
+ではない。薙刀式などの文字キー同士のコンボ、最大4種類のシフト、文字キー内蔵
+hold-tap、ZMKのレイヤーおよびbehaviorとの協調を扱う。そのため、NICOLAと異なる
+動作を意図的に採用している箇所がある。
+
+本文中の「NICOLAとの差分」は、原規格と異なることを認識したうえで採用した
+Chordisの仕様を示す。
+
+この文書はChordisの規範仕様である。実装または他の解説文書と矛盾する場合は、
+意図的な仕様変更が別途決定されない限り、この文書へ適合するよう修正する。
+
+---
+
+## 本文
+
+## 1. 適用範囲
+
+この仕様は、ZMK上で動作するChordisの次の事項を規定する。
+
+- 文字キー、シフトキーおよび親指キーの論理的な役割
+- 単独打鍵、シフト打鍵、文字コンボの判定
+- 複数キーが重なった場合の割り当て
+- 文字キー内蔵hold-tapの解決
+- かなまたは生のZMK keycodeの出力
+- Chord Input layer、OSのIMEおよび外部behaviorとの協調
+- タイムアウト、復旧境界およびエラー時の処理
+
+物理キーの形状、間隔、傾斜、分割方法、通信方式および特定キーボード上の絶対位置
+は規定しない。
+
+ChordisはOS側のかな漢字変換を行わない。かなは原則としてローマ字HID列へ変換し、
+ローマ字入力が有効なOSの日本語IMEへ送る。
+
+英数入力そのものの配列は規定しない。ただし、Chord Input layerから英数入力へ
+パススルーするときは、同じ物理位置のdefault layer bindingを使用する。
+
+> **NICOLAとの差分:** NICOLA規格はかな漢字モードにおける標準配列と文字選択を
+> 規定する。Chordisは配列を固定せず、NICOLA以外の配列、文字コンボ、追加シフト、
+> hold-tapおよび非かなkeycodeを扱う汎用入力エンジンである。
+
+## 2. 用語の意味
+
+### 2.1 打鍵
+
+物理キーを押してから離すまでの操作をいう。押下をON、解放をOFFまたはreleaseと
+呼ぶ。
+
+### 2.2 文字キー
+
+`zmk,behavior-chord-input` behaviorが配置されたキーをいう。各文字キーは次の
+最大5面を持つ。
+
+1. 単独面
+2. shift 0面
+3. shift 1面
+4. shift 2面
+5. shift 3面
+
+各面には、かなID、`KANA_NONE`、または生のZMK encoded keycodeを割り当てられる。
+
+### 2.3 シフトキー
+
+`zmk,behavior-chord-input-thumb` behaviorが配置され、文字キーのシフト面を選択する
+キーをいう。論理シフトは `shift 0` から `shift 3` までの4種類である。
+
+標準NICOLAプリセットでは、`shift 0`を左親指、`shift 1`を右親指として使用する。
+薙刀式などでは、これらをcenter shiftその他のシフトとして利用できる。
+
+### 2.4 親指キー
+
+この文書では、シフトキーのうちNICOLAの左右親指に相当するもの、または単独tap
+bindingを持つChordisシフトキーを、文脈に応じて親指キーと呼ぶ。
+
+### 2.5 親指単独打鍵
+
+親指キーが文字入力に使われずに押して離された操作をいう。Chordisはその親指に
+設定されたtap bindingをpress、releaseの順にinvokeする。標準プリセットでは
+`SPACE`を割り当てる。
+
+### 2.6 単独打鍵
+
+文字キーがシフトおよび文字コンボに使われず、単独面を出力する操作をいう。
+
+### 2.7 シフト打鍵
+
+文字キーと論理シフトが組になり、そのシフト面を出力する操作をいう。親指先行
+（Prefix）と文字先行（Postfix）の両方を含む。
+
+### 2.8 文字コンボ
+
+2つの文字キーの面に割り当てられた値を、登録済みcombo tableによって1つの結果へ
+変換する操作をいう。2段のcomboを連鎖させた3キー入力をchain comboと呼ぶ。
+
+### 2.9 combo candidate
+
+いずれかの面がcombo tableの入力として登録されている文字キーをいう。
+
+### 2.10 hold-tap文字キー
+
+かな面に加えて`hold-behavior`を持ち、tapなら文字入力、holdなら指定behaviorとして
+動作するChordis文字キーをいう。通常のZMK hold-tapで外側から包まず、Chordisの
+状態機械内で判定する。
+
+### 2.11 tracker
+
+未確定の文字、hold-tap、確定済みholdなどを物理positionと押下時刻に結び付けて
+保持する内部レコードをいう。論理順序は格納slotではなく押下時刻で決まる。同時刻
+の場合はpositionで順序を確定する。
+
+### 2.12 同時打鍵判定時間
+
+文字キーと親指キーを同一のシフト打鍵候補とみなす押下時刻差の上限をいう。
+`timeout-ms`で設定し、既定値は100 msである。
+
+### 2.13 default layer
+
+ZMKが返す現在のdefault layerをいう。Chordisのパススルーは、途中のactive layer
+ではなくdefault layerの同一positionを直接参照する。
+
+## 3. キーの配列
+
+### 3.1 配列の一般則
+
+Chordisコアは文字キーと親指キーの物理位置を固定しない。behaviorが配置された
+positionによってキーの役割を決める。
+
+- `&cdis_*`: 文字キー
+- `&cdis_thumb_*`: 親指または追加シフトキー
+- `&cdis_on`, `&cdis_off`: Chord Input mode切替
+- `&cdis_pt_word`: 一時的ASCII passthrough
+- その他のbinding: Chordis文法に直接参加しないキー
+
+Chord Input layerは最下位のnon-default layer、すなわちdefault layerの直上へ
+配置する。Number、Symbol、Function、Scrollなど一時レイヤーはChord Input layer
+より上へ配置する。
+
+### 3.2 NICOLAプリセット
+
+`cdis-nicola.dtsi`はNICOLA規格書の配列、左右領域、単独面、左親指面および右親指面
+を提供する。2018年11月の正誤表を反映する。
+
+- B01単独はピリオド
+- B10単独は中点
+- D12は単独が濁点、シフトが半濁点
+
+NICOLAプリセットの`shift 0`は左親指、`shift 1`は右親指とする。shift 2および
+shift 3は使用しない。
+
+プリセットが提供する論理配置は次のとおりである。
+
+```text
+上段左: &cdis_kuten  &cdis_ka  &cdis_ta  &cdis_ko  &cdis_sa
+上段右: &cdis_ra  &cdis_ti  &cdis_ku  &cdis_tu  &cdis_comma  &cdis_touten  &cdis_dakuten
+中段左: &cdis_u  &cdis_si  &cdis_te  &cdis_ke  &cdis_se
+中段右: &cdis_ha  &cdis_to  &cdis_ki  &cdis_i  &cdis_nn
+下段左: &cdis_period  &cdis_hi  &cdis_su  &cdis_hu  &cdis_he
+下段右: &cdis_me  &cdis_so  &cdis_ne  &cdis_ho  &cdis_nakaguro
+親指:   &cdis_thumb_l SPACE  /  &cdis_thumb_r SPACE
+```
+
+### 3.3 薙刀式プリセット
+
+`cdis-naginata.dtsi`は薙刀式の文字配置、center shift、拗音、濁音、半濁音、小書き
+comboおよび非かなkeycode面を提供する。
+
+プリセットが提供する論理配置は次のとおりである。
+
+```text
+上段左: &cdis_ng_kogaki  &cdis_ng_ki  &cdis_ng_te  &cdis_ng_si  &cdis_ng_left
+上段右: &cdis_ng_right  &cdis_ng_bspc  &cdis_ng_ru  &cdis_ng_su  &cdis_ng_he
+中段左: &cdis_ng_ro  &cdis_ng_ke  &cdis_ng_to  &cdis_ng_daku_l  &cdis_ng_xtu
+中段右: &cdis_ng_ku  &cdis_ng_daku_r  &cdis_ng_i  &cdis_ng_u  &cdis_ng_chou
+下段左: &cdis_ng_ho  &cdis_ng_hi  &cdis_ng_ha  &cdis_ng_ko  &cdis_ng_hdaku_l
+下段右: &cdis_ng_ta  &cdis_ng_hdaku_r  &cdis_ng_nn  &cdis_ng_ra  &cdis_ng_re
+親指:   &cdis_thumb_l SPACE  /  &cdis_thumb_r SPACE
+```
+
+### 3.4 カスタム配列
+
+利用者は次の変更を行える。
+
+- keymap上で既存behaviorを再配置する
+- 既存behaviorの3〜5面を上書きする
+- 新しい文字behaviorを定義する
+- 新しい文字comboを登録する
+- 親指tap bindingを変更する
+- shift 2およびshift 3を使用する
+- かな面へカーソル、Backspaceなどのkeycodeを配置する
+
+> **NICOLAとの差分:** NICOLAは左右領域と標準文字配置を規定する。Chordisでは
+> NICOLAプリセットだけがその配置に従い、コアは配置を規定しない。また、最大4
+> シフト、5面、任意の親指tap bindingおよび非かなkeycodeを許可する。
+
+## 4. 文字の選択
+
+### 4.1 単独面
+
+文字キーがシフト、文字コンボまたはholdへ解決されなかった場合、`kana[0]`を出力
+する。
+
+### 4.2 シフト面
+
+論理シフト`n`と文字キーが組になった場合、`kana[n + 1]`を出力する。
+
+対応面が`KANA_NONE`なら何も出力しない。別のシフト面へfallbackしない。
+
+### 4.3 かなID
+
+かなIDはChordisのromaji tableを参照し、1文字以上のASCII keycode列へ変換する。
+各ASCII keycodeはpressとreleaseを同期的に発生させる。
+
+例:
+
+- `KANA_KA` → `k`, `a`
+- `KANA_SI` → `s`, `i`
+- `KANA_KYA` → `k`, `y`, `a`
+
+ChordisはOSのIMEがこれらをかなへ変換することを前提とする。
+
+### 4.4 生のZMK keycode
+
+`CDIS_RAW_KEYCODE_THRESHOLD`以上の値は、かなIDではなくZMK encoded keycodeとして
+扱い、pressとreleaseを1回ずつ送る。`CDIS_KEY()`はDTS上で意図を明示するための
+記法である。
+
+### 4.5 文字コンボによる選択
+
+登録された`kana-a`と`kana-b`の組は、押下順に関係なく`result`へ変換する。
+探索は両キーの全かな面を対象とする。
+
+シフト中の優先順位は次のとおりとする。
+
+1. 先行キーの現在シフト面と、後続キーの任意面
+2. 先行キーの任意面と、後続キーの現在シフト面
+3. 両キーの任意面同士
+
+### 4.6 chain combo
+
+3キー入力では次の全組合せを試す。
+
+1. combo(1, 2)の結果と3
+2. combo(1, 3)の結果と2
+3. combo(2, 3)の結果と1
+
+直接comboがなくても、3キー目でchain comboが成立し得る2キーは保留する。
+
+> **NICOLAとの差分:** NICOLAの文字選択は単独、左親指、右親指の3面である。
+> Chordisは最大5面、文字同士のcombo、chain comboおよび生keycodeを追加する。
+
+## 5. 同時打鍵
+
+## 5.1 同時打鍵による文字の選択
+
+文字キーと親指キーの押下順は問わない。
+
+- 親指ON → 判定時間内に文字ON: Prefix
+- 文字ON → 判定時間内に親指ON: Postfix
+
+判定時間内に有効な組が成立すれば、対応するシフト面を選択する。
+
+`timeout-ms`は1〜60000 msの範囲で設定できる。既定値は100 msである。NICOLAが
+実験上妥当とする50〜200 msの外も設定可能だが、利用者が意図して選択する値とする。
+
+## 5.2 文字単独打鍵の確定
+
+### 5.2.1 通常文字
+
+通常文字は文字ONでbufferされる。次のいずれかで単独面を確定する。
+
+1. 判定時間が満了した
+2. 別の文字キーがONになり、両者にcomboまたはchain comboの可能性がない
+3. flushまたは外部binding境界が発生した
+
+通常文字が判定時間内にOFFになっても、それだけでは直ちに確定しない。trackerを
+判定時間内は保持し、後から親指が到着した場合はPostfixシフト候補にできる。
+
+> **NICOLAとの差分:** NICOLA 5.3では、文字キーOFFは判定時間内でも単独打鍵を
+> 確定する。Chordisの通常文字はrelease後も判定窓の残りでPostfix親指を受理する。
+> これはChordisが採用した、原規格より寛容なPostfix入力である。
+
+### 5.2.2 combo candidate
+
+combo candidateは物理的に押されている間、文字comboの相手を待つ。通常の
+`timeout-ms`が経過しても、1秒単位の安全タイマーへ切り替えて待機を継続する。
+
+combo candidateが相手なしでOFFになった場合、そのreleaseで単独面を確定する。
+release後に親指やcombo相手が到着しても、既に確定したキーへ遡及しない。
+
+> **NICOLAとの差分:** 文字キー同士のcomboはNICOLAに存在しない。Chordisの
+> combo candidateでは、時間窓よりhold/releaseを一次的な意思表示として扱う。
+
+### 5.2.3 hold-tap文字
+
+hold-tap文字がholdへ確定せずOFFになった場合、tapとして単独面を出力する。ただし、
+別trackerとのcomboまたはrolling解決が保留されている場合は、その解決規則を優先
+する。
+
+## 5.3 文字・親指・文字の割り当て
+
+次の3押下が判定時間内にあるものとする。
+
+```text
+文字a ON → 親指s ON → 文字b ON
+```
+
+- `d1 = 親指sの時刻 - 文字aの時刻`
+- `d2 = 文字bの時刻 - 親指sの時刻`
+
+文字comboが優先して成立しない場合、次のように割り当てる。
+
+- `d1 <= d2`: 文字aと親指sを組にし、文字bを次の判定へ残す
+- `d1 > d2`: 文字aを単独とし、親指sと文字bを組にする
+
+同距離では先行文字を優先する。
+
+文字aと文字bにシフト付き文字comboが登録されている場合は、距離比較より先に
+comboを成立させる。
+
+## 5.4 文字・親指・文字OFFの逐次判定
+
+次の順序を対象とする。
+
+```text
+文字a ON → 親指s ON → 文字a OFF
+```
+
+- `t1 = 親指sの時刻 - 文字aのON時刻`
+- `t2 = 文字aのOFF時刻 - 親指sの時刻`
+- `n = sequential-threshold`
+- `m = sequential-min-overlap-ms`
+
+判定は次の順に行う。
+
+1. `t2 < m`なら逐次打鍵
+2. それ以外で` t1 > t2 × n`なら逐次打鍵
+3. それ以外は同時打鍵
+
+逐次打鍵なら文字aを単独出力し、親指sは未使用の`THUMB_HELD`として残す。親指sを
+そのまま離せば、設定された親指tap bindingを出力する。
+
+同時打鍵なら文字aのシフト面を出力し、親指を使用済みとする。
+
+既定値は`n = 2`、`m = 20 ms`である。`n`は1〜1000、`m`は0〜60000 msの絶対範囲
+だけを検証し、`timeout-ms`との大小関係は強制しない。
+
+## 5.5 親指先行中の文字入力
+
+親指が先に押されている場合、通常文字は押下時にシフト面を即時出力する。親指を
+押し続ける限り、後続する通常文字にも同じ論理シフトを適用する。
+
+combo candidateは即時出力せず`THUMB_CHAR_WAIT`へ入り、文字combo相手を待つ。
+相手が来ればシフト付きcomboを探索し、来なければreleaseまたは安全タイマーで
+シフト面を出力する。
+
+> **NICOLAとの差分:** Chordisは親指先行を通常のmodifier holdとして扱い、親指
+> 押下中の待ち時間を設けない。これはNICOLA第6章の緩慢な打鍵への対応に合致する
+> 一方、親指単独tapの確定は最後の親指releaseまで遅れる。
+
+## 5.6 親指・文字・親指の割り当て
+
+```text
+親指a ON → 文字c ON → 親指b ON
+```
+
+Chordisは文字cを最初の論理active親指aで処理する。2つ目の親指bは物理held setへ
+記録するが、既に確定した文字cをbへ再割り当てしない。
+
+> **NICOLAとの差分:** NICOLA 5.4.2は、この並びも押下時刻の近い親指へ適切に
+> 振り分けることを求める。ChordisはPrefix入力の低遅延を優先し、この再配分を
+> 意図的に実装しない。
+
+## 5.7 複数親指の重なり
+
+Chordisは物理的に押されているすべての親指をposition別に保持する。一方、新しい
+入力に使う論理active親指は常に1つとする。
+
+- active親指が押されている間に別の親指を押しても、active親指は変えない
+- non-active親指を離しても、論理状態を変えない
+- active親指を離したとき別の親指が残っていれば、最も新しく押されたheld親指を
+  activeへ昇格する
+- 既にbuffer済みの入力は、開始時に固定したシフト面を使う
+- 新しく押される文字は、昇格後のactive親指を使う
+- 1つの親指episodeで文字が一度でも出力されたら、最後の親指releaseでもtapを
+  出力しない
+- 複数シフトを合成しない
+
+> **NICOLAとの差分:** NICOLAは左右親指の競合を適切に振り分けることを要求する。
+> Chordisは複数物理親指を追跡するが、論理シフトは単一active方式である。
+
+## 5.8 文字コンボの解決
+
+### 5.8.1 2キーcombo
+
+新しい文字キーと複数の保留trackerがcomboを作れる場合、押下時刻が最も新しい
+適合trackerを選ぶ。同時刻の場合はpositionで決定する。
+
+選ばれた2trackerのidentityは`combo_pending`として固定する。別のhold-tap tracker
+が同時に存在しても、押下順先頭の別trackerへ組み替えない。
+
+### 5.8.2 release
+
+pending comboの参加キーがreleaseされたら、登録済みcomboを出力する。登録済み
+comboが成立しなければ、両キーを各単独面として出力する。
+
+### 5.8.3 親指の到着
+
+2キーpending中に親指が到着したら、両キーをtap役へ確定し、次の順に解決する。
+
+1. 現在シフトを優先するshifted combo
+2. 通常の文字combo
+3. 両キーをそれぞれ現在シフト面で出力
+
+親指参加後にhold-tap timerが遡及してholdへ変えることはない。
+
+## 5.9 文字キー内蔵hold-tap
+
+### 5.9.1 基本判定
+
+hold-tap文字は、個別の`tapping-term-ms`満了までにtapへ確定しなければhold候補と
+なる。値が0ならglobal値を継承し、global既定値は200 msである。
+
+キー単独holdでは、物理的に押され続け、rolling blockerがなければtapping termで
+hold bindingをpressする。
+
+### 5.9.2 quick tap
+
+同じpositionの前回releaseからの間隔が`quick-tap-ms`未満の再押下はtapへ固定する。
+per-keyの0はglobal継承、1 msは非0 globalを実質無効化する指定として扱う。
+
+### 5.9.3 prior idle
+
+hold-tapキー自身の押下と直前のいずれかのキーreleaseとの間隔が
+`require-prior-idle-ms`未満ならtapへ固定する。前回releaseは同じpositionでも
+対象とする。
+
+### 5.9.4 prior plain blocker
+
+先行するplain文字が物理的に押されている途中でhold-tap文字が押された場合、その
+hold-tapはtapping termだけではholdへ昇格しない。先行plainの物理release後に、
+他の条件を満たせばholdへ進める。
+
+先行plainと後続hold-tapが登録済みcomboを作る場合は、次のように解決する。
+
+- 後続hold-tapがtap: comboを出力
+- 後続hold-tapがhold: 先行plainをかなとしてcommitしてからhold bindingをpress
+
+先行文字へmodifierを遡及適用しない。
+
+### 5.9.5 hold partnerの制限
+
+`hold-required-key-positions`が設定されている場合、未確定中に押された最初の
+non-self positionだけでhold許可を決める。
+
+- list内: hold資格を維持する
+- list外: holdを禁止しtapへ固定する
+- 一度決めた結果を後続partnerで反転しない
+- partnerなしの単独holdは通常どおり許可する
+
+### 5.9.6 partner releaseの猶予
+
+plain combo partnerが先にreleaseされ、hold-tapが未確定の場合、次のdeadlineの
+遅い方まで待つ。
+
+```text
+max(HT押下 + tapping-term-ms,
+    partner release + hold-after-partner-release-ms)
+```
+
+猶予内にhold-tapがreleaseされればtapまたはcomboを優先する。releaseされなければ
+holdを確定する。複数hold-tapが同じplain releaseに関わる場合は、それぞれの
+effective deadlineの最大値を使う。
+
+### 5.9.7 hold確定時の出力順序
+
+- hold-tapより前に押されたplain文字は、hold bindingのpressより前にかなとして
+  commitする
+- hold-tapより後に押され、そのholdのpartnerとなったplainキーは、hold確定後に
+  default layerの同一positionをpress、releaseする
+- hold中の新しいChordis文字キーは、default layerへpassthroughできる
+
+### 5.9.8 behavior失敗
+
+- hold bindingのpressが失敗した場合、そのhold-tapキーを抑止し、残るplain文字を
+  かなとして回収する
+- hold bindingのreleaseが失敗した場合、hold状態を失わず10 ms後にreleaseを再試行
+  する
+
+> **NICOLAとの差分:** 文字キーのmodifier-on-hold、rolling保護、partner制約、
+> quick tapおよびbase-layer replayはChordis固有の拡張である。
+
+## 5.10 親指単独打鍵
+
+親指episodeの最後の物理親指がreleaseされた時点で、そのepisode中に文字が一度も
+使われていなければ、active親指に保存されたtap bindingをinvokeする。
+
+別の親指が残っている途中releaseではtapを出力しない。
+
+親指tap bindingは`&kp SPACE`に限定しない。任意の1-parameter behaviorを設定できる。
+
+> **NICOLAとの差分:** NICOLAは共用型親指の組合せを限定する。Chordisはカスタム
+> キーボード用途を優先し、任意のtap bindingを許可する。
+
+## 6. アクセシビリティ対応
+
+### 6.1 緩慢な打鍵
+
+親指を先に押した場合、Chordisは`timeout-ms`で親指を失効させない。親指が物理的に
+押されている間は、後から来た文字をシフトできる。
+
+ただし、release event消失から回復するため、文字入力のない`THUMB_HELD`は1秒の
+watchdogで失効する。失効後も物理親指を押し続けていた場合、一度離して再押下する
+必要がある。
+
+### 6.2 一本指操作
+
+「親指をtapして離し、その後に文字を押す」操作をシフト打鍵として認める
+sticky-thumb modeは実装しない。一本指入力を必要とする場合は、ZMKの別behavior
+または将来の拡張が必要である。
+
+> **NICOLAとの差分:** NICOLA第6章が示す一本指対応は、Chordisの現行仕様には
+> 含まれない。
+
+---
+
+## 解説
+
+## 1. 制定の目的
+
+Chordisの目的は、OS側へ特殊なかな配列を要求せず、ZMKキーボード上で複数の
+日本語同時打鍵方式を利用できるようにすることである。
+
+主な設計目標は次のとおりである。
+
+1. NICOLAのPrefix、Postfixおよび時間比較を扱う
+2. 薙刀式などの文字キー同士のcomboを扱う
+3. split/unibodyを問わずpositionに依存しない
+4. home-row modifierと日本語comboを同じ文字キー上で両立する
+5. OS標準のローマ字IMEへHIDイベントだけで出力する
+6. Chord Input modeと英数shortcutを共存させる
+
+## 2. NICOLAからの主要な変更理由
+
+### 2.1 配列の一般化
+
+NICOLA固定配列だけでなく複数の日本語配列を同じエンジンで扱うため、文字面と
+物理位置をbehavior設定へ分離した。
+
+### 2.2 文字コンボ
+
+薙刀式の拗音、濁音および3キー入力には、文字キー同士の同時判定が必要である。
+時間窓だけでは3キー入力が厳しく、窓を広げると単打遅延が増えるため、combo
+candidateに限って物理hold/releaseを意思表示として採用した。
+
+### 2.3 親指先行の低遅延
+
+親指をmodifierのように押し続ける入力では、文字到着時に即時出力する方が自然で
+ある。このため、後から別親指が来ても既出力文字を再配分しない。
+
+### 2.4 release後Postfixの拡張
+
+通常文字ではreleaseを即時確定にせず、判定時間内の後追い親指を受理する。短い
+tapでもPostfix入力を成立させやすくするためのChordis固有の選択である。
+
+### 2.5 hold-tap統合
+
+通常のZMK hold-tapでChordis behaviorを包むと、文字comboのidentity、release順、
+先行文字へのmodifier遡及を正しく管理できない。そのため、hold-tapを文字tracker
+へ統合した。
+
+### 2.6 ローマ字出力
+
+HIDに任意Unicodeを直接送る標準手段がなく、JISかなkeycodeはOS設定へ依存する。
+Chordisは移植性を優先してローマ字HID列を採用する。
+
+## 3. 規格の要件
+
+Chordisの実装は次を満たすものとする。
+
+1. 同じ入力event列と設定から決定的な出力を得る
+2. pressとreleaseを同じbindingへ対応付け、stuck keyを避ける
+3. buffer済み入力へ後発modifierを遡及適用しない
+4. tracker格納slotではなく押下時刻とpositionで論理順を決める
+5. combo pairのidentityを解決まで固定する
+6. タイマー、通常eventおよびflushの状態変更を排他する
+7. 資源不足やbehavior失敗時に、可能な入力を安全に回収する
+8. split transportのrelease欠落から有限時間で回復する
+9. 設定上限超過を黙って切り捨てず、build時または実行時に明示的に失敗させる
+
+---
+
+## 参考: Chordis実装方式
+
+## 1. 概要
+
+ChordisはZMK behavior callbackから共有singleton engineを操作する。
+
+- 文字behavior: 文字press/releaseと任意hold設定を通知
+- 親指behavior: shift種別、tap binding、press/releaseを通知
+- toggle behavior: layerとIMEを同期し、OFF時にengineをflush
+- passthrough behavior: 外部binding境界を作り、default layerをinvoke
+- passthrough-word: 一時ASCII modeとIME切替を管理
+
+## 2. 特徴
+
+- 最大4 shift、5面
+- position別tracker
+- 2キーおよび3キーchain combo
+- 文字キー内蔵hold-tap
+- default-layer passthrough
+- layerとIMEの明示的ON/OFF
+- module内passthrough状態のreference count
+- Zephyr delayable workによるtimer
+- mutexによるengine状態の排他
+
+## 3. キーの種類
+
+| Chordis上の種類 | 同時打鍵 | repeat | 主な例 |
+|---|---:|---:|---|
+| 親指／シフトキー | あり | なし | `&cdis_thumb_l`, `&cdis_thumb_r` |
+| 通常文字キー | 親指とあり | なし | NICOLA文字 |
+| combo candidate | 親指・文字とあり | なし | 薙刀式の文字 |
+| hold-tap文字キー | 親指・文字・hold判定 | hold先に依存 | home-row modifier |
+| 直接キー | なし | ZMK behaviorに依存 | layer上の通常binding |
+| passthrough key | Chordis判定を迂回 | default bindingに依存 | modifier中の英数キー |
+
+> **NICOLAとの差分:** NICOLA参考実装は文字キーのrepeatを規定するが、Chordisの
+> かな出力はtap列でありrepeatしない。
+
+## 4. コードと出力
+
+### 4.1 かなコード
+
+`KANA_NONE`以上`CDIS_RAW_KEYCODE_THRESHOLD`未満をかなIDとして扱う。かなIDは
+romaji tableのindexである。
+
+### 4.2 raw keycode
+
+threshold以上の値をZMK encoded keycodeとして扱う。
+
+### 4.3 出力順序
+
+romajiを構成する各keycodeについて、pressの直後にreleaseをraiseする。複数eventは
+同期的に処理し、文字列順を維持する。
+
+ChordisはNICOLA参考実装の同時打鍵markerを送らない。かなまたはkeycodeへ解決した
+結果だけをHIDへ送る。
+
+> **NICOLAとの差分:** NICOLA参考実装のmarker方式は、入力modeを受信側で選べる
+> よう元のON/OFF codeを保持する。ChordisはChord Input layerでmodeを分離し、
+> firmware内で文字へ解決するためmarkerを使用しない。
+
+## 5. 状態機械
+
+主要状態は次の5つである。
+
+| 状態 | 意味 |
+|---|---|
+| `IDLE` | 未確定入力なし |
+| `CHAR_WAIT` | 文字、comboまたはhold-tapを保留中 |
+| `CHAR_THUMB_WAIT` | 文字先行で親指が到着し、距離比較または逐次判定待ち |
+| `THUMB_HELD` | 論理active親指が有効 |
+| `THUMB_CHAR_WAIT` | 親指先行でcombo candidate文字を保留中 |
+
+物理文字held setと物理親指held setは、論理状態とは別に管理する。
+
+### 5.1 主要遷移
+
+| 現在状態 | event | 処理 | 次状態 |
+|---|---|---|---|
+| `IDLE` | 文字ON | trackerを作りPostfix待ちを開始 | `CHAR_WAIT` |
+| `IDLE` | 親指ON | 親指をactiveにしてwatchdog開始 | `THUMB_HELD` |
+| `CHAR_WAIT` | 親指ON、判定窓内 | 文字と親指を固定して距離／逐次判定待ち | `CHAR_THUMB_WAIT` |
+| `CHAR_WAIT` | 親指ON、判定窓外 | 保留文字を単独commitし、新しい親指episodeを開始 | `THUMB_HELD` |
+| `CHAR_WAIT` | 文字ON | combo／chainを探索。なければ先行plainをcommit | `CHAR_WAIT` |
+| `CHAR_WAIT` | timeout | 通常文字を単独commit。held candidate／HTは待機継続 | `IDLE`または`CHAR_WAIT` |
+| `CHAR_THUMB_WAIT` | 2つ目の文字ON | shifted comboを優先し、なければ`d1`/`d2`で配分 | `CHAR_WAIT`または`THUMB_HELD` |
+| `CHAR_THUMB_WAIT` | 対象文字OFF | `t1`/`t2`で逐次打鍵を判定 | `CHAR_THUMB_WAIT`または`THUMB_HELD` |
+| `CHAR_THUMB_WAIT` | active親指OFF | 固定済みシフト面で文字をcommit | `IDLE`または`THUMB_HELD` |
+| `CHAR_THUMB_WAIT` | timeout | 固定済みシフト面で文字をcommit | `THUMB_HELD` |
+| `THUMB_HELD` | 通常文字ON | activeシフト面を即時出力 | `THUMB_HELD` |
+| `THUMB_HELD` | combo candidate ON | activeシフトを固定してcombo相手待ち | `THUMB_CHAR_WAIT` |
+| `THUMB_HELD` | 最後の親指OFF | 未使用ならtap bindingを出力 | `IDLE` |
+| `THUMB_HELD` | watchdog | held親指情報を失効 | `IDLE` |
+| `THUMB_CHAR_WAIT` | 2つ目の文字ON | shifted combo、なければ両文字のシフト面を出力 | `THUMB_HELD` |
+| `THUMB_CHAR_WAIT` | 対象文字OFF | 固定済みシフト面で文字をcommit | `THUMB_HELD` |
+| `THUMB_CHAR_WAIT` | active親指OFF | 固定済みシフト面で文字をcommit | `IDLE`または`THUMB_HELD` |
+
+buffer済みinteractionをreleaseで解決するときは、そのinteractionへ参加している
+positionのtrackerだけを対象とする。並存するhold-tap sidecarなど、無関係なtracker
+のreleaseによってbuffer済みinteractionを確定、破棄または別文字へ置換しては
+ならない。
+
+## 6. タイマーと設定値
+
+### 6.1 同時打鍵timer
+
+`timeout-ms`を通常文字のPostfix待ち、`CHAR_THUMB_WAIT`の次event待ちに使う。
+combo candidateがheldなら、1秒単位で待機を更新する。
+
+### 6.2 親指watchdog
+
+`THUMB_HELD`中に1秒間文字activityがなければ、すべての記憶済み親指を失効させ
+`IDLE`へ戻る。
+
+### 6.3 hold-tap timer
+
+hold-tap trackerごとにtapping-term timerを持つ。partner releaseの猶予には
+hold-commit timerを使う。
+
+### 6.4 設定の継承
+
+hold-tap timingは次の順に解決する。
+
+1. per-keyの非0値
+2. `&cdis_config`のglobal値
+3. engine fallback
+
+fallbackは次のとおりである。
+
+| 項目 | fallback |
+|---|---:|
+| tapping term | 200 ms |
+| quick tap | 0（無効） |
+| require prior idle | 0（無効） |
+| partner release grace | 30 ms |
+
+設定値は絶対的な許容範囲だけをbuild時に検証する。相互の大小関係は強制しない。
+
+## 7. LayerとIME
+
+### 7.1 mode ON
+
+`&cdis_on <layer>`は指定Chord Input layerをactivateし、設定されたIME-on keycodeを
+tapする。同じ操作を繰り返してもON状態を維持する。
+
+### 7.2 mode OFF
+
+`&cdis_off <layer>`は次の順に処理する。
+
+1. engineをflush
+2. 指定layerをdeactivate
+3. IME-off keycodeをtap
+
+他のactive layerは変更しない。
+
+### 7.3 IME同期の限界
+
+OSやapplicationが独自にIME状態を変えても、HIDからキーボードへその状態を通知する
+標準経路はない。Chord Input layerとIMEがずれた場合は、`&cdis_on`または
+`&cdis_off`で再同期する。
+
+## 8. Modifier passthrough
+
+次のいずれかが成立すると、Chordis文字キーはかな処理ではなくdefault layerの同一
+positionをinvokeする。
+
+- Ctrl、Shift、Alt、GUIのexplicit modifierが有効
+- Chordis内蔵holdが有効
+- 登録済みimplicit-modifier providerがactive
+- module内behaviorがpassthrough状態をacquireしている
+
+press時にdefault bindingをcopyし、releaseでも同じcopyを使う。pressが失敗した
+positionのreleaseはconsumeする。
+
+途中のnon-default layerは探索しない。
+
+> **NICOLAとの差分:** modifier passthroughとZMK layer協調はChordis固有である。
+
+## 9. 外部binding境界
+
+Chordis文法外のmodifierまたはlayer behaviorをChordis-aware wrapperから呼ぶ場合、
+保留中のChordis入力を先にcommitし、その後でinner bindingをpressする。これにより
+後発modifierが先行かなのromajiへ適用されない。
+
+Chord Input layer上で、保留入力の解釈を変え得る`&kp LCTRL`、`&mo`などをwrapper
+なしで直接配置する構成はサポート対象外とする。内蔵hold-tapを使うか、
+Chordis-aware wrapperを使う。
+
+passthrough、implicit modifierまたはIME modeをactiveにするbehaviorも外部binding
+境界である。active状態またはIMEを変更する前に、保留中のChordis入力をcommit
+しなければならない。
+
+## 10. Passthrough Word
+
+`&cdis_pt_word`はChord Input layerを維持したまま一時的にdefault layerのASCII入力
+を使う。
+
+activation:
+
+1. 保留中のChordis入力をcommit
+2. 設定されたIME英数keycodeをtap
+3. active状態をacquire
+
+deactivation:
+
+1. active状態をrelease
+2. 設定されたIMEかなkeycodeをtap
+3. 終了原因のkey eventを継続
+
+非継続キーで終了する場合、IMEかな復帰を終了キーより先に送る。したがって終了キー
+は復帰後のかなcontextで処理される。
+
+複数instanceは排他的であり、新instanceへの切替時には途中でIMEかな復帰を送らない。
+
+継続対象は英字、数字、modifierおよび`continue-list`とする。`strict-modifiers`が
+有効でexplicit modifierが押されている場合、英字・数字のbuilt-in継続を使わず
+`continue-list`で判定する。
+
+## 11. Implicit modifier provider
+
+`passthrough-behaviors`に列挙されたdeviceは、device dataの先頭が`bool active`で
+あるprovider ABIへ明示的に参加する。現在サポートするZMK revisionの`&caps_word`
+および`&shift_word`はこの条件を満たす。
+
+ZMKまたはproviderのrevision更新時はABIを再検証する。Chordis所有behaviorは、
+このprivate data読取ではなく`chordis_passthrough_state_acquire()`と`release()`を
+使用できる。
+
+`bool active`の読取はactive化後の検出だけを提供し、pre-activation境界を提供
+しない。providerをChord Input layerから有効化する場合は、Chordis-aware activation
+adapterまたはprovider自身の明示的C API連携を使い、providerがactiveになる前に
+保留入力をcommitする。active化後のpollだけに依存してはならない。
+
+## 12. Auto-Off
+
+`auto-off-keys`はmodifier maskとencoded keycodeの組を保持する。Chord Input mode
+中に一致するshortcutが押されたら、bufferをflushし、active Chord Input layerを
+OFFにし、IME英数keycodeを送る。
+
+これはmulti-step shortcutとIME driftを緩和するが、OS側状態を自動検出するもの
+ではない。
+
+## 13. Key repeat
+
+Chordisのかな、文字comboおよびシフトかなはpress/release済みのtap列として出力し、
+物理キーをholdしてもrepeatしない。
+
+親指tapも最後のrelease時に1回だけinvokeする。
+
+hold-tapのhold先behaviorおよびdefault-layer passthroughのrepeat特性は、invoke先の
+ZMK behaviorに従う。
+
+> **NICOLAとの差分:** NICOLA参考実装は文字および同時打鍵のrepeatを扱う。
+> Chordisはかなrepeatを意図的に実装しない。
+
+## 14. 異常系と復旧
+
+### 14.1 tracker上限
+
+文字tracker、物理文字slot、物理親指slotはそれぞれ
+`CONFIG_ZMK_CHORDIS_MAX_TRACKERS`件を保持する。既定値は10、設定範囲は2〜32である。
+上限到達時は既存状態を回収して、新しい入力を黙って捨てない経路を選ぶ。
+
+### 14.2 combo上限
+
+combo tableは`CONFIG_ZMK_CHORDIS_MAX_CHAR_COMBOS`件を保持する。既定値は128、設定範囲
+は1〜512であり、1件あたり12 bytesのRAMを使用する。有効combo nodeが上限を超える
+場合はbuildを失敗させ、末尾を黙って切り捨てない。
+
+### 14.3 release欠落
+
+物理親指のrelease欠落は1秒watchdogを復旧境界とする。watchdog後の遅延releaseは
+無視する。
+
+### 14.4 flush
+
+mode OFFまたは外部binding境界のflushは、次を行う。
+
+- active hold bindingを先にreleaseする
+- 保留文字を論理押下順に回収する
+- 未使用親指tapを必要に応じて出力する
+- timerとtrackerをclearする
+- `IDLE`へ戻る
+
+### 14.5 排他
+
+通常event、timer callback、flushおよび状態照会は同じengine lockで保護する。
+
+---
+
+## 付記: 仕様差分の一覧
+
+| 項目 | NICOLA | Chordis |
+|---|---|---|
+| 配列 | 標準配置を規定 | コアは配置非依存、presetで提供 |
+| シフト数 | 左右親指の2種類 | 最大4種類 |
+| 文字面 | 最大3面 | 最大5面 |
+| 通常文字OFF | 単独打鍵を確定 | 判定窓内の後追い親指を受理 |
+| 文字コンボ | なし | 2キー、3キーchainをサポート |
+| combo candidate | なし | hold/releaseを一次判定に使用 |
+| 親指→文字→親指 | 時刻で再配分 | 最初のactive親指で即時確定 |
+| 複数親指 | 適切に振り分け | 単一active＋held set＋昇格 |
+| 親指単独 | 組合せを限定 | 任意tap binding |
+| hold-tap | 規定なし | 文字trackerへ統合 |
+| 出力 | 配列文字／参考marker | ローマ字HIDまたはraw keycode |
+| mode | かな／英数 | ZMK layerとIME keycodeで同期 |
+| modifier passthrough | 規定なし | default layerを直接invoke |
+| かなrepeat | 参考実装で対応 | 非対応 |
+| 緩慢なPrefix | 対応方法を許容 | 親指hold中は対応、1秒watchdogあり |
+| 一本指sticky | 対応方法を許容 | 現在は非対応 |

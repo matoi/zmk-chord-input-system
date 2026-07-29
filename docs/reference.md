@@ -1,64 +1,72 @@
 # Reference
 
-この文書は、`README.md` から意図的に外した詳細な使い方とカスタマイズ項目をまとめたもの。
-例はプレーンな DTS と、プレーンな ZMK 風 keymap snippet で書いている。
+この文書は chordis の公開 behavior、macro、Devicetree property を設定するための
+リファレンスである。入力判定や出力順序の規範は
+[Chordis 入力仕様](chordis-spec.md)を参照すること。
 
 English version: [reference.en.md](reference.en.md)
 
-## プリセット Include
+## プリセット
 
-利用できるプリセット include:
+```dts
+#include <behaviors/cdis-naginata.dtsi>
+#include <behaviors/cdis-nicola.dtsi>
+```
 
-- `#include <behaviors/cdis-naginata.dtsi>`
-- `#include <behaviors/cdis-nicola.dtsi>`
+薙刀式プリセットは文字 behavior、親指 behavior、拗音・濁音・半濁音・小書きの
+文字コンボを含む。NICOLA プリセットは標準配列の文字 behavior と左右の親指
+behavior を含む。
 
-`cdis-naginata.dtsi` には、拗音、濁音、半濁音、小書き用の built-in combo table が含まれる。
-`cdis-nicola.dtsi` は、標準 NICOLA の文字 behavior と thumb behavior を提供する。
+各プリセットの layout macro と最小 keymap は
+[Getting Started](getting-started.md)を参照すること。
 
 ## 基本 Behavior
 
-よく使う behavior 名:
+| binding | 用途 | parameter |
+| --- | --- | --- |
+| `&cdis_on` | chord-input layer と IME を ON にする | layer |
+| `&cdis_off` | chord-input layer と IME を OFF にする | layer |
+| `&cdis_thumb_l` | 左親指シフト | tap binding の parameter |
+| `&cdis_thumb_r` | 右親指シフト | tap binding の parameter |
+| `&cdis_pt_word` | 一時的な ASCII passthrough（薙刀式 preset が定義） | なし |
+| `&cdis_*` | プリセットまたは macro で定義した文字 | なし |
 
-- `&cdis_on`: chord input layer を ON にし、設定された IME-on key を tap する
-- `&cdis_off`: chord input layer を OFF にし、設定された IME-off key を tap する
-- `&cdis_thumb_l`, `&cdis_thumb_r`: 親指シフト用 behavior
-- `&cdis_*`: プリセット、または `CHORD_INPUT_BEHAVIOR*` macro で定義した文字 behavior
-- `&cdis_pt_word`: プリセットが提供する場合の一時的な ASCII passthrough mode
+chord-input layer の配置条件と各 behavior の正確な動作は
+[Chordis 入力仕様](chordis-spec.md)に定める。
 
-## レイヤー配置
+公開する Devicetree compatible:
 
-chord input layer は、最下位の non-default layer に置く必要がある。
-これは ZMK が上位 layer から順に binding を解決するため。
+| compatible | binding cells | 用途 |
+| --- | ---: | --- |
+| `zmk,behavior-chord-input` | 0 | 文字 |
+| `zmk,behavior-chord-input-kana` | 1 | kana ID の直接出力 |
+| `zmk,behavior-chord-input-thumb` | 1 | シフトと単独 tap |
+| `zmk,behavior-chord-input-toggle` | 1 | mode ON/OFF |
+| `zmk,behavior-chord-input-passthrough` | 0 | 外部 binding wrapper |
+| `zmk,behavior-chord-input-passthrough-word` | 0 | 一時的 ASCII mode |
+| `zmk,chord-input-config` | なし | global config |
+| `zmk,chord-input-char-combo` | なし | 文字コンボ定義 |
 
-```c
-#define LAYER_BASE 0
-#define LAYER_CDIS 1
-#define LAYER_NUM 2
-#define LAYER_FN 3
-```
+## 文字 Behavior
 
-## Keymap 上での再配置
+### 再配置
 
-キー位置を変えたい場合は、behavior 定義そのものではなく、`bindings` 内での配置を組み替える。
+配列だけを変える場合は、定義を変更せず keymap の `bindings` を並べ替える。
 
 ```dts
 nicola_layer {
     bindings = <
-        &cdis_kuten   &cdis_ka   &cdis_ta   &cdis_ko   &cdis_sa
-        &cdis_ra      &cdis_ti   &cdis_ku   &cdis_tu   &cdis_comma
-        &cdis_touten  &cdis_dakuten
-        &cdis_si      &cdis_u    &cdis_te   &cdis_ke   &cdis_se
-        &cdis_ha      &cdis_to   &cdis_ki   &cdis_i    &cdis_nn
-        &cdis_period  &cdis_hi   &cdis_su   &cdis_hu   &cdis_he
-        &cdis_me      &cdis_so   &cdis_ne   &cdis_ho   &cdis_nakaguro
-                            &cdis_thumb_l SPACE  &cdis_thumb_r SPACE
+        &cdis_kuten &cdis_ka &cdis_ta &cdis_ko &cdis_sa
+        &cdis_u     &cdis_si &cdis_te &cdis_ke &cdis_se
+        &cdis_period &cdis_hi &cdis_su &cdis_hu &cdis_he
+        &cdis_thumb_l SPACE   &cdis_thumb_r SPACE
     >;
 };
 ```
 
-## 既存 Behavior の Kana を上書きする
+### かな面の上書き
 
-プリセットを include したあとでも、既存 behavior の `kana` property は上書きできる。
+プリセット include 後に既存 node の `kana` を上書きできる。
 
 ```dts
 #include <behaviors/cdis-nicola.dtsi>
@@ -66,23 +74,12 @@ nicola_layer {
 &cdis_ka {
     kana = <KANA_KA KANA_E KANA_GI>;
 };
-
-&cdis_kuten {
-    kana = <KANA_WA KANA_SMALL_A KANA_SMALL_A>;
-};
 ```
 
-`kana` property は 3 個から 5 個の値を取る配列。
+`kana` は `<unshifted shift0 shift1 [shift2] [shift3]>` の 3–5 要素。
+かな定数は `<zmk-chordis/keys.h>` に定義される。
 
-- `<unshifted shift0 shift1>`
-- `<unshifted shift0 shift1 shift2>`
-- `<unshifted shift0 shift1 shift2 shift3>`
-
-かな定数は `include/zmk-chordis/keys.h` に定義されている。
-
-## 独自の文字 Behavior を定義する
-
-`#include <zmk-chordis/chord-input-map.h>` にある helper macro を使う。
+### 新規定義
 
 ```dts
 #include <zmk-chordis/keys.h>
@@ -97,36 +94,29 @@ nicola_layer {
 };
 ```
 
-これらは keymap 上では `&cdis_my_wa`、`&cdis_my_ka`、`&cdis_my_ta` になる。
+生成される binding は `&cdis_my_wa`、`&cdis_my_ka`、`&cdis_my_ta`。
 
-## かな面に非かなキーコードを混在させる
+### 生の keycode
 
-生の ZMK keycode をかな面に入れたい場合は `CDIS_KEY()` を使う。
+かな面から ZMK keycode を出す値は `CDIS_KEY()` で encode する。
 
 ```dts
-#include <zmk-chordis/keys.h>
-#include <zmk-chordis/chord-input-map.h>
-
-/ {
-    behaviors {
-        CHORD_INPUT_BEHAVIOR5(my_bspc, CDIS_KEY(BSPC), KANA_SA, KANA_NONE, KANA_NONE, KANA_NONE)
-        CHORD_INPUT_BEHAVIOR5(my_left, CDIS_KEY(LEFT), CDIS_KEY(LEFT), KANA_NONE, KANA_NONE, KANA_NONE)
-    };
-};
+CHORD_INPUT_BEHAVIOR5(
+    my_bspc,
+    CDIS_KEY(BSPC), KANA_SA, KANA_NONE, KANA_NONE, KANA_NONE
+)
 ```
 
-薙刀式のように、文字位置に navigation や backspace を置くプリセットは、この仕組みを使っている。
+## 親指 Behavior
 
-## 親指キーのタップ動作
-
-親指 behavior のデフォルトは `&kp` で、tap 時の keycode は keymap 側から受け取る。
+プリセットの親指 behavior は tap 時に `&kp` を呼び、keymap の parameter を渡す。
 
 ```dts
 &cdis_thumb_l SPACE
 &cdis_thumb_r SPACE
 ```
 
-node 側の `bindings` を上書きすれば、tap 時の基底 behavior も変更できる。
+tap behavior は node の `bindings` で置き換えられる。
 
 ```dts
 &cdis_thumb_r {
@@ -134,17 +124,14 @@ node 側の `bindings` を上書きすれば、tap 時の基底 behavior も変�
 };
 ```
 
-この場合、keymap 側からは mouse button など、その behavior に対応した parameter を渡せる。
+親指 node の `side` は `"left"`、`"right"`、`"shift2"`、`"shift3"` のいずれか。
+`bindings` は単独 tap で invoke する behavior を指定する。
 
-## 文字キー向け Built-In Hold-Tap
+## Built-In Hold-Tap
 
-combo candidate key には、通常の ZMK `hold-tap` ではなく、このモジュールの built-in hold-tap を使う。
-
-最も簡単なのは、既存の preset behavior を拡張する方法。
+既存文字へ hold を追加する例:
 
 ```dts
-#include <behaviors/cdis-nicola.dtsi>
-
 &cdis_si {
     hold-behavior = <&kp>;
     hold-param = <LSHFT>;
@@ -153,92 +140,67 @@ combo candidate key には、通常の ZMK `hold-tap` ではなく、このモ�
 };
 ```
 
-同じかなに対して plain 版と hold-tap 版を分けたい場合は、新しい behavior を定義する。
+別 node として定義する例:
 
 ```dts
-#include <zmk-chordis/chord-input-map.h>
-
-/ {
-    behaviors {
-        CHORD_INPUT_BEHAVIOR_HT(si_lshft, KANA_SI, KANA_A, KANA_ZI, &kp, LSHFT)
-    };
-};
+CHORD_INPUT_BEHAVIOR_HT(si_lshft, KANA_SI, KANA_A, KANA_ZI, &kp, LSHFT)
 ```
 
-利用できる hold-tap helper variant:
+利用できる helper は `CHORD_INPUT_BEHAVIOR_HT`、`CHORD_INPUT_BEHAVIOR_HT_T`、
+`CHORD_INPUT_BEHAVIOR4_HT`、`CHORD_INPUT_BEHAVIOR4_HT_T`、
+`CHORD_INPUT_BEHAVIOR5_HT`、`CHORD_INPUT_BEHAVIOR5_HT_T`。
 
-- `CHORD_INPUT_BEHAVIOR_HT`
-- `CHORD_INPUT_BEHAVIOR_HT_T`
-- `CHORD_INPUT_BEHAVIOR4_HT`
-- `CHORD_INPUT_BEHAVIOR4_HT_T`
-- `CHORD_INPUT_BEHAVIOR5_HT`
-- `CHORD_INPUT_BEHAVIOR5_HT_T`
+文字 node の hold-tap property:
 
-rolling 時の判定は押下順を基準にする。
+| property | 既定 | 用途 |
+| --- | ---: | --- |
+| `hold-behavior` | なし | hold 時に invoke する behavior |
+| `hold-param` | なし | hold behavior へ渡す parameter |
+| `tapping-term-ms` | `0` | per-key 値。`0` は global 値を継承 |
+| `quick-tap-ms` | `0` | per-key 値。`0` は global 値を継承 |
+| `require-prior-idle-ms` | `0` | per-key 値。`0` は global 値を継承 |
+| `hold-after-partner-release-ms` | `0` | per-key 値。`0` は global 値を継承 |
+| `hold-required-key-positions` | 空 | hold partner として許可する position |
 
-- plain 文字の後に hold-tap 文字を押し、後者が tap になった場合は、登録済みなら
-  2文字の combo として確定する。
-- 同じ順序で後者が hold になった場合は、先行文字をかなとして先に commit
-  してから hold binding を押す。先行文字に modifier が遡及して適用されることはない。
-- hold-tap 文字の後に押した文字は、hold の相手として default-layer binding
-  へ渡され得る。
-- 複数の保留文字が新しいキーと combo を作れる場合は、押下時刻が最も新しい
-  適合キーを選ぶ。同時刻の場合は position 順で決定する。
-- thumb が tapping-term より先に文字を取得した場合、その文字は tap 側に確定し、
-  後から hold へ昇格しない。
+各値の判定への作用、継承規則、境界条件は
+[Chordis 入力仕様](chordis-spec.md)を参照すること。
 
-`ZMK_NC_PASSTHROUGH` で包んだ modifier や layer behavior を押す場合も、
-inner binding の press より前に保留中の chord input を commit する。たとえば
-保留中の `ひ` の後に `&kp LCTRL` が来ても、`Ctrl-H` / `Ctrl-I` にはならない。
+## Passthrough
 
-## Passthrough Word
+### 明示的 Behavior
 
-プリセットが `&cdis_pt_word` を提供している場合、どの layer にでも置いて、
-一時的に同じ物理位置の default-layer binding を直接呼び出して ASCII を送れる。
-途中の non-default layer は探索しない。
+modifier や layer behavior は `ZMK_NC_PASSTHROUGH` で包む。
 
 ```dts
-some_layer {
-    bindings = <
-        &cdis_pt_word
-    >;
-};
+#include <zmk-chordis/helpers.h>
+
+ZMK_NC_PASSTHROUGH(cdis_lctrl, bindings = <&kp LCTRL>;)
 ```
 
-典型的な設定:
+keymap では `&cdis_lctrl` を配置する。chord-input layer に裸の `&kp LCTRL` を
+直接置く構成は対応範囲外である。
+生成 node の `bindings` が、passthrough していないときに invoke する内側の
+binding である。
+
+### Passthrough Word
 
 ```dts
 &cdis_pt_word {
     continue-list = <UNDERSCORE BACKSPACE DELETE MINUS SPACE>;
     ime-keycode = <LANG2>;
     ime-restore-keycode = <LANG1>;
+    strict-modifiers;
 };
 ```
 
-非継続キーで終了するときは、先に `LANG1` でかな入力へ復帰してから、その
-非継続キーをホストへ送る。
+| property | 用途 |
+| --- | --- |
+| `continue-list` | mode を継続する追加 keycode |
+| `ime-keycode` | activation 時の IME key。`0` で無効 |
+| `ime-restore-keycode` | deactivation 時の IME key。`0` で無効 |
+| `strict-modifiers` | modifier 中は英数キーも `continue-list` で判定 |
 
-複数 instance を定義しても active なのは常に1つだけ。別 instance を押すと、
-`LANG1` を挟まずに新しい設定へ排他的に切り替わる。
-
-## Auto-Off
-
-特定の modifier+key 組み合わせで自動的に chord input layer を抜けたい場合は、`&cdis_config` に `auto-off-keys` を設定する。
-
-```dts
-&cdis_config {
-    auto-off-keys = <(MOD_LCTL|MOD_RCTL) X
-                     (MOD_LCTL|MOD_RCTL) S
-                     (MOD_LALT|MOD_RALT) X>;
-};
-```
-
-## 暗黙 Modifier Behavior 用の Passthrough
-
-ZMK は `&caps_word` / `&shift_word` の active state を読み取る公開 getter を
-提供していない。このため `passthrough-behaviors` は明示的な provider ABI として
-扱う。指定する behavior の device data は先頭メンバーが `bool active` でなければ
-ならない。対応中の ZMK に含まれる `&caps_word` / `&shift_word` はこの契約を満たす。
+### 状態を持つ Behavior
 
 ```dts
 &cdis_config {
@@ -246,68 +208,47 @@ ZMK は `&caps_word` / `&shift_word` の active state を読み取る公開 gett
 };
 ```
 
-別の ZMK revision や外部 behavior へ更新するときは、この provider 契約を再確認
-する。独自 C behavior は active/inactive 遷移時に
-`chordis_passthrough_state_acquire()` / `release()` を呼ぶ方法でも連携できる。
+参照先は device data の先頭が `bool active` である provider ABI を満たす必要がある。
+外部 behavior の ABI と pre-activation commit の要件、および明示的 C API は
+[Chordis 入力仕様](chordis-spec.md)を参照すること。
 
-## Timing 設定
-
-タイミング関係の設定は `&cdis_config` で行う。
+## Global Config
 
 ```dts
 &cdis_config {
     timeout-ms = <150>;
     sequential-threshold = <3>;
     sequential-min-overlap-ms = <20>;
+
+    default-tapping-term-ms = <180>;
+    default-quick-tap-ms = <120>;
+    default-require-prior-idle-ms = <100>;
+    hold-after-partner-release-ms = <30>;
+
+    auto-off-keys = <
+        (MOD_LCTL|MOD_RCTL) X
+        (MOD_LCTL|MOD_RCTL) S
+        (MOD_LALT|MOD_RALT) X
+    >;
 };
 ```
 
-## Hold-Tap グローバル設定
+| property | DTS default | 有効範囲 |
+| --- | ---: | ---: |
+| `timeout-ms` | 100 | 1–60000 |
+| `sequential-threshold` | 2 | 1–1000 |
+| `sequential-min-overlap-ms` | 20 | 0–60000 |
+| `default-tapping-term-ms` | 200 | 1–60000 |
+| `default-quick-tap-ms` | 0 | 0–60000 |
+| `default-require-prior-idle-ms` | 0 | 0–60000 |
+| `hold-after-partner-release-ms` | 30 | 0–60000 |
 
-Hold-Tap のタイミング系プロパティは `&cdis_config` にグローバル既定値を持つ。各 behavior 側で値を inherit sentinel `0` のままにすると、グローバル値が適用される。home row mods のように複数キーで同じ値を使うときに、毎回書く必要がなくなる。
+`auto-off-keys` は `(modifier mask, encoded keycode)` の組を並べる。
+property 間の意味的な関係は [Chordis 入力仕様](chordis-spec.md)を参照すること。
 
-```dts
-&cdis_config {
-    default-tapping-term-ms        = <180>;
-    default-quick-tap-ms           = <120>;
-    default-require-prior-idle-ms  = <100>;
-    hold-after-partner-release-ms  = <30>;
-};
-```
+## 文字コンボ
 
-各 knob の解決順:
-
-1. behavior 側の per-key 値（非 0 のとき）
-2. `&cdis_config` のグローバル既定値
-3. ビルトインの fallback（`default-tapping-term-ms = 200`, `default-quick-tap-ms = 0`, `default-require-prior-idle-ms = 0`, `hold-after-partner-release-ms = 30`）
-
-`hold-after-partner-release-ms` は、plain combo partner が離されてから HT 未確定キーが combo へ転ぶ短い猶予時間（ms）。HOLD 確定を `tapping-term-ms` より早めることはない。partner release が `tapping-term-ms` 境界付近で起きた場合、結果として HOLD 確定が tapping term を少し越えることがある。これは release 順序の揺れを吸収して意図しない modifier 発火を避けるためのものなので、`tapping-term-ms` よりかなり小さく設定する。
-
-timing 設定は絶対的な安全範囲だけをビルド時に検証し、値同士の大小関係は
-強制しない。有効範囲は `timeout-ms` 1–60000、
-`sequential-threshold` 1–1000、`sequential-min-overlap-ms` 0–60000、
-`default-tapping-term-ms` 1–60000、その他のグローバル timing 0–60000、
-per-key timing 0–60000（0 は inherit）。
-
-HT ごとの HOLD 確定 deadline は次の遅い方になる。
-
-```text
-max(HT pressed + tapping-term-ms,
-    partner released + hold-after-partner-release-ms)
-```
-
-複数の HT 未確定キーが同じ plain partner release に関わる場合は、それらの effective deadline の最大値を使う。短い値を持つ HT が、長めに combo release を待ちたい HT の猶予を切り詰めないため。
-
-per-key で上書きできるのは `tapping-term-ms`、`quick-tap-ms`、`require-prior-idle-ms`、`hold-after-partner-release-ms`。
-
-グローバルで `quick-tap-ms` を有効にしたまま、特定キーだけ無効化したいときは、そのキーに `<1>` を指定する（非 0 値は inherit を抑止し、1 ms は repeat protection としては実質無効）。
-
-`require-prior-idle-ms` は、直前のキー release から指定 ms 未満で押された HT キーを tap に固定する rolling input 対策。直前 release は同じ物理キーでも対象になる。グローバルで有効にしたまま特定キーだけ無効化したい場合は、そのキーに `<1>` を指定する。
-
-## Combo Table
-
-薙刀式は、preset include によって combo table を自動で含む。
-独自配列を定義する場合、combo node には `zmk,chord-input-char-combo` compatible を使う。
+独自の 2 文字コンボは Devicetree node で登録する。順序を入れ替えた node は不要。
 
 ```dts
 / {
@@ -320,8 +261,18 @@ per-key で上書きできるのは `tapping-term-ms`、`quick-tap-ms`、`requir
 };
 ```
 
-See also:
+## Kconfig
 
-- [getting-started.md](getting-started.md)
-- [getting-started.en.md](getting-started.en.md)
-- [design.md](design.md)
+| symbol | default | range | 用途 |
+| --- | ---: | ---: | --- |
+| `CONFIG_ZMK_CHORDIS_MAX_CHAR_COMBOS` | 128 | 1–512 | 登録できる文字コンボ数 |
+| `CONFIG_ZMK_CHORDIS_MAX_TRACKERS` | 10 | 2–32 | tracker table ごとの要素数 |
+
+文字コンボ 1 件は 12 bytes の RAM を使用する。tracker 上限は論理文字、物理文字、
+物理親指の各 table に独立して適用される。
+
+## 関連文書
+
+- [Chordis 入力仕様](chordis-spec.md)
+- [Getting Started](getting-started.md)
+- [Design and Architecture](design.md)
