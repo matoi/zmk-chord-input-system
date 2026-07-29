@@ -923,16 +923,26 @@ static struct key_tracker *tracker_find_by_position(uint32_t position) {
     return NULL;
 }
 
+/** Whether an unresolved tracker can accept this postfix thumb. */
+static bool tracker_accepts_postfix_thumb(
+    const struct key_tracker *candidate, int64_t thumb_timestamp) {
+    if (candidate == NULL || !candidate->in_use ||
+        candidate->resolution == TRK_HOLD ||
+        candidate->awaiting_hold_commit) {
+        return false;
+    }
+
+    int64_t elapsed = thumb_timestamp - candidate->pressed_ts;
+    return elapsed >= 0 && elapsed < (int64_t)timing.timeout_ms;
+}
+
 /** Return the newest unresolved tracker which can accept this postfix thumb. */
 static struct key_tracker *tracker_newest_for_postfix(int64_t thumb_timestamp) {
     struct key_tracker *newest = NULL;
 
     for (int i = 0; i < CHORDIS_MAX_TRACKERS; i++) {
         struct key_tracker *candidate = &sm.chars[i];
-        int64_t elapsed = thumb_timestamp - candidate->pressed_ts;
-        if (!candidate->in_use || candidate->resolution == TRK_HOLD ||
-            candidate->awaiting_hold_commit || elapsed < 0 ||
-            elapsed >= (int64_t)timing.timeout_ms) {
+        if (!tracker_accepts_postfix_thumb(candidate, thumb_timestamp)) {
             continue;
         }
         if (newest == NULL || tracker_precedes(newest, candidate)) {
@@ -2237,9 +2247,48 @@ static void chordis_on_thumb_pressed_locked(enum chordis_thumb_side side,
                 (void)chordis_engine_flush_locked(event.timestamp);
                 return;
             }
-            if ((event.timestamp - combo_first->pressed_ts) <
-                (int64_t)timing.timeout_ms) {
+
+            bool first_accepts = tracker_accepts_postfix_thumb(
+                combo_first, event.timestamp);
+            bool second_accepts = tracker_accepts_postfix_thumb(
+                combo_second, event.timestamp);
+
+            if (first_accepts && second_accepts) {
+                /* The whole fixed combo group is inside the postfix window.
+                 * Keep it indivisible and resolve it with this thumb below. */
                 postfix_target = combo_first;
+            } else {
+                /* A thumb may not claim only part of a fixed combo. Dissolve
+                 * the group first. If neither member is eligible, preserve
+                 * the already-established character combo as unshifted.
+                 * Otherwise the newest eligible tracker is selected below
+                 * and every earlier tracker is committed standalone. */
+                if (release_held_trackers(event.timestamp) < 0) {
+                    LOG_ERR("postfix combo split suppressed while hold release "
+                            "is pending");
+                    return;
+                }
+                combo_pending_clear();
+                if (!first_accepts && !second_accepts) {
+                    uint32_t result =
+                        lookup_any_combo(combo_first->kana, combo_second->kana);
+                    if (result != KANA_NONE) {
+                        output_kana(result, combo_first->pressed_ts);
+                    } else {
+                        output_kana(combo_first->kana[0],
+                                    combo_first->pressed_ts);
+                        output_kana(combo_second->kana[0],
+                                    combo_second->pressed_ts);
+                    }
+                    tracker_free(combo_first);
+                    tracker_free(combo_second);
+                }
+
+                postfix_target =
+                    tracker_newest_for_postfix(event.timestamp);
+                if (postfix_target != NULL) {
+                    flush_trackers_before_as_kana(postfix_target);
+                }
             }
         } else {
             /* Multiple HT sidecars may coexist in CHAR_WAIT. Pair the thumb

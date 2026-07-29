@@ -704,6 +704,62 @@ static void test_char_combo_basic(void) {
     TEST_END();
 }
 
+/* When every member of an established combo is inside the postfix window,
+ * the thumb claims the combo as one indivisible character candidate. */
+static void test_pending_combo_wholly_inside_postfix_window(void) {
+    TEST_BEGIN("postfix thumb claims whole pending combo inside window");
+    press_char(KANA_HI, 10, 20);
+    press_char(KANA_YU, 11, 50);
+    press_thumb(CHORDIS_SHIFT_0, 30, 100);
+
+    expect_romaji("hyu");
+
+    release_char(10, 110);
+    release_char(11, 120);
+    release_thumb(CHORDIS_SHIFT_0, 30, 130);
+    TEST_END();
+}
+
+/* If only the newer member is inside the postfix window, the thumb's
+ * temporal overlap wins: dissolve the combo, commit the older member
+ * standalone, and shift the newer member. */
+static void test_pending_combo_partially_inside_postfix_window(void) {
+    TEST_BEGIN("postfix thumb splits pending combo at window boundary");
+    uint32_t later[CHORDIS_KANA_SLOTS] = {
+        KANA_YU, KANA_YO, KANA_NONE, KANA_NONE, KANA_NONE
+    };
+
+    press_char(KANA_HI, 10, 0);
+    press_kana(later, 11, 50);
+    press_thumb(CHORDIS_SHIFT_0, 30, 120);
+
+    int next = expect_romaji_at(0, "hi");
+    CHECK(next == mock_event_count,
+          "newer combo member must remain buffered with the thumb");
+
+    release_thumb(CHORDIS_SHIFT_0, 30, 130);
+    release_char(10, 140);
+    release_char(11, 150);
+    expect_romaji("hiyo");
+    TEST_END();
+}
+
+/* If every combo member is outside the postfix window, the already-fixed
+ * character combo resolves unshifted and the thumb begins a fresh episode. */
+static void test_pending_combo_wholly_outside_postfix_window(void) {
+    TEST_BEGIN("late postfix thumb preserves pending combo unshifted");
+    press_char(KANA_HI, 10, 0);
+    press_char(KANA_YU, 11, 50);
+    press_thumb(CHORDIS_SHIFT_0, 30, 200);
+
+    expect_romaji("hyu");
+
+    release_char(10, 210);
+    release_char(11, 220);
+    release_thumb(CHORDIS_SHIFT_0, 30, 230);
+    TEST_END();
+}
+
 /*
  * 13. Combo candidate alone (HI), then timeout → unshifted "hi".
  *     Combo candidates use release-driven output when combos registered,
@@ -2715,6 +2771,9 @@ int main(int argc, char **argv) {
     test_stale_watchdog_does_not_expire_new_thumb_episode();
     test_spec_552_sequential_short_overlap();
     test_char_combo_basic();
+    test_pending_combo_wholly_inside_postfix_window();
+    test_pending_combo_partially_inside_postfix_window();
+    test_pending_combo_wholly_outside_postfix_window();
     test_combo_candidate_alone();
     test_combo_candidate_timeout_while_held();
     test_shifted_combo_candidate_timeout_while_held();
