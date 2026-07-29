@@ -18,6 +18,7 @@ compile_runner() {
         -o "$output" \
         "$repo_root/behaviors/chordis_engine.c" \
         "$repo_root/behaviors/chordis_passthrough_state.c" \
+        "$repo_root/behaviors/chordis_release_retry.c" \
         "$repo_root/tests/host/mock_runtime.c" \
         "$repo_root/tests/host/test_runner.c"
 }

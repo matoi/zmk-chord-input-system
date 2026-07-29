@@ -21,6 +21,7 @@
 #include <zmk-chordis/keys.h>
 #include <zmk-chordis/passthrough_state.h>
 #include <zmk-chordis/passthrough_word_defaults.h>
+#include <zmk-chordis/release_retry.h>
 #include <dt-bindings/zmk/keys.h>     /* BSPC, LEFT, RIGHT etc. for NC_KEY tests */
 #include <dt-bindings/zmk/modifiers.h>
 
@@ -2551,6 +2552,157 @@ static void test_hold_release_failure_retries_without_losing_state(void) {
     TEST_END();
 }
 
+static void test_holdtap_shorter_later_term_preserves_prior_ht(void) {
+    TEST_BEGIN("later shorter tapping-term preserves earlier undecided HT");
+    static const struct chordis_hold_config hold_300 = {
+        .binding = {
+            .behavior_dev = "hold_dummy",
+            .param1 = 0xCAFE0300,
+        },
+        .tapping_term_ms = 300,
+    };
+    static const struct chordis_hold_config hold_100 = {
+        .binding = {
+            .behavior_dev = "hold_dummy",
+            .param1 = 0xCAFE0100,
+        },
+        .tapping_term_ms = 100,
+    };
+
+    press_char_ht(KANA_KA, 10, 0, &hold_300);
+    press_char_ht(KANA_TO, 11, 20, &hold_100);
+
+    mock_advance_time(119);
+    CHECK(mock_event_count == 0, "neither hold may activate before its deadline");
+    mock_advance_time(120);
+    CHECK(mock_event_count == 1, "shorter later HT should activate first");
+    CHECK(mock_event_log[0].kind == MOCK_EVT_BINDING_PRESS &&
+              mock_event_log[0].value == 0xCAFE0100,
+          "later HT binding should activate without flushing the earlier HT");
+
+    mock_advance_time(300);
+    CHECK(mock_event_count == 2, "earlier HT should retain its own deadline");
+    CHECK(mock_event_log[1].kind == MOCK_EVT_BINDING_PRESS &&
+              mock_event_log[1].value == 0xCAFE0300,
+          "earlier HT binding should activate independently");
+
+    release_char(11, 310);
+    release_char(10, 320);
+    CHECK(mock_event_count == 4, "both hold bindings should release");
+    TEST_END();
+}
+
+static void test_quick_tap_history_survives_combo_thumb_resolution(void) {
+    TEST_BEGIN("quick-tap history survives combo+thumb tracker resolution");
+
+    press_char_ht(KANA_HI, 10, 0, &hold_lshft_1000_quick_5000);
+    press_char(KANA_YU, 11, 20);
+    press_thumb(CHORDIS_SHIFT_0, 30, 30);
+
+    /* The combo+thumb path resolves and frees the HI logical tracker before
+     * its physical OFF. That OFF must still establish quick-tap history. */
+    release_char(10, 50);
+    release_char(11, 51);
+    release_thumb(CHORDIS_SHIFT_0, 30, 55);
+    int before_repeat = mock_event_count;
+
+    press_char_ht(KANA_HI, 10, 60, &hold_lshft_1000_quick_5000);
+    mock_advance_time(1200);
+    CHECK(!chordis_is_hold_active(), "rapid re-press must remain a tap");
+    for (int i = before_repeat; i < mock_event_count; i++) {
+        CHECK(mock_event_log[i].kind != MOCK_EVT_BINDING_PRESS,
+              "rapid re-press must not activate the hold binding");
+    }
+    release_char(10, 1210);
+    TEST_END();
+}
+
+static void test_queued_hold_uses_absolute_deadline(void) {
+    TEST_BEGIN("queued hold uses event timestamp as absolute deadline");
+    uint32_t kana[CHORDIS_KANA_SLOTS] = {
+        KANA_KA, KANA_NONE, KANA_NONE, KANA_NONE, KANA_NONE
+    };
+
+    /* Model a position event timestamped at 0 that reaches the behavior at
+     * uptime 100. The remaining tapping term is 100ms, not a fresh 200ms. */
+    mock_set_time(100);
+    chordis_on_char_pressed(
+        kana,
+        (struct zmk_behavior_binding_event){ .position = 10, .timestamp = 0 },
+        &hold_lshft_200);
+
+    mock_advance_time(199);
+    CHECK(!chordis_is_hold_active(), "hold must not activate before t=200");
+    mock_advance_time(200);
+    CHECK(chordis_is_hold_active(), "hold must activate at timestamp+term");
+    CHECK(mock_event_count == 1 &&
+              mock_event_log[0].kind == MOCK_EVT_BINDING_PRESS,
+          "exactly one hold press expected at the absolute deadline");
+    release_char(10, 210);
+    TEST_END();
+}
+
+static void test_queued_hold_commit_uses_absolute_deadline(void) {
+    TEST_BEGIN("queued hold-commit uses release timestamp as absolute deadline");
+    static const struct chordis_hold_config hold_hapr_230 = {
+        .binding = {
+            .behavior_dev = "hold_dummy",
+            .param1 = HOLD_BINDING_PARAM,
+        },
+        .tapping_term_ms = 200,
+        .hold_after_partner_release_ms = 230,
+    };
+    press_char(KANA_HI, 10, 0);
+    press_char_ht(KANA_YU, 11, 20, &hold_hapr_230);
+
+    /* The release occurred at t=50 but was queued until uptime 200. Its
+     * partner grace still ends at 280, not 230ms after delivery. */
+    mock_set_time(200);
+    chordis_on_char_released(
+        (struct zmk_behavior_binding_event){ .position = 10, .timestamp = 50 });
+
+    mock_advance_time(279);
+    CHECK(!chordis_is_hold_active(), "hold-commit must wait through t=279");
+    mock_advance_time(280);
+    CHECK(chordis_is_hold_active(),
+          "hold-commit must fire at release timestamp plus grace");
+    CHECK(mock_event_count >= 5 &&
+              mock_event_log[4].kind == MOCK_EVT_BINDING_PRESS &&
+              mock_event_log[4].value == HOLD_BINDING_PARAM,
+          "hold binding should activate at the absolute commit deadline");
+    release_char(11, 290);
+    TEST_END();
+}
+
+static void test_thumb_tap_release_failure_is_retried(void) {
+    TEST_BEGIN("thumb tap release failure is retried and blocks new input");
+
+    press_thumb(CHORDIS_SHIFT_0, 30, 0);
+    mock_binding_release_error = -5;
+    release_thumb(CHORDIS_SHIFT_0, 30, 50);
+    CHECK(mock_event_count == 1 &&
+              mock_event_log[0].kind == MOCK_EVT_BINDING_PRESS,
+          "failed thumb tap release must leave only its press visible");
+    CHECK(chordis_binding_release_pending(),
+          "failed release must be retained for retry");
+
+    press_char(KANA_KA, 10, 55);
+    release_char(10, 56);
+    CHECK(mock_event_count == 1,
+          "new Chordis input must be suppressed while release is pending");
+    CHECK(chordis_engine_flush(56) < 0,
+          "flush must defer while binding state is uncertain");
+
+    mock_binding_release_error = 0;
+    mock_advance_time(60);
+    CHECK(!chordis_binding_release_pending(),
+          "successful retry must clear pending state");
+    CHECK(mock_event_count == 2 &&
+              mock_event_log[1].kind == MOCK_EVT_BINDING_RELEASE,
+          "retry must deliver the matching binding release");
+    TEST_END();
+}
+
 /* ── Main ─────────────────────────────────────────────────── */
 
 /* ── Kogaki (小書き) combo tests ──────────────────────────── */
@@ -2847,6 +2999,11 @@ int main(int argc, char **argv) {
     test_combo_thumb_does_not_strand_ht_sidecar();
     test_external_binding_boundary_commits_pending_kana();
     test_hold_release_failure_retries_without_losing_state();
+    test_holdtap_shorter_later_term_preserves_prior_ht();
+    test_quick_tap_history_survives_combo_thumb_resolution();
+    test_queued_hold_uses_absolute_deadline();
+    test_queued_hold_commit_uses_absolute_deadline();
+    test_thumb_tap_release_failure_is_retried();
 
     /* Kogaki (小書き) combos */
     test_kogaki_combo_basic();

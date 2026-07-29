@@ -461,6 +461,8 @@ hold bindingをpressする。
 
 同じpositionの前回releaseからの間隔が`quick-tap-ms`未満の再押下はtapへ固定する。
 per-keyの0はglobal継承、1 msは非0 globalを実質無効化する指定として扱う。
+履歴は物理press/releaseに結び付ける。comboや親指参加によって論理trackerが
+releaseより先に解決されても、その後の物理releaseは次回のquick tap判定に使う。
 
 ### 5.9.3 prior idle
 
@@ -519,6 +521,10 @@ effective deadlineの最大値を使う。
   かなとして回収する
 - hold bindingのreleaseが失敗した場合、hold状態を失わず10 ms後にreleaseを再試行
   する
+- 親指tap、default-layer replay、passthrough bindingのreleaseが失敗した場合、
+  bindingとeventを保持して10 ms間隔で成功まで再試行する。その間は、新しい
+  Chordis pressとengine flushを抑止し、解放できていないmodifierやlayerの影響下へ
+  かなを出力しない
 
 > **NICOLAとの差分:** 文字キーのmodifier-on-hold、rolling保護、partner制約、
 > quick tapおよびbase-layer replayはChordis固有の拡張である。
@@ -755,7 +761,8 @@ watchdogをcancelする。
 ### 6.3 hold-tap timer
 
 hold-tap trackerごとにtapping-term timerを持つ。partner releaseの猶予には
-hold-commit timerを使う。
+hold-commit timerを使う。いずれのdeadlineも入力eventのtimestampを基準とし、
+work queueへの到着やcallback実行の遅延によって判定窓を延長しない。
 
 ### 6.4 設定の継承
 

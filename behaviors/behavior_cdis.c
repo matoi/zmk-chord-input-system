@@ -22,6 +22,7 @@
 #include <zmk/keymap.h>
 #include <zmk-chordis/chordis_engine.h>
 #include <zmk-chordis/passthrough_state.h>
+#include <zmk-chordis/release_retry.h>
 
 LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 
@@ -62,6 +63,11 @@ static int cdis_binding_pressed(struct zmk_behavior_binding *binding,
     uint32_t pos = event.position;
     if (pos >= ARRAY_SIZE(passthrough_state)) {
         LOG_ERR("position %u is outside the physical keymap", pos);
+        return ZMK_BEHAVIOR_OPAQUE;
+    }
+    if (chordis_binding_release_pending()) {
+        LOG_ERR("press suppressed while binding release is pending: pos=%d", pos);
+        passthrough_state[pos] = PT_SUPPRESSED;
         return ZMK_BEHAVIOR_OPAQUE;
     }
 
@@ -138,7 +144,7 @@ static int cdis_binding_released(struct zmk_behavior_binding *binding,
         passthrough_binding[pos].behavior_dev = NULL;
         LOG_DBG("passthrough: release default-layer binding %s pos=%d",
                 base.behavior_dev, pos);
-        int ret = zmk_behavior_invoke_binding(&base, base_event, false);
+        int ret = chordis_binding_release_or_defer(&base, base_event);
         return ret < 0 ? ret : ZMK_BEHAVIOR_OPAQUE;
     }
 

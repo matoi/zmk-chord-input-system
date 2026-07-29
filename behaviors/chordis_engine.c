@@ -17,6 +17,8 @@
  * character key having been pressed during the hold.
  */
 
+#include <errno.h>
+#include <limits.h>
 #include <string.h>
 #include <zephyr/device.h>
 #include <zephyr/kernel.h>
@@ -38,6 +40,7 @@
 #endif
 #include <zmk-chordis/chordis_engine.h>
 #include <zmk-chordis/keys.h>
+#include <zmk-chordis/release_retry.h>
 
 LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 
@@ -297,6 +300,7 @@ static struct {
     } thumb_slots[CHORDIS_MAX_TRACKERS];
     struct {
         bool     held;
+        bool     ht_configured;
         uint32_t position;
         int64_t  pressed_ts;
     } char_slots[CHORDIS_MAX_TRACKERS];
@@ -357,16 +361,18 @@ static bool thumb_any_held(void) {
     return false;
 }
 
-static void char_mark_pressed(uint32_t position, int64_t ts) {
+static void char_mark_pressed(uint32_t position, int64_t ts, bool ht_configured) {
     for (int i = 0; i < CHORDIS_MAX_TRACKERS; i++) {
         if (sm.char_slots[i].held && sm.char_slots[i].position == position) {
             sm.char_slots[i].pressed_ts = ts;
+            sm.char_slots[i].ht_configured = ht_configured;
             return;
         }
     }
     for (int i = 0; i < CHORDIS_MAX_TRACKERS; i++) {
         if (!sm.char_slots[i].held) {
             sm.char_slots[i].held      = true;
+            sm.char_slots[i].ht_configured = ht_configured;
             sm.char_slots[i].position  = position;
             sm.char_slots[i].pressed_ts = ts;
             return;
@@ -374,13 +380,16 @@ static void char_mark_pressed(uint32_t position, int64_t ts) {
     }
 }
 
-static void char_mark_released(uint32_t position) {
+static bool char_mark_released(uint32_t position) {
     for (int i = 0; i < CHORDIS_MAX_TRACKERS; i++) {
         if (sm.char_slots[i].held && sm.char_slots[i].position == position) {
+            bool ht_configured = sm.char_slots[i].ht_configured;
             sm.char_slots[i].held = false;
-            return;
+            sm.char_slots[i].ht_configured = false;
+            return ht_configured;
         }
     }
+    return false;
 }
 
 static bool char_position_held(uint32_t position) {
@@ -395,6 +404,7 @@ static bool char_position_held(uint32_t position) {
 static void char_clear_all_physical(void) {
     for (int i = 0; i < CHORDIS_MAX_TRACKERS; i++) {
         sm.char_slots[i].held = false;
+        sm.char_slots[i].ht_configured = false;
     }
 }
 
@@ -590,7 +600,7 @@ static void flush_trackers_before_as_kana(const struct key_tracker *boundary) {
         for (int i = 0; i < CHORDIS_MAX_TRACKERS; i++) {
             struct key_tracker *candidate = &sm.chars[i];
             if (!candidate->in_use || candidate == boundary ||
-                candidate->resolution == TRK_HOLD ||
+                candidate->has_hold || candidate->resolution == TRK_HOLD ||
                 !tracker_precedes(candidate, boundary)) {
                 continue;
             }
@@ -835,9 +845,9 @@ static void flush_plain_trackers_via_base_layer(int64_t timestamp) {
             LOG_DBG("flush plain via base layer: pos=%d", t->position);
             int ret = zmk_behavior_invoke_binding(&base_copy, ev, true);
             if (ret >= 0) {
-                ret = zmk_behavior_invoke_binding(&base_copy, ev, false);
+                ret = chordis_binding_release_or_defer(&base_copy, ev);
                 if (ret < 0) {
-                    LOG_ERR("base-layer release failed: pos=%d err=%d",
+                    LOG_ERR("base-layer release failed: pos=%d err=%d; deferred",
                             t->position, ret);
                 }
             } else {
@@ -1280,6 +1290,17 @@ static void watchdog_handler(struct k_work *work) {
     ENGINE_UNLOCK();
 }
 
+static uint32_t delay_until_deadline(int64_t deadline) {
+    int64_t remaining = deadline - k_uptime_get();
+    if (remaining <= 0) {
+        return 0;
+    }
+    if (remaining > UINT32_MAX) {
+        return UINT32_MAX;
+    }
+    return (uint32_t)remaining;
+}
+
 /* Work-queue latency must not extend an input acceptance window. Resolve an
  * already-due deadline before interpreting a later event, even if Zephyr has
  * not yet dispatched the corresponding delayable-work callback. */
@@ -1433,7 +1454,8 @@ static void tracker_apply_hold(struct key_tracker *t,
     t->hrkp_positions_count = hold->hold_required_positions_count;
     t->hrkp_decided         = false;
     t->tapping_term_deadline = t->pressed_ts + tapping_term_ms;
-    k_work_reschedule(&t->tapping_term_timer, K_MSEC(tapping_term_ms));
+    k_work_reschedule(&t->tapping_term_timer,
+                      K_MSEC(delay_until_deadline(t->tapping_term_deadline)));
 }
 
 /** Slice G: hrkp (hold-required-key-positions) gating. Called when a new
@@ -1558,7 +1580,12 @@ static void chordis_on_char_pressed_locked(const uint32_t kana[CHORDIS_KANA_SLOT
                                            const struct chordis_hold_config *hold) {
     chordis_engine_init();
     process_expired_deadlines_before_event(event.timestamp);
-    char_mark_pressed(event.position, event.timestamp);
+    if (chordis_binding_release_pending()) {
+        LOG_ERR("char press suppressed while binding release is pending: pos=%d",
+                event.position);
+        return;
+    }
+    char_mark_pressed(event.position, event.timestamp, hold != NULL);
     /* Snapshot before hrkp: this flag only models whether an older plain was
      * already active when the new HT arrived. hrkp may strip has_hold from
      * existing trackers, but it does not allocate the new key's tracker, so
@@ -1878,16 +1905,14 @@ static void chordis_on_char_released_locked(struct zmk_behavior_binding_event ev
     last_key_release_ts = event.timestamp;
 
     if (sm.char_held_count > 0) sm.char_held_count--;
-    char_mark_released(event.position);
+    bool ht_configured = char_mark_released(event.position);
     reschedule_unblocked_prior_plain_holds();
 
     /* Slice F: record release timestamp for HT-configured positions so the
-     * next press can apply quick_tap_ms suppression. */
-    {
-        struct key_tracker *t_ht = tracker_find_by_position(event.position);
-        if (t_ht && t_ht->ht_configured) {
-            quick_tap_record(event.position, event.timestamp);
-        }
+     * next press can apply quick_tap_ms suppression. Physical press identity
+     * survives logical tracker resolution (for example combo+thumb). */
+    if (ht_configured) {
+        quick_tap_record(event.position, event.timestamp);
     }
 
     /* Hold-tap: if this position has a HOLD-resolved tracker, release the
@@ -2002,7 +2027,7 @@ static void chordis_on_char_released_locked(struct zmk_behavior_binding_event ev
                     released_t->hold_commit_deadline = deadline;
                     k_work_reschedule(
                         &released_t->hold_commit_timer,
-                        K_MSEC(released_t->hold_commit_delay_ms));
+                        K_MSEC(delay_until_deadline(deadline)));
                     return;
                 }
             }
@@ -2020,7 +2045,9 @@ static void chordis_on_char_released_locked(struct zmk_behavior_binding_event ev
                     released_t->position, commit_delay_ms);
             released_t->hold_commit_delay_ms = commit_delay_ms;
             released_t->hold_commit_deadline = event.timestamp + commit_delay_ms;
-            k_work_reschedule(&released_t->hold_commit_timer, K_MSEC(commit_delay_ms));
+            k_work_reschedule(
+                &released_t->hold_commit_timer,
+                K_MSEC(delay_until_deadline(released_t->hold_commit_deadline)));
             return;
         }
 
@@ -2213,6 +2240,11 @@ static void chordis_on_thumb_pressed_locked(enum chordis_thumb_side side,
                                             struct zmk_behavior_binding_event event) {
     chordis_engine_init();
     process_expired_deadlines_before_event(event.timestamp);
+    if (chordis_binding_release_pending()) {
+        LOG_ERR("thumb press suppressed while binding release is pending: pos=%d",
+                event.position);
+        return;
+    }
 
     LOG_DBG("thumb_pressed side=%d state=%d ts=%lld", side, sm.state, event.timestamp);
 
@@ -2530,6 +2562,11 @@ void chordis_on_thumb_released(enum chordis_thumb_side side,
 
 static int chordis_engine_flush_locked(int64_t timestamp) {
     LOG_DBG("flush state=%d", sm.state);
+
+    if (chordis_binding_release_pending()) {
+        LOG_ERR("flush deferred while a binding release retry is pending");
+        return -EAGAIN;
+    }
 
     /* Release any TRK_HOLD-resolved hold bindings BEFORE the normal flush
      * branch runs, and free those trackers so the CHAR_WAIT kana-flush path
@@ -3065,9 +3102,9 @@ static void hold_commit_handler_locked(struct k_work *work) {
             ev.layer = zmk_keymap_layer_default();
             int ret = zmk_behavior_invoke_binding(&base_copy, ev, true);
             if (ret >= 0) {
-                ret = zmk_behavior_invoke_binding(&base_copy, ev, false);
+                ret = chordis_binding_release_or_defer(&base_copy, ev);
                 if (ret < 0) {
-                    LOG_ERR("hold-commit pos=%d: base release failed err=%d",
+                    LOG_ERR("hold-commit pos=%d: base release failed err=%d; deferred",
                             plain->position, ret);
                 }
             } else {
@@ -3341,9 +3378,10 @@ static void output_thumb_tap(int64_t timestamp) {
                 ev.position, ret);
         return;
     }
-    ret = zmk_behavior_invoke_binding(&sm.thumb_tap_binding, ev, false);
+    ret = chordis_binding_release_or_defer(&sm.thumb_tap_binding, ev);
     if (ret < 0) {
-        LOG_ERR("thumb tap release failed: pos=%d err=%d", ev.position, ret);
+        LOG_ERR("thumb tap release failed: pos=%d err=%d; deferred",
+                ev.position, ret);
     }
 }
 
