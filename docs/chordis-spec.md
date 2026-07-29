@@ -308,11 +308,18 @@ hold-tap文字がholdへ確定せずOFFになった場合、tapとして単独�
 
 ## 5.3 文字・親指・文字の割り当て
 
-文字先行で複数の保留trackerが存在するとき、親指到着時の判定窓内で押下時刻が
-最も新しいtrackerを文字aとして選ぶ。同時刻の場合はpositionが大きいtrackerを
-新しいものとする。選ばれたtrackerのpositionは、その`CHAR_THUMB_WAIT`
-interactionが解決するまで固定する。並存するhold-tap sidecarへ途中で
-組み替えない。
+親指到着時に固定済みの文字comboグループがあり、その全構成trackerが親指から
+`timeout-ms`以内にある場合は、グループ全体を不可分な文字候補として親指と
+組み合わせる。グループの一部だけを選んだり、並存する別trackerへ組み替えたり
+しない。
+
+固定済みcomboグループがない状態で、文字先行の保留trackerが複数存在するときは、
+親指到着時の判定窓内で押下時刻が最も新しいtrackerを文字aとして選ぶ。同時刻の
+場合はpositionが大きいtrackerを新しいものとする。これは、comboやhold-tapに
+よってNICOLAより多くのtrackerが並存し得るChordis固有の選択規則である。
+
+選ばれた単独trackerのpositionは、その`CHAR_THUMB_WAIT` interactionが解決する
+まで固定する。並存するhold-tap sidecarへ途中で組み替えない。
 
 次の3押下が判定時間内にあるものとする。
 
