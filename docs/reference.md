@@ -212,6 +212,10 @@ binding である。
 外部 behavior の ABI と pre-activation commit の要件、および明示的 C API は
 [Chordis 入力仕様](chordis-spec.md)を参照すること。
 
+現行releaseには外部provider用のpre-activation adapterがない。Chord Input layerから
+`&shift_word`や`&caps_word`を直接起動すると、起動前の保留入力がproviderのactive化後に
+出力される場合がある。この順序を許容できないkeymapでは直接起動しないこと。
+
 ## Global Config
 
 ```dts

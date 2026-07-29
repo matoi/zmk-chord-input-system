@@ -842,6 +842,19 @@ ZMKまたはproviderのrevision更新時はABIを再検証する。Chordis所有
 adapterまたはprovider自身の明示的C API連携を使い、providerがactiveになる前に
 保留入力をcommitする。active化後のpollだけに依存してはならない。
 
+現行releaseは、外部providerを起動するためのChordis-aware activation adapterを
+提供しない。したがってChord Input layerから`&shift_word`や`&caps_word`を直接
+invokeすると、起動前に保留されていた入力がproviderのactive化後に出力されることが
+ある。たとえば、かな入力をbufferした後で`&shift_word`をactive化すると、その
+bufferはshift-wordが有効な状態でflushされ得る。この順序を許容できないkeymapは、
+providerを直接起動してはならない。
+
+active時にdefault-layer bindingへ分岐する通常のconditional passthrough wrapperは、
+このactivation adapterの代替にはならない。`&shift_word`のように再invokeでOFFへ
+切り替えるproviderでは、active時にもinner bindingをinvokeする必要があるためである。
+将来adapterを追加する場合は、providerの状態にかかわらず、保留入力をcommitしてから
+常にinner bindingをinvokeする境界専用wrapperとする。
+
 ## 12. Auto-Off
 
 `auto-off-keys`はmodifier maskとencoded keycodeの組を保持する。Chord Input mode

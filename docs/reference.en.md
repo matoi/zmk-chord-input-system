@@ -216,6 +216,12 @@ Each target must implement the provider ABI: its device data begins with
 `bool active`. See the [Chordis Input Specification](chordis-spec.md) for the
 external-provider ABI, pre-activation commit requirement, and explicit C API.
 
+The current release does not provide a pre-activation adapter for external
+providers. Invoking `&shift_word` or `&caps_word` directly from the Chord Input
+layer can therefore emit previously pending input after the provider becomes
+active. Keymaps that cannot accept this ordering must not activate those
+providers directly.
+
 ## Global Configuration
 
 ```dts
