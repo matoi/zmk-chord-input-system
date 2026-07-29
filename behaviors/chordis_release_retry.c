@@ -14,6 +14,7 @@
 #include <zmk/behavior.h>
 #include <zmk/matrix.h>
 
+#include <zmk-chordis/chordis_engine.h>
 #include <zmk-chordis/release_retry.h>
 
 LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
@@ -83,10 +84,15 @@ static void retry_handler(struct k_work *work) {
     }
 
     k_mutex_lock(&retry_mutex, K_FOREVER);
-    if (any_pending_locked()) {
+    bool still_pending = any_pending_locked();
+    if (still_pending) {
         k_work_reschedule(&retry_work, K_MSEC(CHORDIS_RELEASE_RETRY_MS));
     }
     k_mutex_unlock(&retry_mutex);
+
+    if (!still_pending) {
+        chordis_engine_resume_after_binding_release();
+    }
 }
 
 int chordis_binding_release_or_defer(

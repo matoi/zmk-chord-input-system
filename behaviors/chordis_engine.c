@@ -246,6 +246,18 @@ struct key_tracker {
     bool                          hrkp_decided;
 };
 
+enum deferred_release_type {
+    DEFERRED_CHAR_RELEASE,
+    DEFERRED_THUMB_RELEASE,
+};
+
+struct deferred_release_event {
+    bool in_use;
+    enum deferred_release_type type;
+    enum chordis_thumb_side thumb_side;
+    struct zmk_behavior_binding_event event;
+};
+
 /* Release-gap window for HT vs combo partner balancing (Slice D-1).
  * When the plain combo partner B is released while HT-UNDECIDED A is held,
  * we wait this many ms for A's release before deciding combo vs hold. */
@@ -314,6 +326,14 @@ static struct {
     bool                   has_buffered_char;
 
     bool timer_initialized;
+
+    /* Physical OFF events arriving while a binding release retry is pending.
+     * New presses are suppressed in that interval, but releases must not be
+     * lost: they determine tap/hold and physical-thumb state once it is safe
+     * to emit output again. One entry per possible physical char/thumb slot
+     * is sufficient because each tracked press can produce at most one OFF. */
+    struct deferred_release_event
+        deferred_releases[CHORDIS_MAX_TRACKERS * 2];
 } sm;
 
 /* ── Physical thumb-slot helpers ──────────────────────────────
@@ -322,7 +342,7 @@ static struct {
  * that is physically down so release/promotion/watchdog can see them all.
  */
 
-static void thumb_mark_pressed(enum chordis_thumb_side side,
+static bool thumb_mark_pressed(enum chordis_thumb_side side,
                                const struct zmk_behavior_binding *tap,
                                struct zmk_behavior_binding_event event) {
     int free_slot = -1;
@@ -335,7 +355,7 @@ static void thumb_mark_pressed(enum chordis_thumb_side side,
     }
     if (free_slot < 0) {
         LOG_ERR("thumb tracker table full; position=%u", event.position);
-        return;
+        return false;
     }
     sm.thumb_slots[free_slot].held        = true;
     sm.thumb_slots[free_slot].side        = side;
@@ -343,6 +363,7 @@ static void thumb_mark_pressed(enum chordis_thumb_side side,
     sm.thumb_slots[free_slot].tap_binding = *tap;
     sm.thumb_slots[free_slot].press_event = event;
     sm.thumb_slots[free_slot].position    = event.position;
+    return true;
 }
 
 static void thumb_mark_released(uint32_t position) {
@@ -361,12 +382,12 @@ static bool thumb_any_held(void) {
     return false;
 }
 
-static void char_mark_pressed(uint32_t position, int64_t ts, bool ht_configured) {
+static bool char_mark_pressed(uint32_t position, int64_t ts, bool ht_configured) {
     for (int i = 0; i < CHORDIS_MAX_TRACKERS; i++) {
         if (sm.char_slots[i].held && sm.char_slots[i].position == position) {
             sm.char_slots[i].pressed_ts = ts;
             sm.char_slots[i].ht_configured = ht_configured;
-            return;
+            return true;
         }
     }
     for (int i = 0; i < CHORDIS_MAX_TRACKERS; i++) {
@@ -375,9 +396,11 @@ static void char_mark_pressed(uint32_t position, int64_t ts, bool ht_configured)
             sm.char_slots[i].ht_configured = ht_configured;
             sm.char_slots[i].position  = position;
             sm.char_slots[i].pressed_ts = ts;
-            return;
+            return true;
         }
     }
+    LOG_ERR("physical char tracker table full; position=%u", position);
+    return false;
 }
 
 static bool char_mark_released(uint32_t position) {
@@ -1284,10 +1307,72 @@ static void timeout_handler(struct k_work *work) {
 static void start_watchdog(void);
 static void cancel_watchdog(void);
 static void watchdog_handler_locked(struct k_work *work);
+static void chordis_on_char_released_locked(
+    struct zmk_behavior_binding_event event);
+static void chordis_on_thumb_released_locked(
+    enum chordis_thumb_side side,
+    struct zmk_behavior_binding_event event);
 static void watchdog_handler(struct k_work *work) {
     ENGINE_LOCK();
     watchdog_handler_locked(work);
     ENGINE_UNLOCK();
+}
+
+static bool defer_release_event(
+    enum deferred_release_type type,
+    enum chordis_thumb_side thumb_side,
+    struct zmk_behavior_binding_event event) {
+    int free_slot = -1;
+
+    for (int i = 0; i < CHORDIS_MAX_TRACKERS * 2; i++) {
+        struct deferred_release_event *deferred =
+            &sm.deferred_releases[i];
+        if (deferred->in_use && deferred->type == type &&
+            deferred->event.position == event.position) {
+            LOG_WRN("duplicate deferred release ignored: type=%d pos=%u",
+                    type, event.position);
+            return true;
+        }
+        if (!deferred->in_use && free_slot < 0) {
+            free_slot = i;
+        }
+    }
+
+    if (free_slot < 0) {
+        LOG_ERR("deferred release table full: type=%d pos=%u",
+                type, event.position);
+        return false;
+    }
+
+    sm.deferred_releases[free_slot] = (struct deferred_release_event) {
+        .in_use = true,
+        .type = type,
+        .thumb_side = thumb_side,
+        .event = event,
+    };
+    return true;
+}
+
+static int deferred_release_first(void) {
+    int first = -1;
+
+    for (int i = 0; i < CHORDIS_MAX_TRACKERS * 2; i++) {
+        struct deferred_release_event *candidate =
+            &sm.deferred_releases[i];
+        if (!candidate->in_use) {
+            continue;
+        }
+        if (first < 0 ||
+            candidate->event.timestamp <
+                sm.deferred_releases[first].event.timestamp ||
+            (candidate->event.timestamp ==
+                 sm.deferred_releases[first].event.timestamp &&
+             candidate->event.position <
+                 sm.deferred_releases[first].event.position)) {
+            first = i;
+        }
+    }
+    return first;
 }
 
 static uint32_t delay_until_deadline(int64_t deadline) {
@@ -1306,18 +1391,120 @@ static uint32_t delay_until_deadline(int64_t deadline) {
  * not yet dispatched the corresponding delayable-work callback. */
 static void process_expired_deadlines_before_event(int64_t event_timestamp) {
     int64_t now = k_uptime_get();
+    uint32_t processed_hold_commit = 0;
+    uint32_t processed_tapping_term = 0;
+    int64_t processed_timeout_deadline = -1;
+    int64_t processed_watchdog_deadline = -1;
 
-    if (sm.timeout_deadline > 0 &&
-        event_timestamp >= sm.timeout_deadline &&
-        now >= sm.timeout_deadline) {
-        k_work_cancel_delayable(&sm.timeout_work);
-        timeout_handler_locked((struct k_work *)&sm.timeout_work);
+    enum due_deadline_kind {
+        DUE_NONE,
+        DUE_HOLD_COMMIT,
+        DUE_TAPPING_TERM,
+        DUE_TIMEOUT,
+        DUE_WATCHDOG,
+    };
+
+    if (chordis_binding_release_pending()) {
+        return;
     }
-    if (sm.watchdog_deadline > 0 &&
-        event_timestamp >= sm.watchdog_deadline &&
-        now >= sm.watchdog_deadline) {
-        k_work_cancel_delayable(&sm.watchdog_work);
-        watchdog_handler_locked((struct k_work *)&sm.watchdog_work);
+
+    for (;;) {
+        enum due_deadline_kind kind = DUE_NONE;
+        int index = -1;
+        int64_t deadline = INT64_MAX;
+
+        /* At an equal deadline, a partner-release hold decision must run
+         * before tapping-term and combo timeout. The deadline itself marks
+         * the end of the tap grace, so resolving the combo first would extend
+         * that grace by callback ordering. */
+        for (int i = 0; i < CHORDIS_MAX_TRACKERS; i++) {
+            struct key_tracker *t = &sm.chars[i];
+            int64_t candidate = t->hold_commit_deadline;
+            if ((processed_hold_commit & (UINT32_C(1) << i)) ||
+                !t->in_use || !t->awaiting_hold_commit ||
+                candidate <= 0 || candidate > event_timestamp ||
+                candidate > now) {
+                continue;
+            }
+            if (candidate < deadline ||
+                (candidate == deadline && kind == DUE_HOLD_COMMIT &&
+                 tracker_precedes(t, &sm.chars[index]))) {
+                kind = DUE_HOLD_COMMIT;
+                index = i;
+                deadline = candidate;
+            }
+        }
+
+        for (int i = 0; i < CHORDIS_MAX_TRACKERS; i++) {
+            struct key_tracker *t = &sm.chars[i];
+            int64_t candidate = t->tapping_term_deadline;
+            if ((processed_tapping_term & (UINT32_C(1) << i)) ||
+                !t->in_use || !t->has_hold ||
+                t->resolution != TRK_UNDECIDED ||
+                candidate <= 0 || candidate > event_timestamp ||
+                candidate > now) {
+                continue;
+            }
+            if (candidate < deadline ||
+                (candidate == deadline && kind == DUE_TAPPING_TERM &&
+                 tracker_precedes(t, &sm.chars[index]))) {
+                kind = DUE_TAPPING_TERM;
+                index = i;
+                deadline = candidate;
+            }
+        }
+
+        if (sm.timeout_deadline > 0 &&
+            sm.timeout_deadline != processed_timeout_deadline &&
+            sm.timeout_deadline <= event_timestamp &&
+            sm.timeout_deadline <= now &&
+            sm.timeout_deadline < deadline) {
+            kind = DUE_TIMEOUT;
+            index = -1;
+            deadline = sm.timeout_deadline;
+        }
+        if (sm.watchdog_deadline > 0 &&
+            sm.watchdog_deadline != processed_watchdog_deadline &&
+            sm.watchdog_deadline <= event_timestamp &&
+            sm.watchdog_deadline <= now &&
+            sm.watchdog_deadline < deadline) {
+            kind = DUE_WATCHDOG;
+            index = -1;
+            deadline = sm.watchdog_deadline;
+        }
+
+        switch (kind) {
+        case DUE_HOLD_COMMIT:
+            processed_hold_commit |= UINT32_C(1) << index;
+            k_work_cancel_delayable(
+                &sm.chars[index].hold_commit_timer);
+            hold_commit_handler_locked(
+                (struct k_work *)&sm.chars[index].hold_commit_timer);
+            break;
+        case DUE_TAPPING_TERM:
+            processed_tapping_term |= UINT32_C(1) << index;
+            k_work_cancel_delayable(
+                &sm.chars[index].tapping_term_timer);
+            tapping_term_handler_locked(
+                (struct k_work *)&sm.chars[index].tapping_term_timer);
+            break;
+        case DUE_TIMEOUT:
+            processed_timeout_deadline = deadline;
+            k_work_cancel_delayable(&sm.timeout_work);
+            timeout_handler_locked((struct k_work *)&sm.timeout_work);
+            break;
+        case DUE_WATCHDOG:
+            processed_watchdog_deadline = deadline;
+            k_work_cancel_delayable(&sm.watchdog_work);
+            watchdog_handler_locked((struct k_work *)&sm.watchdog_work);
+            break;
+        case DUE_NONE:
+            return;
+        }
+
+        if (chordis_binding_release_pending()) {
+            return;
+        }
     }
 }
 
@@ -1579,13 +1766,30 @@ static void chordis_on_char_pressed_locked(const uint32_t kana[CHORDIS_KANA_SLOT
                                            struct zmk_behavior_binding_event event,
                                            const struct chordis_hold_config *hold) {
     chordis_engine_init();
-    process_expired_deadlines_before_event(event.timestamp);
     if (chordis_binding_release_pending()) {
         LOG_ERR("char press suppressed while binding release is pending: pos=%d",
                 event.position);
         return;
     }
-    char_mark_pressed(event.position, event.timestamp, hold != NULL);
+    process_expired_deadlines_before_event(event.timestamp);
+    if (chordis_binding_release_pending()) {
+        LOG_ERR("char press suppressed after deadline resolution left a binding release pending: "
+                "pos=%d", event.position);
+        return;
+    }
+    if (!char_mark_pressed(event.position, event.timestamp, hold != NULL)) {
+        LOG_ERR("recovering from physical char tracker exhaustion");
+        if (chordis_engine_flush_locked(event.timestamp) < 0) {
+            LOG_ERR("char press suppressed after tracker recovery failed: pos=%d",
+                    event.position);
+            return;
+        }
+        /* Match logical-tracker exhaustion recovery: existing input is
+         * committed first, then the overflowing key is emitted as a safe
+         * unshifted tap without allocating partially-tracked state. */
+        output_kana(kana[0], event.timestamp);
+        return;
+    }
     /* Snapshot before hrkp: this flag only models whether an older plain was
      * already active when the new HT arrived. hrkp may strip has_hold from
      * existing trackers, but it does not allocate the new key's tracker, so
@@ -1897,7 +2101,17 @@ void chordis_on_char_pressed(const uint32_t kana[CHORDIS_KANA_SLOTS],
 }
 
 static void chordis_on_char_released_locked(struct zmk_behavior_binding_event event) {
+    if (chordis_binding_release_pending()) {
+        (void)defer_release_event(DEFERRED_CHAR_RELEASE, CHORDIS_SHIFT_0,
+                                  event);
+        return;
+    }
     process_expired_deadlines_before_event(event.timestamp);
+    if (chordis_binding_release_pending()) {
+        (void)defer_release_event(DEFERRED_CHAR_RELEASE, CHORDIS_SHIFT_0,
+                                  event);
+        return;
+    }
     LOG_DBG("char_released pos=%d state=%d", event.position, sm.state);
 
     /* Track most recent release for require-prior-idle-ms gating on the
@@ -2239,10 +2453,15 @@ static void chordis_on_thumb_pressed_locked(enum chordis_thumb_side side,
                                             const struct zmk_behavior_binding *tap,
                                             struct zmk_behavior_binding_event event) {
     chordis_engine_init();
-    process_expired_deadlines_before_event(event.timestamp);
     if (chordis_binding_release_pending()) {
         LOG_ERR("thumb press suppressed while binding release is pending: pos=%d",
                 event.position);
+        return;
+    }
+    process_expired_deadlines_before_event(event.timestamp);
+    if (chordis_binding_release_pending()) {
+        LOG_ERR("thumb press suppressed after deadline resolution left a binding release pending: "
+                "pos=%d", event.position);
         return;
     }
 
@@ -2251,7 +2470,15 @@ static void chordis_on_thumb_pressed_locked(enum chordis_thumb_side side,
     /* Always record the physical press so overlap tracking and promotion
      * see every thumb, even when the state-machine branch below ignores
      * second/later thumbs for logical purposes. */
-    thumb_mark_pressed(side, tap, event);
+    if (!thumb_mark_pressed(side, tap, event)) {
+        LOG_ERR("recovering from physical thumb tracker exhaustion");
+        if (chordis_engine_flush_locked(event.timestamp) < 0 ||
+            !thumb_mark_pressed(side, tap, event)) {
+            LOG_ERR("thumb press suppressed after tracker recovery failed: pos=%d",
+                    event.position);
+            return;
+        }
+    }
 
     switch (sm.state) {
 
@@ -2436,7 +2663,15 @@ void chordis_on_thumb_pressed(enum chordis_thumb_side side,
 
 static void chordis_on_thumb_released_locked(enum chordis_thumb_side side,
                                              struct zmk_behavior_binding_event event) {
+    if (chordis_binding_release_pending()) {
+        (void)defer_release_event(DEFERRED_THUMB_RELEASE, side, event);
+        return;
+    }
     process_expired_deadlines_before_event(event.timestamp);
+    if (chordis_binding_release_pending()) {
+        (void)defer_release_event(DEFERRED_THUMB_RELEASE, side, event);
+        return;
+    }
     LOG_DBG("thumb_released side=%d state=%d thumb_used=%d",
             side, sm.state, sm.thumb_used);
 
@@ -2555,6 +2790,39 @@ void chordis_on_thumb_released(enum chordis_thumb_side side,
                                struct zmk_behavior_binding_event event) {
     ENGINE_LOCK();
     chordis_on_thumb_released_locked(side, event);
+    ENGINE_UNLOCK();
+}
+
+void chordis_engine_resume_after_binding_release(void) {
+    ENGINE_LOCK();
+
+    while (!chordis_binding_release_pending()) {
+        int index = deferred_release_first();
+        if (index < 0) {
+            break;
+        }
+
+        struct deferred_release_event deferred =
+            sm.deferred_releases[index];
+        memset(&sm.deferred_releases[index], 0,
+               sizeof(sm.deferred_releases[index]));
+
+        if (deferred.type == DEFERRED_CHAR_RELEASE) {
+            chordis_on_char_released_locked(deferred.event);
+        } else {
+            chordis_on_thumb_released_locked(deferred.thumb_side,
+                                             deferred.event);
+        }
+    }
+
+    /* Releases earlier than a deadline have now had their chance to resolve
+     * as taps. Any deadline which is still due at current uptime may safely
+     * commit before the next external input arrives. */
+    if (!chordis_binding_release_pending() &&
+        deferred_release_first() < 0) {
+        process_expired_deadlines_before_event(k_uptime_get());
+    }
+
     ENGINE_UNLOCK();
 }
 
@@ -2747,13 +3015,18 @@ static void timeout_handler_locked(struct k_work *work) {
     LOG_DBG("timeout state=%d ts=%lld deadline=%lld",
             sm.state, now, sm.timeout_deadline);
 
+    if (sm.timeout_deadline <= 0) {
+        return;
+    }
+    if (chordis_binding_release_pending()) {
+        k_work_reschedule(&sm.timeout_work, K_MSEC(10));
+        return;
+    }
+
     /* k_work_cancel_delayable() is asynchronous. A callback from a previous
      * interaction may already be running and waiting for the engine mutex
      * while a new interaction reuses timeout_work. Never let that stale
      * callback resolve the new state before its absolute deadline. */
-    if (sm.timeout_deadline <= 0) {
-        return;
-    }
     if (now < sm.timeout_deadline) {
         k_work_reschedule(&sm.timeout_work,
                           K_MSEC(sm.timeout_deadline - now));
@@ -2772,6 +3045,36 @@ static void timeout_handler_locked(struct k_work *work) {
                 (void)chordis_engine_flush_locked(now);
                 break;
             }
+
+            /* A released plain partner gives an undecided hold-tap until its
+             * effective hold-commit deadline. combo-timeout-ms must neither
+             * truncate that grace nor win a same-deadline callback race. */
+            struct key_tracker *hold_commit = NULL;
+            if (t1->awaiting_hold_commit) {
+                hold_commit = t1;
+            }
+            if (t2->awaiting_hold_commit &&
+                (hold_commit == NULL ||
+                 t2->hold_commit_deadline >
+                     hold_commit->hold_commit_deadline)) {
+                hold_commit = t2;
+            }
+            if (hold_commit != NULL) {
+                if (now < hold_commit->hold_commit_deadline) {
+                    sm.timeout_deadline =
+                        hold_commit->hold_commit_deadline;
+                    k_work_reschedule(
+                        &sm.timeout_work,
+                        K_MSEC(hold_commit->hold_commit_deadline - now));
+                    return;
+                }
+                k_work_cancel_delayable(
+                    &hold_commit->hold_commit_timer);
+                hold_commit_handler_locked(
+                    (struct k_work *)&hold_commit->hold_commit_timer);
+                return;
+            }
+
             uint32_t result = lookup_any_combo(t1->kana, t2->kana);
             if (result != KANA_NONE) {
                 output_kana(result, t1->pressed_ts);
@@ -2917,6 +3220,10 @@ static void tapping_term_handler_locked(struct k_work *work) {
     if (!t) {
         return;
     }
+    if (chordis_binding_release_pending()) {
+        k_work_reschedule(&t->tapping_term_timer, K_MSEC(10));
+        return;
+    }
     if (t->hold_release_pending) {
         struct zmk_behavior_binding_event ev =
             tracker_event_at(t, k_uptime_get());
@@ -3034,6 +3341,10 @@ static void hold_commit_handler_locked(struct k_work *work) {
     if (!plain) {
         return;
     }
+    if (chordis_binding_release_pending()) {
+        k_work_reschedule(&plain->hold_commit_timer, K_MSEC(10));
+        return;
+    }
     int64_t now = k_uptime_get();
     if (now < plain->hold_commit_deadline) {
         k_work_reschedule(&plain->hold_commit_timer,
@@ -3133,6 +3444,10 @@ static void hold_commit_handler_locked(struct k_work *work) {
 static void watchdog_handler_locked(struct k_work *work) {
     int64_t now = k_uptime_get();
     if (sm.watchdog_deadline <= 0) {
+        return;
+    }
+    if (chordis_binding_release_pending()) {
+        k_work_reschedule(&sm.watchdog_work, K_MSEC(10));
         return;
     }
     if (now < sm.watchdog_deadline) {

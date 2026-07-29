@@ -90,6 +90,12 @@ timer は tracker の期限を再評価するための wake-up であり、timer
 そのものを判定時刻とはみなさない。期限を過ぎた複数候補は engine が決定的な順序で
 処理する。
 
+binding の release が一時的に失敗した場合は、共有 retry service が binding と event
+を保持する。retry 中に届いた物理 OFF は engine 内の固定長 queue へ時刻付きで保存し、
+timer による出力も停止する。全 release の成功通知後、OFF event を元の時刻順で適用
+してから、残った期限を再評価する。これにより未解放の modifier や layer の影響下へ
+保留かなを出力せず、tap/hold 判定に必要な物理 release も失わない。
+
 ## Split keyboard
 
 chordis は ZMK が中央側へ配送した position event を入力とする。左右どちらで発生した

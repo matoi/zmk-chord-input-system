@@ -21,6 +21,7 @@
 
 #include <zmk/behavior.h>
 #include <zmk-chordis/chordis_engine.h>
+#include <zmk-chordis/release_retry.h>
 
 LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 
@@ -28,6 +29,11 @@ LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 
 static int nicola_kana_binding_pressed(struct zmk_behavior_binding *binding,
                                        struct zmk_behavior_binding_event event) {
+    if (chordis_binding_release_pending()) {
+        LOG_ERR("kana press suppressed while binding release is pending: pos=%d",
+                event.position);
+        return ZMK_BEHAVIOR_OPAQUE;
+    }
     LOG_DBG("kana pressed param1=0x%08x", binding->param1);
     chordis_output_kana(binding->param1, event.timestamp);
     return ZMK_BEHAVIOR_OPAQUE;

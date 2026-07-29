@@ -268,6 +268,30 @@ static void test_tracker_exhaustion_recovers(void) {
     TEST_END();
 }
 
+static void test_thumb_tracker_exhaustion_recovers(void) {
+    TEST_BEGIN("thumb tracker exhaustion flushes and tracks incoming thumb");
+
+    press_thumb(CHORDIS_SHIFT_0, 30, 0);
+    press_thumb(CHORDIS_SHIFT_1, 31, 1);
+    press_thumb(CHORDIS_SHIFT_2, 32, 2);
+
+    CHECK(mock_event_count == 2,
+          "overflow recovery should flush exactly one active thumb tap");
+    CHECK(mock_event_log[0].kind == MOCK_EVT_BINDING_PRESS &&
+              mock_event_log[1].kind == MOCK_EVT_BINDING_RELEASE,
+          "recovered thumb tap must have a matched press/release");
+
+    release_thumb(CHORDIS_SHIFT_2, 32, 10);
+    CHECK(mock_event_count == 4,
+          "incoming thumb must remain tracked and emit its own tap");
+    CHECK(mock_event_log[2].kind == MOCK_EVT_BINDING_PRESS &&
+              mock_event_log[3].kind == MOCK_EVT_BINDING_RELEASE,
+          "incoming thumb tap must have a matched press/release");
+    CHECK(!mock_fire_pending_timer(),
+          "thumb overflow recovery must leave no stale timer");
+    TEST_END();
+}
+
 static void test_passthrough_state_reference_count(void) {
     TEST_BEGIN("passthrough state uses a safe reference count");
 
@@ -2642,6 +2666,134 @@ static void test_queued_hold_uses_absolute_deadline(void) {
     TEST_END();
 }
 
+static void test_late_release_cannot_beat_undispatched_tapping_term(void) {
+    TEST_BEGIN("late release cannot beat an undispatched tapping-term");
+
+    press_char_ht(KANA_KA, 10, 0, &hold_lshft_200);
+
+    /* Model a busy workqueue: uptime has passed the term, but its callback
+     * has not run before the physical OFF reaches the behavior. */
+    mock_set_time(250);
+    chordis_on_char_released(
+        (struct zmk_behavior_binding_event){ .position = 10,
+                                             .timestamp = 250 });
+
+    CHECK(mock_event_count == 2,
+          "deadline must produce matched hold press/release, got %d",
+          mock_event_count);
+    CHECK(mock_event_log[0].kind == MOCK_EVT_BINDING_PRESS &&
+              mock_event_log[0].value == HOLD_BINDING_PARAM,
+          "hold press must precede the late release");
+    CHECK(mock_event_log[1].kind == MOCK_EVT_BINDING_RELEASE &&
+              mock_event_log[1].value == HOLD_BINDING_PARAM,
+          "late physical OFF must release the established hold");
+    CHECK(!chordis_is_hold_active(), "hold must be released");
+    TEST_END();
+}
+
+static void test_combo_timeout_waits_for_hold_commit_deadline(void) {
+    TEST_BEGIN("combo timeout waits for hold-commit effective deadline");
+    static const struct chordis_hold_config hold_500 = {
+        .binding = {
+            .behavior_dev = "hold_dummy",
+            .param1 = HOLD_BINDING_PARAM,
+        },
+        .tapping_term_ms = 500,
+    };
+
+    mock_set_keymap_binding(11, "base_dummy", 0x1C);
+    press_char_ht(KANA_HI, 10, 0, &hold_500);
+    press_char(KANA_YU, 11, 20);
+    release_char(11, 50);
+
+    mock_advance_time(499);
+    CHECK(mock_event_count == 0,
+          "combo timeout must not truncate the hold-tap grace");
+    CHECK(!chordis_is_hold_active(),
+          "hold must remain undecided before the effective deadline");
+
+    mock_advance_time(500);
+    CHECK(chordis_is_hold_active(),
+          "hold must win when its effective deadline expires");
+    CHECK(mock_event_count == 3,
+          "expected hold press plus matched base replay, got %d",
+          mock_event_count);
+    CHECK(mock_event_log[0].kind == MOCK_EVT_BINDING_PRESS &&
+              mock_event_log[0].value == HOLD_BINDING_PARAM,
+          "hold binding must activate first");
+    CHECK(mock_event_log[1].kind == MOCK_EVT_BINDING_PRESS &&
+              mock_event_log[2].kind == MOCK_EVT_BINDING_RELEASE &&
+              mock_event_log[1].value == 0x1C &&
+              mock_event_log[2].value == 0x1C,
+          "plain partner must replay through a matched base binding");
+
+    release_char(10, 510);
+    TEST_END();
+}
+
+static void test_pending_binding_release_defers_physical_off_output(void) {
+    TEST_BEGIN("pending binding release defers physical OFF output");
+    static const struct chordis_hold_config hold_100 = {
+        .binding = {
+            .behavior_dev = "hold_a",
+            .param1 = 0xA001,
+        },
+        .tapping_term_ms = 100,
+    };
+    static const struct chordis_hold_config hold_1000 = {
+        .binding = {
+            .behavior_dev = "hold_b",
+            .param1 = 0xB001,
+        },
+        .tapping_term_ms = 1000,
+    };
+
+    mock_set_keymap_binding(12, "base_dummy", 0xC001);
+    press_char_ht(KANA_KA, 10, 0, &hold_100);
+    press_char_ht(KANA_TO, 11, 10, &hold_1000);
+    press_char(KANA_SI, 12, 20);
+
+    mock_binding_release_error = -5;
+    mock_advance_time(100);
+    CHECK(chordis_binding_release_pending(),
+          "failed base replay release must remain pending");
+    CHECK(mock_event_count == 2 &&
+              mock_event_log[0].kind == MOCK_EVT_BINDING_PRESS &&
+              mock_event_log[0].value == 0xA001 &&
+              mock_event_log[1].kind == MOCK_EVT_BINDING_PRESS &&
+              mock_event_log[1].value == 0xC001,
+          "only hold and base presses may be visible before retry");
+
+    mock_set_time(105);
+    chordis_on_char_released(
+        (struct zmk_behavior_binding_event){ .position = 11,
+                                             .timestamp = 105 });
+    CHECK(mock_event_count == 2,
+          "deferred physical OFF must not emit kana under the stuck binding");
+
+    /* Let B's tapping-term become overdue while release retries continue.
+     * Its timer may wake, but must not emit under the unresolved binding. */
+    mock_advance_time(1010);
+    CHECK(mock_event_count == 2,
+          "due timers must remain output-silent while release is pending");
+
+    mock_binding_release_error = 0;
+    mock_advance_time(1020);
+    CHECK(!chordis_binding_release_pending(),
+          "successful retry must clear pending state");
+    CHECK(mock_event_count == 7,
+          "retry release plus deferred 'to' expected, got %d",
+          mock_event_count);
+    CHECK(mock_event_log[2].kind == MOCK_EVT_BINDING_RELEASE &&
+              mock_event_log[2].value == 0xC001,
+          "stuck binding must release before deferred kana");
+    CHECK(expect_romaji_at(3, "to") == 7,
+          "deferred HT tap must emit after the binding release");
+
+    release_char(10, 1030);
+    TEST_END();
+}
+
 static void test_queued_hold_commit_uses_absolute_deadline(void) {
     TEST_BEGIN("queued hold-commit uses release timestamp as absolute deadline");
     static const struct chordis_hold_config hold_hapr_230 = {
@@ -2893,6 +3045,7 @@ int main(int argc, char **argv) {
 
     if (argc > 1 && strcmp(argv[1], "--tracker-overflow") == 0) {
         test_tracker_exhaustion_recovers();
+        test_thumb_tracker_exhaustion_recovers();
         fprintf(stderr, "\n%d run, %d failed\n", tests_run, tests_failed);
         return tests_failed ? 1 : 0;
     }
@@ -3002,6 +3155,9 @@ int main(int argc, char **argv) {
     test_holdtap_shorter_later_term_preserves_prior_ht();
     test_quick_tap_history_survives_combo_thumb_resolution();
     test_queued_hold_uses_absolute_deadline();
+    test_late_release_cannot_beat_undispatched_tapping_term();
+    test_combo_timeout_waits_for_hold_commit_deadline();
+    test_pending_binding_release_defers_physical_off_output();
     test_queued_hold_commit_uses_absolute_deadline();
     test_thumb_tap_release_failure_is_retried();
 

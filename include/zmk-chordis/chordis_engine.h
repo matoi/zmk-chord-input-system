@@ -136,6 +136,12 @@ void chordis_on_thumb_released(enum chordis_thumb_side side,
                               struct zmk_behavior_binding_event event);
 
 /**
+ * Resume physical OFF processing after all deferred binding releases have
+ * succeeded. Called by the shared release-retry service.
+ */
+void chordis_engine_resume_after_binding_release(void);
+
+/**
  * Flush the state machine — output any buffered key as unshifted / thumb-tap,
  * cancel timers, and return to IDLE.
  * Called by &cdis_off before deactivating the NICOLA layer.
