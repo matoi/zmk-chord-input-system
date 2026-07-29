@@ -47,8 +47,10 @@ enum chordis_thumb_side {
 
 struct chordis_timing_config {
     uint32_t timeout_ms;
-    uint32_t sequential_threshold;
+    uint32_t combo_timeout_ms;
+    uint32_t sequential_ratio_threshold;
     uint32_t sequential_min_overlap_ms;
+    uint32_t thumb_watchdog_ms;
     /* Hold-tap globals. Per-key chordis_hold_config fields with value 0
      * inherit these (see tracker_apply_hold). */
     uint32_t default_tapping_term_ms;

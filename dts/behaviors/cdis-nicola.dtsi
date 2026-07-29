@@ -29,8 +29,10 @@
     cdis_config: cdis_config {
         compatible = "zmk,chord-input-config";
         timeout-ms = <100>;
-        sequential-threshold = <2>;
+        combo-timeout-ms = <300>;
+        sequential-ratio-threshold = <2>;
         sequential-min-overlap-ms = <20>;
+        thumb-watchdog-ms = <5000>;
         /*
          * Auto-off: deactivate NICOLA when specific mod+key combos are pressed.
          * Each entry is a (modifier_mask, keycode) pair.

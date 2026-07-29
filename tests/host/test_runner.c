@@ -687,6 +687,43 @@ static void test_combo_candidate_alone(void) {
 }
 
 /*
+ * A held combo candidate has a finite acceptance window. Once
+ * combo-timeout-ms expires it commits as a standalone character; its later
+ * release must not emit it again.
+ */
+static void test_combo_candidate_timeout_while_held(void) {
+    TEST_BEGIN("combo candidate held past combo timeout → standalone");
+    press_char(KANA_HI, 10, 0);
+    CHECK(mock_fire_pending_timer(), "combo timeout should fire");
+    expect_romaji("hi");
+    int count_before_release = mock_event_count;
+    release_char(10, 400);
+    CHECK(mock_event_count == count_before_release,
+          "release after combo timeout must be silent");
+    TEST_END();
+}
+
+/*
+ * The same finite window applies while a thumb shift is active. Expiry emits
+ * the frozen shifted face and leaves the thumb active for later characters.
+ */
+static void test_shifted_combo_candidate_timeout_while_held(void) {
+    TEST_BEGIN("shifted combo candidate held past combo timeout → shifted standalone");
+    uint32_t kana[CHORDIS_KANA_SLOTS] = {
+        KANA_HI, KANA_KA, KANA_NONE, KANA_NONE, KANA_NONE
+    };
+    press_thumb(CHORDIS_SHIFT_0, 30, 0);
+    press_kana(kana, 10, 10);
+    CHECK(mock_fire_pending_timer(), "shifted combo timeout should fire");
+    expect_romaji("ka");
+    int count_before_release = mock_event_count;
+    release_char(10, 400);
+    CHECK(mock_event_count == count_before_release,
+          "shifted release after combo timeout must be silent");
+    TEST_END();
+}
+
+/*
  * 14. Two combo candidates that don't form a combo → both unshifted.
  *     HI + KA (KA not registered as combo partner) → no combo match.
  *     At release of first key, combo_pending is resolved — since no
@@ -790,14 +827,40 @@ static void test_holdtap_hold(void) {
 static void test_holdtap_combo_candidate_hold(void) {
     TEST_BEGIN("hold-tap on combo-candidate, held → mod activates");
     press_char_ht(KANA_HI, 10, 0, &hold_lshft_200);  /* HI is a combo candidate */
-    CHECK(mock_fire_pending_timer(), "char_timeout fires");
-    CHECK(mock_event_count == 0, "no output yet");
-    CHECK(mock_fire_pending_timer(), "tapping_term fires");
+    for (int i = 0; i < 3 && !chordis_is_hold_active(); i++) {
+        CHECK(mock_fire_pending_timer(), "timer should fire before HOLD");
+    }
+    CHECK(chordis_is_hold_active(), "hold should activate");
     CHECK(mock_event_count == 1, "BIND_PRESS expected");
     CHECK(mock_event_log[0].kind == MOCK_EVT_BINDING_PRESS, "BIND_PRESS");
     release_char(10, 500);
     CHECK(mock_event_count == 2, "BIND_RELEASE expected");
     CHECK(mock_event_log[1].kind == MOCK_EVT_BINDING_RELEASE, "BIND_RELEASE");
+    TEST_END();
+}
+
+/*
+ * combo-timeout-ms closes only the combo-acceptance window of an undecided
+ * hold-tap key. A later would-be partner remains a separate tap, while the
+ * original key can still resolve through its normal tap/hold deadline.
+ */
+static void test_holdtap_combo_window_expires_independently(void) {
+    static const struct chordis_hold_config hold_lshft_500 = {
+        .binding = { .behavior_dev = "hold_dummy",
+                     .param1 = HOLD_BINDING_PARAM, .param2 = 0 },
+        .tapping_term_ms = 500,
+    };
+    TEST_BEGIN("hold-tap combo window expires independently");
+    press_char_ht(KANA_HI, 10, 0, &hold_lshft_500);
+    CHECK(mock_fire_pending_timer(), "combo timeout should fire before tapping term");
+    CHECK(mock_event_count == 0, "combo expiry must not force tap or hold");
+    CHECK(!chordis_is_hold_active(), "hold remains undecided");
+
+    press_char(KANA_YU, 11, 350);
+    release_char(11, 360);
+    release_char(10, 400);
+    expect_romaji("hiyu");
+    CHECK(!chordis_is_hold_active(), "release before tapping term remains tap");
     TEST_END();
 }
 
@@ -1453,10 +1516,9 @@ static void test_holdtap_quick_tap_window_expired(void) {
     /* Re-press 200ms after release (> quick_tap_ms=150) — protection
      * window has expired, so hold should activate normally. */
     press_char_ht(KANA_HI, 10, 220, &hold_lshft_qt150);
-    /* First fire: char_timeout extends (hold in flight). */
-    CHECK(mock_fire_pending_timer(), "char_timeout should fire");
-    /* Second fire: tapping_term resolves to TRK_HOLD. */
-    CHECK(mock_fire_pending_timer(), "tapping_term should fire");
+    for (int i = 0; i < 3 && !chordis_is_hold_active(); i++) {
+        CHECK(mock_fire_pending_timer(), "timer should fire before HOLD");
+    }
     CHECK(chordis_is_hold_active(), "hold active after tapping_term");
     release_char(10, 500);
     CHECK(!chordis_is_hold_active(), "hold cleared on release");
@@ -1608,13 +1670,15 @@ static void test_holdtap_prior_ht_does_not_block_lone_hold(void) {
 static void test_holdtap_prior_hold_does_not_block_new_hold(void) {
     TEST_BEGIN("prior HOLD-resolved does not block later lone HOLD");
     press_char_ht(KANA_HI, 10, 0, &hold_lctl_200);
-    CHECK(mock_fire_pending_timer(), "first char_timeout fires");
-    CHECK(mock_fire_pending_timer(), "first tapping_term fires");
+    for (int i = 0; i < 3 && !chordis_is_hold_active(); i++) {
+        CHECK(mock_fire_pending_timer(), "first timer should fire");
+    }
     CHECK(chordis_is_hold_active(), "first hold active");
 
     press_char_ht(KANA_KA, 11, 250, &hold_lshft_200);
-    CHECK(mock_fire_pending_timer(), "second char_timeout fires");
-    CHECK(mock_fire_pending_timer(), "second tapping_term fires");
+    for (int i = 0; i < 3 && mock_event_count < 2; i++) {
+        CHECK(mock_fire_pending_timer(), "second timer should fire");
+    }
 
     int hold_presses = 0;
     for (int i = 0; i < mock_event_count; i++) {
@@ -1656,9 +1720,9 @@ static void test_holdtap_prior_combo_marker_key_release_unblocks_hold(void) {
     off = expect_romaji_at(off, "na");
     CHECK(!chordis_is_hold_active(), "hold should still be inactive before tapping_term");
 
-    CHECK(mock_fire_pending_timer(), "char_timeout fires");
-    CHECK(mock_fire_pending_timer(), "early tapping_term firing is deadline-guarded");
-    CHECK(mock_fire_pending_timer(), "rescheduled tapping_term fires and should promote");
+    for (int i = 0; i < 5 && !chordis_is_hold_active(); i++) {
+        CHECK(mock_fire_pending_timer(), "timer should fire before HOLD");
+    }
     CHECK(chordis_is_hold_active(), "hold should activate after prior combo key release");
 
     release_char(10, 260);
@@ -1927,9 +1991,10 @@ static void test_holdtap_plain_partner_flush_on_promotion(void) {
     press_char(KANA_HI, 11, 50);
     CHECK(mock_event_count == 0, "no output yet (both buffered)");
 
-    /* Drive char_timeout (extends due to HT) and tapping_term. */
-    CHECK(mock_fire_pending_timer(), "char_timeout fires");
-    CHECK(mock_fire_pending_timer(), "tapping_term fires → TRK_HOLD");
+    /* Drive pending timers until tapping_term promotes the HT. */
+    for (int i = 0; i < 4 && !chordis_is_hold_active(); i++) {
+        CHECK(mock_fire_pending_timer(), "timer should fire before TRK_HOLD");
+    }
 
     /* Expect: HT BIND_PRESS, then plain flushed via base BIND_PRESS+RELEASE. */
     CHECK(mock_event_count == 3, "expected 3 events, got %d", mock_event_count);
@@ -2375,10 +2440,13 @@ int main(int argc, char **argv) {
     test_spec_552_sequential_short_overlap();
     test_char_combo_basic();
     test_combo_candidate_alone();
+    test_combo_candidate_timeout_while_held();
+    test_shifted_combo_candidate_timeout_while_held();
     test_combo_no_match();
     test_holdtap_tap();
     test_holdtap_hold();
     test_holdtap_combo_candidate_hold();
+    test_holdtap_combo_window_expires_independently();
     test_holdtap_combo_partner_combo_wins();
     test_holdtap_combo_partner_hold_commit_to_hold();
     test_holdtap_combo_partner_ht_first();

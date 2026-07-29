@@ -221,8 +221,10 @@ external-provider ABI, pre-activation commit requirement, and explicit C API.
 ```dts
 &cdis_config {
     timeout-ms = <150>;
-    sequential-threshold = <3>;
+    combo-timeout-ms = <300>;
+    sequential-ratio-threshold = <3>;
     sequential-min-overlap-ms = <20>;
+    thumb-watchdog-ms = <5000>;
 
     default-tapping-term-ms = <180>;
     default-quick-tap-ms = <120>;
@@ -239,15 +241,19 @@ external-provider ABI, pre-activation commit requirement, and explicit C API.
 
 | property | DTS default | valid range |
 | --- | ---: | ---: |
-| `timeout-ms` | 100 | 1–60000 |
-| `sequential-threshold` | 2 | 1–1000 |
-| `sequential-min-overlap-ms` | 20 | 0–60000 |
+| `timeout-ms` | 100 | 1–300 |
+| `combo-timeout-ms` | 300 | 1–1000 |
+| `sequential-ratio-threshold` | 2 | 1–5 |
+| `sequential-min-overlap-ms` | 20 | 0–500 |
+| `thumb-watchdog-ms` | 5000 | 1000–60000 |
 | `default-tapping-term-ms` | 200 | 1–60000 |
 | `default-quick-tap-ms` | 0 | 0–60000 |
 | `default-require-prior-idle-ms` | 0 | 0–60000 |
 | `hold-after-partner-release-ms` | 30 | 0–60000 |
 
 `auto-off-keys` is a sequence of `(modifier mask, encoded keycode)` pairs.
+`sequential-ratio-threshold` is a dimensionless multiplier applied to the
+overlap duration; it is not a millisecond value.
 Semantic relationships among these properties are defined in the
 [Chordis Input Specification](chordis-spec.md).
 

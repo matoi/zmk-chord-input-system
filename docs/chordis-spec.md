@@ -264,7 +264,7 @@ ChordisはOSのIMEがこれらをかなへ変換することを前提とする�
 
 判定時間内に有効な組が成立すれば、対応するシフト面を選択する。
 
-`timeout-ms`は1〜60000 msの範囲で設定できる。既定値は100 msである。NICOLAが
+`timeout-ms`は1〜300 msの範囲で設定できる。既定値は100 msである。NICOLAが
 実験上妥当とする50〜200 msの外も設定可能だが、利用者が意図して選択する値とする。
 
 ## 5.2 文字単独打鍵の確定
@@ -286,14 +286,19 @@ ChordisはOSのIMEがこれらをかなへ変換することを前提とする�
 
 ### 5.2.2 combo candidate
 
-combo candidateは物理的に押されている間、文字comboの相手を待つ。通常の
-`timeout-ms`が経過しても、1秒単位の安全タイマーへ切り替えて待機を継続する。
+combo candidateは、押下から`combo-timeout-ms`が満了するまで文字comboの相手を
+受け付ける。既定値は300 ms、設定範囲は1〜1000 msである。
 
 combo candidateが相手なしでOFFになった場合、そのreleaseで単独面を確定する。
-release後に親指やcombo相手が到着しても、既に確定したキーへ遡及しない。
+OFFより先に`combo-timeout-ms`が満了した場合は、押し続けていても単独面を確定する。
+いずれの場合も、確定後に親指やcombo相手が到着しても遡及しない。
+
+hold-tap文字がcombo candidateでもある場合、`combo-timeout-ms`の満了はcombo相手の
+受付だけを終了する。文字のtap/holdは、そのキーのhold-tap規則によって引き続き
+判定する。
 
 > **NICOLAとの差分:** 文字キー同士のcomboはNICOLAに存在しない。Chordisの
-> combo candidateでは、時間窓よりhold/releaseを一次的な意思表示として扱う。
+> combo candidateでは、releaseと有限の専用時間窓を確定条件として扱う。
 
 ### 5.2.3 hold-tap文字
 
@@ -332,21 +337,24 @@ comboを成立させる。
 
 - `t1 = 親指sの時刻 - 文字aのON時刻`
 - `t2 = 文字aのOFF時刻 - 親指sの時刻`
-- `n = sequential-threshold`
+- `n = sequential-ratio-threshold`
 - `m = sequential-min-overlap-ms`
 
 判定は次の順に行う。
 
 1. `t2 < m`なら逐次打鍵
-2. それ以外で` t1 > t2 × n`なら逐次打鍵
+2. それ以外で`t1 > t2 × n`なら逐次打鍵
 3. それ以外は同時打鍵
 
 逐次打鍵なら文字aを単独出力し、親指sは未使用の`THUMB_HELD`として残す。親指sを
 そのまま離せば、設定された親指tap bindingを出力する。
 
-同時打鍵なら文字aのシフト面を出力し、親指を使用済みとする。
+同時打鍵なら文字aのシフト面を出力し、親指が文字選択に参加したことを記録して
+単独tapを抑止する。親指がONである間は、後続文字に対するシフトとして引き続き
+有効である。
 
-既定値は`n = 2`、`m = 20 ms`である。`n`は1〜1000、`m`は0〜60000 msの絶対範囲
+既定値は`n = 2`、`m = 20 ms`である。`n`は時間ではなく、`t2`へ掛ける無次元の
+比率閾値である。`n`は1〜5、`m`は0〜500 msの絶対範囲
 だけを検証し、`timeout-ms`との大小関係は強制しない。
 
 ## 5.5 親指先行中の文字入力
@@ -513,9 +521,13 @@ effective deadlineの最大値を使う。
 親指を先に押した場合、Chordisは`timeout-ms`で親指を失効させない。親指が物理的に
 押されている間は、後から来た文字をシフトできる。
 
-ただし、release event消失から回復するため、文字入力のない`THUMB_HELD`は1秒の
-watchdogで失効する。失効後も物理親指を押し続けていた場合、一度離して再押下する
-必要がある。
+ただし、release event消失から回復するため、文字入力のない`THUMB_HELD`は
+`thumb-watchdog-ms`で失効する。既定値は5000 ms、設定範囲は1000〜60000 msである。
+文字activityがあれば期限を更新する。失効後も物理親指を押し続けていた場合、
+一度離して再押下する必要がある。
+
+このwatchdogはNICOLAの規定ではなく、release event欠落から復旧するためのChordis
+固有の安全境界である。
 
 ### 6.2 一本指操作
 
@@ -569,9 +581,10 @@ tapでもPostfix入力を成立させやすくするためのChordis固有の選
 
 ### 2.5 hold-tap統合
 
-通常のZMK hold-tapでChordis behaviorを包むと、文字comboのidentity、release順、
-先行文字へのmodifier遡及を正しく管理できない。そのため、hold-tapを文字tracker
-へ統合した。
+通常のZMK hold-tapでChordis文字behaviorを外側から包むと、文字comboのidentity、
+release順、先行文字へのmodifier遡及を正しく管理できない。そのため、独立した
+hold-tap behaviorを追加するのではなく、`zmk,behavior-chord-input`自体に任意の
+hold機能を持たせ、tap/hold判定を文字trackerへ統合した。
 
 ### 2.6 ローマ字出力
 
@@ -701,12 +714,14 @@ positionのtrackerだけを対象とする。並存するhold-tap sidecarなど�
 ### 6.1 同時打鍵timer
 
 `timeout-ms`を通常文字のPostfix待ち、`CHAR_THUMB_WAIT`の次event待ちに使う。
-combo candidateがheldなら、1秒単位で待機を更新する。
+combo candidateの相手待ちは独立した`combo-timeout-ms`を使い、満了後はheldでも
+combo相手を受け付けない。
 
 ### 6.2 親指watchdog
 
-`THUMB_HELD`中に1秒間文字activityがなければ、すべての記憶済み親指を失効させ
-`IDLE`へ戻る。
+`THUMB_HELD`中に`thumb-watchdog-ms`の間、文字activityがなければ、すべての
+記憶済み親指を失効させ`IDLE`へ戻る。既定値は5000 msであり、通常releaseは
+watchdogをcancelする。
 
 ### 6.3 hold-tap timer
 
@@ -865,8 +880,8 @@ combo tableは`CONFIG_ZMK_CHORDIS_MAX_CHAR_COMBOS`件を保持する。既定値
 
 ### 14.3 release欠落
 
-物理親指のrelease欠落は1秒watchdogを復旧境界とする。watchdog後の遅延releaseは
-無視する。
+物理親指のrelease欠落は`thumb-watchdog-ms`を復旧境界とする。watchdog後の
+遅延releaseは無視する。
 
 ### 14.4 flush
 
@@ -893,14 +908,14 @@ mode OFFまたは外部binding境界のflushは、次を行う。
 | 文字面 | 最大3面 | 最大5面 |
 | 通常文字OFF | 単独打鍵を確定 | 判定窓内の後追い親指を受理 |
 | 文字コンボ | なし | 2キー、3キーchainをサポート |
-| combo candidate | なし | hold/releaseを一次判定に使用 |
+| combo candidate | なし | releaseまたは有限のcombo timeoutで確定 |
 | 親指→文字→親指 | 時刻で再配分 | 最初のactive親指で即時確定 |
 | 複数親指 | 適切に振り分け | 単一active＋held set＋昇格 |
 | 親指単独 | 組合せを限定 | 任意tap binding |
-| hold-tap | 規定なし | 文字trackerへ統合 |
+| hold-tap | 規定なし | 文字behavior自身の任意hold機能としてtrackerへ統合 |
 | 出力 | 配列文字／参考marker | ローマ字HIDまたはraw keycode |
 | mode | かな／英数 | ZMK layerとIME keycodeで同期 |
 | modifier passthrough | 規定なし | default layerを直接invoke |
 | かなrepeat | 参考実装で対応 | 非対応 |
-| 緩慢なPrefix | 対応方法を許容 | 親指hold中は対応、1秒watchdogあり |
+| 緩慢なPrefix | 対応方法を許容 | 親指hold中は対応、設定可能なwatchdogあり |
 | 一本指sticky | 対応方法を許容 | 現在は非対応 |

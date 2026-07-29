@@ -12,21 +12,35 @@ properties:
     description: |
       Simultaneous key press detection window in milliseconds.
       NICOLA spec recommends 50-200ms, with 100ms as the typical default.
-      Valid range: 1-60000.
-  sequential-threshold:
+      Valid range: 1-300.
+  combo-timeout-ms:
+    type: int
+    default: 300
+    description: |
+      Maximum time in milliseconds that a character-combo candidate accepts
+      another character as its combo partner. Valid range: 1-1000.
+  sequential-ratio-threshold:
     type: int
     default: 2
     description: |
-      Coefficient n for sequential typing detection (spec 5.5.2).
-      If t1 > t2 * n, the input is judged as sequential (not simultaneous).
-      Valid range: 1-1000.
+      Dimensionless ratio n for sequential typing detection.
+      If t1 > t2 * n, the input is judged as sequential rather than
+      simultaneous. Valid range: 1-5.
   sequential-min-overlap-ms:
     type: int
     default: 20
     description: |
       Minimum overlap time (t2) in ms. If t2 is below this threshold,
       the input is always judged as sequential regardless of t1.
-      Valid range: 0-60000.
+      Valid range: 0-500.
+  thumb-watchdog-ms:
+    type: int
+    default: 5000
+    description: |
+      Inactivity timeout in milliseconds for recovering from a missing
+      physical thumb release. A held thumb is expired when no character
+      activity resets this watchdog within the configured time.
+      Valid range: 1000-60000.
   default-tapping-term-ms:
     type: int
     default: 200

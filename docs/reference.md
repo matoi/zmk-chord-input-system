@@ -217,8 +217,10 @@ binding である。
 ```dts
 &cdis_config {
     timeout-ms = <150>;
-    sequential-threshold = <3>;
+    combo-timeout-ms = <300>;
+    sequential-ratio-threshold = <3>;
     sequential-min-overlap-ms = <20>;
+    thumb-watchdog-ms = <5000>;
 
     default-tapping-term-ms = <180>;
     default-quick-tap-ms = <120>;
@@ -235,15 +237,19 @@ binding である。
 
 | property | DTS default | 有効範囲 |
 | --- | ---: | ---: |
-| `timeout-ms` | 100 | 1–60000 |
-| `sequential-threshold` | 2 | 1–1000 |
-| `sequential-min-overlap-ms` | 20 | 0–60000 |
+| `timeout-ms` | 100 | 1–300 |
+| `combo-timeout-ms` | 300 | 1–1000 |
+| `sequential-ratio-threshold` | 2 | 1–5 |
+| `sequential-min-overlap-ms` | 20 | 0–500 |
+| `thumb-watchdog-ms` | 5000 | 1000–60000 |
 | `default-tapping-term-ms` | 200 | 1–60000 |
 | `default-quick-tap-ms` | 0 | 0–60000 |
 | `default-require-prior-idle-ms` | 0 | 0–60000 |
 | `hold-after-partner-release-ms` | 30 | 0–60000 |
 
 `auto-off-keys` は `(modifier mask, encoded keycode)` の組を並べる。
+`sequential-ratio-threshold`はms値ではなく、逐次判定でoverlap時間へ掛ける
+無次元の倍率である。
 property 間の意味的な関係は [Chordis 入力仕様](chordis-spec.md)を参照すること。
 
 ## 文字コンボ
