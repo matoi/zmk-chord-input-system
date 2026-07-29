@@ -45,7 +45,12 @@ static int cdis_toggle_binding_pressed(struct zmk_behavior_binding *binding,
 
     /* Flush state machine before turning off */
     if (cfg->action == NICOLA_TOGGLE_OFF) {
-        chordis_engine_flush(event.timestamp);
+        int flush_ret = chordis_engine_flush(event.timestamp);
+        if (flush_ret < 0) {
+            LOG_ERR("mode-off flush failed: err=%d; keeping layer active",
+                    flush_ret);
+            return flush_ret;
+        }
     }
 
     int ret;

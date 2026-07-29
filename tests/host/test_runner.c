@@ -230,6 +230,16 @@ static void release_thumb(enum chordis_thumb_side side, uint32_t position, int64
     chordis_on_thumb_released(side, ev);
 }
 
+static struct k_work_delayable *find_active_timer_due_at(int64_t due_at_ms) {
+    for (int i = 0; i < MOCK_MAX_TIMERS; i++) {
+        if (mock_timers[i].active &&
+            mock_timers[i].due_at_ms == due_at_ms) {
+            return mock_timers[i].work;
+        }
+    }
+    return NULL;
+}
+
 /*
  * Run in a dedicated CONFIG_ZMK_CHORDIS_MAX_TRACKERS=2 binary. Two
  * independent HT trackers occupy the table; the third press must recover
@@ -620,6 +630,28 @@ static void test_watchdog_expires_stale_held_thumbs(void) {
     TEST_END();
 }
 
+static void test_stale_watchdog_does_not_expire_new_thumb_episode(void) {
+    TEST_BEGIN("stale watchdog cannot expire a new thumb episode");
+    press_thumb(CHORDIS_SHIFT_0, 30, 0);
+    struct k_work_delayable *stale = find_active_timer_due_at(5000);
+    CHECK(stale != NULL, "first watchdog timer should be scheduled");
+
+    release_thumb(CHORDIS_SHIFT_0, 30, 10);
+    press_thumb(CHORDIS_SHIFT_0, 30, 20);
+
+    /* Model a callback that was already RUNNING and waiting for the engine
+     * lock when the first episode was canceled. */
+    mock_set_time(30);
+    stale->handler((struct k_work *)stale);
+
+    press_char_with_shift(KANA_KA, KANA_GA, 10, 40);
+    int off = expect_romaji_at(2, "ga");
+    CHECK(off == mock_event_count,
+          "new thumb must remain active after stale watchdog callback");
+    release_thumb(CHORDIS_SHIFT_0, 30, 50);
+    TEST_END();
+}
+
 /*
  * 11. 5.5.2 sequential typing detection: very short overlap → sequential.
  *     char pressed long, thumb just tapped briefly → unshifted, thumb enters THUMB_HELD.
@@ -762,6 +794,13 @@ static const struct chordis_hold_config hold_lshft_200 = {
     .quick_tap_ms    = 0,
 };
 
+static const struct chordis_hold_config hold_lshft_1000_quick_5000 = {
+    .binding = { .behavior_dev = "hold_dummy",
+                 .param1 = HOLD_BINDING_PARAM, .param2 = 0 },
+    .tapping_term_ms = 1000,
+    .quick_tap_ms    = 5000,
+};
+
 static const struct chordis_hold_config hold_lshft_hapr_10 = {
     .binding = { .behavior_dev = "hold_dummy",
                  .param1 = HOLD_BINDING_PARAM, .param2 = 0 },
@@ -769,6 +808,104 @@ static const struct chordis_hold_config hold_lshft_hapr_10 = {
     .quick_tap_ms    = 0,
     .hold_after_partner_release_ms = 10,
 };
+
+static void test_postfix_thumb_selects_newest_tracker_and_keeps_identity(void) {
+    TEST_BEGIN("postfix thumb selects newest tracker and ignores sidecar release");
+    uint32_t older[CHORDIS_KANA_SLOTS] = {
+        KANA_KA, KANA_GA, KANA_NONE, KANA_NONE, KANA_NONE
+    };
+    uint32_t newer[CHORDIS_KANA_SLOTS] = {
+        KANA_SI, KANA_ZI, KANA_NONE, KANA_NONE, KANA_NONE
+    };
+
+    press_kana_ht(older, 10, 0, &hold_lshft_200);
+    press_kana_ht(newer, 11, 10, &hold_lshft_200);
+    press_thumb(CHORDIS_SHIFT_0, 30, 20);
+
+    /* The older HT is an unrelated sidecar. Releasing it must not replace
+     * the newer tracker captured by CHAR_THUMB_WAIT. */
+    release_char(10, 30);
+    release_thumb(CHORDIS_SHIFT_0, 30, 40);
+    release_char(11, 50);
+
+    expect_romaji("kazi");
+    CHECK(!chordis_is_hold_active(), "both HT trackers must resolve as taps");
+    TEST_END();
+}
+
+static void test_postfix_timeout_uses_captured_newest_tracker(void) {
+    TEST_BEGIN("postfix timeout resolves captured newest tracker");
+    uint32_t older[CHORDIS_KANA_SLOTS] = {
+        KANA_KA, KANA_GA, KANA_NONE, KANA_NONE, KANA_NONE
+    };
+    uint32_t newer[CHORDIS_KANA_SLOTS] = {
+        KANA_SI, KANA_ZI, KANA_NONE, KANA_NONE, KANA_NONE
+    };
+
+    press_kana_ht(older, 10, 0, &hold_lshft_200);
+    press_kana_ht(newer, 11, 10, &hold_lshft_200);
+    press_thumb(CHORDIS_SHIFT_0, 30, 20);
+
+    CHECK(mock_fire_pending_timer(), "simultaneous timeout should fire");
+    release_char(10, 130);
+    release_char(11, 140);
+    release_thumb(CHORDIS_SHIFT_0, 30, 150);
+
+    expect_romaji("zika");
+    TEST_END();
+}
+
+static void test_thumb_char_wait_ignores_unrelated_ht_release(void) {
+    TEST_BEGIN("THUMB_CHAR_WAIT ignores unrelated HT sidecar release");
+    uint32_t buffered[CHORDIS_KANA_SLOTS] = {
+        KANA_HI, KANA_ZI, KANA_NONE, KANA_NONE, KANA_NONE
+    };
+
+    /* Resolve HI+YU with the thumb while leaving an older KA HT sidecar. */
+    press_char_ht(KANA_KA, 10, 0, &hold_lshft_200);
+    press_char_ht(KANA_HI, 11, 5, &hold_lshft_200);
+    press_char(KANA_YU, 12, 10);
+    press_thumb(CHORDIS_SHIFT_0, 30, 20);
+    release_char(11, 21);
+    release_char(12, 22);
+
+    /* The new HI is the buffered combo candidate. Releasing the older KA
+     * sidecar must leave this THUMB_CHAR_WAIT interaction intact. */
+    press_kana(buffered, 13, 30);
+    release_char(10, 40);
+    release_char(13, 50);
+    release_thumb(CHORDIS_SHIFT_0, 30, 60);
+
+    expect_romaji("hyukazi");
+    TEST_END();
+}
+
+static void test_held_thumb_remains_logically_active_after_char_timeout(void) {
+    TEST_BEGIN("held thumb remains active after CHAR_WAIT timeout");
+    uint32_t first[CHORDIS_KANA_SLOTS] = {
+        KANA_SI, KANA_KA, KANA_NONE, KANA_NONE, KANA_NONE
+    };
+    uint32_t candidate[CHORDIS_KANA_SLOTS] = {
+        KANA_HI, KANA_BI, KANA_NONE, KANA_NONE, KANA_NONE
+    };
+
+    press_kana(first, 10, 0);
+    press_thumb(CHORDIS_SHIFT_0, 30, 20);
+    press_char(KANA_TO, 11, 60); /* d1 <= d2: TO continues in CHAR_WAIT */
+    CHECK(mock_fire_pending_timer(), "TO timeout should fire");
+    int before_candidate = mock_event_count;
+
+    press_kana(candidate, 12, 170);
+    CHECK(mock_event_count == before_candidate,
+          "combo candidate must wait while the thumb remains held");
+    press_char(KANA_YU, 13, 180);
+    release_char(12, 190);
+    release_char(13, 200);
+    release_thumb(CHORDIS_SHIFT_0, 30, 210);
+
+    expect_romaji("katohyu");
+    TEST_END();
+}
 
 /*
  * 15. Hold-tap key tapped (released before tapping_term) → kana output, no hold.
@@ -1594,6 +1731,34 @@ static void test_holdtap_prior_plain_clears_before_tapping_term(void) {
 }
 
 /*
+ * A prior plain may remain physically down until after the HT tapping term.
+ * Releasing that blocker must re-run the overdue hold decision instead of
+ * leaving the HT undecided until it is released as a tap.
+ */
+static void test_holdtap_prior_plain_clears_after_tapping_term(void) {
+    TEST_BEGIN("prior plain release after tapping_term → HOLD");
+    int off = 0;
+    press_char(KANA_TO, 11, 0);
+    press_char_ht(KANA_KA, 10, 20, &hold_lshft_200);
+    off = expect_romaji_at(off, "to");
+
+    mock_advance_time(250);
+    CHECK(!chordis_is_hold_active(),
+          "prior plain should still block when tapping term first expires");
+
+    release_char(11, 260);
+    mock_advance_time(261);
+    CHECK(chordis_is_hold_active(),
+          "overdue hold should activate when the prior plain releases");
+
+    release_char(10, 300);
+    CHECK(!chordis_is_hold_active(), "hold cleared after HT release");
+    CHECK(off + 2 == mock_event_count,
+          "expected one hold press/release after prior kana");
+    TEST_END();
+}
+
+/*
  * 29c. Prior plain overlap + later allowed partner: the blocked HT must
  *      still be able to resolve via the existing hold-commit path.
  */
@@ -1919,6 +2084,116 @@ static void test_flush_cancels_reused_tracker_timer(void) {
     mock_advance_time(260);
     CHECK(chordis_is_hold_active(), "new tracker resolves only at its own deadline");
     release_char(10, 270);
+    TEST_END();
+}
+
+static void test_stale_timeout_does_not_resolve_new_interaction(void) {
+    TEST_BEGIN("stale timeout cannot resolve a new interaction");
+    press_char(KEY_1, 10, 0);
+    struct k_work_delayable *stale = find_active_timer_due_at(100);
+    CHECK(stale != NULL, "first char timeout should be scheduled");
+
+    chordis_engine_flush(10);
+    int off = expect_raw_keycode_at(0, ENC(0x1e), "KEY_1");
+    press_char(KEY_2, 11, 20);
+
+    /* Model the old callback completing after timeout_work was canceled and
+     * reused for the second character. */
+    mock_set_time(30);
+    stale->handler((struct k_work *)stale);
+    CHECK(off == mock_event_count,
+          "stale callback must not emit the second character early");
+
+    mock_advance_time(120);
+    off = expect_raw_keycode_at(off, ENC(0x1f), "KEY_2");
+    CHECK(off == mock_event_count, "second character should emit at its deadline");
+    TEST_END();
+}
+
+static void test_combo_deadline_is_per_tracker(void) {
+    TEST_BEGIN("combo timeout is anchored to each tracker press");
+    press_char_ht(KANA_HI, 40, 0, &hold_lshft_1000_quick_5000);
+    press_char_ht(KANA_HI, 41, 200, &hold_lshft_1000_quick_5000);
+
+    CHECK(mock_fire_pending_timer(), "first combo deadline should fire");
+    CHECK(mock_event_count == 0,
+          "first deadline must not expire the later tracker");
+
+    press_char(KANA_YU, 42, 350);
+    release_char(42, 360);
+    release_char(41, 370);
+    int off = expect_romaji_at(0, "hyu");
+    release_char(40, 380);
+    off = expect_romaji_at(off, "hi");
+    CHECK(off == mock_event_count, "later tracker alone should form the combo");
+    TEST_END();
+}
+
+static void test_late_event_cannot_extend_combo_deadline(void) {
+    TEST_BEGIN("late event cannot beat an undispatched combo timeout");
+    press_char(KANA_HI, 10, 0);
+
+    /* Advance the clock without dispatching work, then deliver a key which
+     * would have formed a combo inside the acceptance window. */
+    mock_set_time(350);
+    press_char(KANA_YU, 11, 350);
+    release_char(11, 360);
+    expect_romaji("hiyu");
+    TEST_END();
+}
+
+static void test_equal_timestamp_tracker_order_uses_position(void) {
+    TEST_BEGIN("equal timestamp trackers use position order");
+    press_char_ht(KANA_TO, 20, 0, &hold_lshft_1000_quick_5000);
+    press_char_ht(KANA_KA, 10, 0, &hold_lshft_1000_quick_5000);
+    CHECK(chordis_engine_flush(10) == 0, "flush should succeed");
+    expect_romaji("kato");
+    TEST_END();
+}
+
+static void test_quick_tap_history_covers_all_positions(void) {
+    TEST_BEGIN("quick-tap history is not evicted after eight positions");
+    for (uint32_t pos = 30; pos < 39; pos++) {
+        int64_t ts = (int64_t)(pos - 30) * 10;
+        press_char_ht(KANA_KA, pos, ts,
+                      &hold_lshft_1000_quick_5000);
+        release_char(pos, ts + 1);
+    }
+    int count_before_repeat = mock_event_count;
+
+    press_char_ht(KANA_KA, 30, 90,
+                  &hold_lshft_1000_quick_5000);
+    CHECK(mock_fire_pending_timer(), "repeat tap timeout should fire");
+    CHECK(!chordis_is_hold_active(),
+          "first position must retain quick-tap suppression");
+    CHECK(mock_event_count > count_before_repeat,
+          "suppressed hold must resolve as a tap");
+    release_char(30, 200);
+    TEST_END();
+}
+
+static void test_flush_failure_does_not_emit_under_stuck_hold(void) {
+    TEST_BEGIN("flush failure defers kana until hold release succeeds");
+    press_char_ht(KANA_KA, 10, 0, &hold_lshft_200);
+    CHECK(mock_fire_pending_timer(), "char timeout should fire");
+    CHECK(mock_fire_pending_timer(), "tapping term should activate hold");
+    press_char(KANA_TO, 11, 210);
+    CHECK(mock_event_count == 1, "only hold press should be visible");
+
+    mock_binding_release_error = -5;
+    CHECK(chordis_engine_flush(220) == -5,
+          "flush must report the failed hold release");
+    CHECK(mock_event_count == 1,
+          "kana must remain buffered while the modifier may be stuck");
+
+    mock_binding_release_error = 0;
+    CHECK(mock_fire_pending_timer(), "hold release retry should fire");
+    CHECK(chordis_engine_flush(240) == 0,
+          "flush should succeed after release retry");
+    CHECK(mock_event_log[1].kind == MOCK_EVT_BINDING_RELEASE,
+          "hold release must precede buffered kana");
+    int off = expect_romaji_at(2, "to");
+    CHECK(off == mock_event_count, "buffered kana should emit after release");
     TEST_END();
 }
 
@@ -2437,12 +2712,17 @@ int main(int argc, char **argv) {
     test_buffered_char_thumb_wait_release_active_with_replacement();
     test_char_thumb_wait_d1_le_d2_clears_buffered();
     test_watchdog_expires_stale_held_thumbs();
+    test_stale_watchdog_does_not_expire_new_thumb_episode();
     test_spec_552_sequential_short_overlap();
     test_char_combo_basic();
     test_combo_candidate_alone();
     test_combo_candidate_timeout_while_held();
     test_shifted_combo_candidate_timeout_while_held();
     test_combo_no_match();
+    test_postfix_thumb_selects_newest_tracker_and_keeps_identity();
+    test_postfix_timeout_uses_captured_newest_tracker();
+    test_thumb_char_wait_ignores_unrelated_ht_release();
+    test_held_thumb_remains_logically_active_after_char_timeout();
     test_holdtap_tap();
     test_holdtap_hold();
     test_holdtap_combo_candidate_hold();
@@ -2477,6 +2757,7 @@ int main(int argc, char **argv) {
     test_holdtap_quick_tap_window_expired();
     test_holdtap_prior_plain_blocks_lone_hold();
     test_holdtap_prior_plain_clears_before_tapping_term();
+    test_holdtap_prior_plain_clears_after_tapping_term();
     test_holdtap_prior_plain_later_partner_allows_hold();
     test_holdtap_prior_plain_does_not_break_combo();
     test_holdtap_prior_ht_does_not_block_lone_hold();
@@ -2489,6 +2770,12 @@ int main(int argc, char **argv) {
     test_holdtap_hrkp_order_latching();
     test_holdtap_flush_releases_hold();
     test_flush_cancels_reused_tracker_timer();
+    test_stale_timeout_does_not_resolve_new_interaction();
+    test_combo_deadline_is_per_tracker();
+    test_late_event_cannot_extend_combo_deadline();
+    test_equal_timestamp_tracker_order_uses_position();
+    test_quick_tap_history_covers_all_positions();
+    test_flush_failure_does_not_emit_under_stuck_hold();
     test_holdtap_hold_invisible_to_combo_iter();
     test_holdtap_plain_partner_flush_on_promotion();
     test_holdtap_option_a_both_tap();

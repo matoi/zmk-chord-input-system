@@ -102,7 +102,14 @@ static int cdis_pt_binding_pressed(struct zmk_behavior_binding *binding,
 
     /* This key is outside the chord-input grammar. Commit all earlier kana
      * before a modifier/layer binding can change their interpretation. */
-    chordis_engine_commit_before_external_binding(event.timestamp);
+    int commit_ret =
+        chordis_engine_commit_before_external_binding(event.timestamp);
+    if (commit_ret < 0) {
+        LOG_ERR("passthrough: commit failed pos=%d err=%d; suppressing press",
+                pos, commit_ret);
+        pt_state[pos] = PT_SUPPRESSED;
+        return commit_ret;
+    }
     int ret = zmk_behavior_invoke_binding(&cfg->binding, event, true);
     if (ret < 0) {
         LOG_ERR("passthrough: inner press failed pos=%d err=%d", pos, ret);

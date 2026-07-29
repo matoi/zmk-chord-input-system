@@ -139,15 +139,17 @@ void chordis_on_thumb_released(enum chordis_thumb_side side,
  * Flush the state machine — output any buffered key as unshifted / thumb-tap,
  * cancel timers, and return to IDLE.
  * Called by &cdis_off before deactivating the NICOLA layer.
+ * @return 0 on success, or a negative error while a hold release is pending.
  */
-void chordis_engine_flush(int64_t timestamp);
+int chordis_engine_flush(int64_t timestamp);
 
 /**
  * Commit the current chord-input episode before invoking an external binding
  * whose press may change modifier/layer interpretation. The external binding
- * must be invoked only after this function returns.
+ * must be invoked only after this function returns successfully.
+ * @return 0 on success, or a negative error while a hold release is pending.
  */
-void chordis_engine_commit_before_external_binding(int64_t timestamp);
+int chordis_engine_commit_before_external_binding(int64_t timestamp);
 
 /**
  * Output a single kana code as HID key events (tap: press+release).

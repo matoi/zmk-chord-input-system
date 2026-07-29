@@ -36,6 +36,7 @@
 #include <dt-bindings/zmk/modifiers.h>
 #include <dt-bindings/zmk/hid_usage.h>
 #include <dt-bindings/zmk/hid_usage_pages.h>
+#include <zmk-chordis/chordis_engine.h>
 #include <zmk-chordis/passthrough_state.h>
 #include <zmk-chordis/passthrough_word_defaults.h>
 
@@ -212,6 +213,16 @@ static int pt_word_binding_pressed(struct zmk_behavior_binding *binding,
     if (data->active) {
         deactivate(data, cfg, event.timestamp);
     } else {
+        /* Changing the IME and passthrough state is an external-binding
+         * boundary. Commit pending kana while the kana IME context is still
+         * active, before LANG2 or provider activation can reinterpret it. */
+        int ret =
+            chordis_engine_commit_before_external_binding(event.timestamp);
+        if (ret < 0) {
+            LOG_ERR("passthrough-word: activation commit failed err=%d", ret);
+            return ret;
+        }
+
         /* The host has one IME mode, so passthrough-word instances are
          * mutually exclusive. Retire any previous instance without sending
          * LANG1; the activation below keeps the host in alphabet mode. */

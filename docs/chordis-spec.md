@@ -308,6 +308,12 @@ hold-tap文字がholdへ確定せずOFFになった場合、tapとして単独�
 
 ## 5.3 文字・親指・文字の割り当て
 
+文字先行で複数の保留trackerが存在するとき、親指到着時の判定窓内で押下時刻が
+最も新しいtrackerを文字aとして選ぶ。同時刻の場合はpositionが大きいtrackerを
+新しいものとする。選ばれたtrackerのpositionは、その`CHAR_THUMB_WAIT`
+interactionが解決するまで固定する。並存するhold-tap sidecarへ途中で
+組み替えない。
+
 次の3押下が判定時間内にあるものとする。
 
 ```text
@@ -599,7 +605,7 @@ Chordisの実装は次を満たすものとする。
 2. pressとreleaseを同じbindingへ対応付け、stuck keyを避ける
 3. buffer済み入力へ後発modifierを遡及適用しない
 4. tracker格納slotではなく押下時刻とpositionで論理順を決める
-5. combo pairのidentityを解決まで固定する
+5. combo pairおよびbuffer済みinteractionのidentityを解決まで固定する
 6. タイマー、通常eventおよびflushの状態変更を排他する
 7. 資源不足やbehavior失敗時に、可能な入力を安全に回収する
 8. split transportのrelease欠落から有限時間で回復する
@@ -691,23 +697,31 @@ ChordisはNICOLA参考実装の同時打鍵markerを送らない。かなまた�
 | `CHAR_WAIT` | 親指ON、判定窓内 | 文字と親指を固定して距離／逐次判定待ち | `CHAR_THUMB_WAIT` |
 | `CHAR_WAIT` | 親指ON、判定窓外 | 保留文字を単独commitし、新しい親指episodeを開始 | `THUMB_HELD` |
 | `CHAR_WAIT` | 文字ON | combo／chainを探索。なければ先行plainをcommit | `CHAR_WAIT` |
-| `CHAR_WAIT` | timeout | 通常文字を単独commit。held candidate／HTは待機継続 | `IDLE`または`CHAR_WAIT` |
+| `CHAR_WAIT` | timeout | 通常文字を単独commit。held candidate／HTは待機継続 | `IDLE`、`CHAR_WAIT`または`THUMB_HELD` |
 | `CHAR_THUMB_WAIT` | 2つ目の文字ON | shifted comboを優先し、なければ`d1`/`d2`で配分 | `CHAR_WAIT`または`THUMB_HELD` |
 | `CHAR_THUMB_WAIT` | 対象文字OFF | `t1`/`t2`で逐次打鍵を判定 | `CHAR_THUMB_WAIT`または`THUMB_HELD` |
-| `CHAR_THUMB_WAIT` | active親指OFF | 固定済みシフト面で文字をcommit | `IDLE`または`THUMB_HELD` |
+| `CHAR_THUMB_WAIT` | active親指OFF | 固定済みシフト面で文字をcommit | `IDLE`、`CHAR_WAIT`または`THUMB_HELD` |
 | `CHAR_THUMB_WAIT` | timeout | 固定済みシフト面で文字をcommit | `THUMB_HELD` |
 | `THUMB_HELD` | 通常文字ON | activeシフト面を即時出力 | `THUMB_HELD` |
 | `THUMB_HELD` | combo candidate ON | activeシフトを固定してcombo相手待ち | `THUMB_CHAR_WAIT` |
-| `THUMB_HELD` | 最後の親指OFF | 未使用ならtap bindingを出力 | `IDLE` |
+| `THUMB_HELD` | 最後の親指OFF | 未使用ならtap bindingを出力 | `IDLE`または`CHAR_WAIT` |
 | `THUMB_HELD` | watchdog | held親指情報を失効 | `IDLE` |
 | `THUMB_CHAR_WAIT` | 2つ目の文字ON | shifted combo、なければ両文字のシフト面を出力 | `THUMB_HELD` |
 | `THUMB_CHAR_WAIT` | 対象文字OFF | 固定済みシフト面で文字をcommit | `THUMB_HELD` |
-| `THUMB_CHAR_WAIT` | active親指OFF | 固定済みシフト面で文字をcommit | `IDLE`または`THUMB_HELD` |
+| `THUMB_CHAR_WAIT` | active親指OFF | 固定済みシフト面で文字をcommit | `IDLE`、`CHAR_WAIT`または`THUMB_HELD` |
 
 buffer済みinteractionをreleaseで解決するときは、そのinteractionへ参加している
 positionのtrackerだけを対象とする。並存するhold-tap sidecarなど、無関係なtracker
 のreleaseによってbuffer済みinteractionを確定、破棄または別文字へ置換しては
 ならない。
+
+`CHAR_THUMB_WAIT`と`THUMB_CHAR_WAIT`は、開始時に対象文字のpositionとシフト面を
+固定する。2つ目の文字ON、対象文字OFF、active親指OFF、timeoutおよびflushの
+いずれで解決する場合も、同じpositionのtrackerを使用する。
+
+未確定文字がなくなった時点で物理親指が引き続きheldなら、論理状態は`IDLE`では
+なく`THUMB_HELD`とする。以後の通常文字は即時シフトし、combo candidateは
+`THUMB_CHAR_WAIT`へ入る。
 
 ## 6. タイマーと設定値
 

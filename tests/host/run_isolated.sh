@@ -39,3 +39,37 @@ if [ "$combo_count" -ne 84 ]; then
     echo "preset combo count changed: expected documented count 84, got $combo_count" >&2
     exit 1
 fi
+
+# The passthrough-word adapter is devicetree-instantiated and is therefore
+# covered by firmware compilation rather than the host executable. Pin its
+# critical ordering contract here: pending kana must commit before either the
+# IME key or passthrough provider is activated.
+awk '
+    /static int pt_word_binding_pressed/ { in_binding = 1 }
+    in_binding && /chordis_engine_commit_before_external_binding/ {
+        commit_line = NR
+    }
+    in_binding && !ime_line &&
+        /raise_zmk_keycode_state_changed_from_encoded/ {
+        ime_line = NR
+    }
+    in_binding && /chordis_passthrough_state_acquire/ {
+        acquire_line = NR
+    }
+    /static int pt_word_binding_released/ {
+        if (!commit_line || !ime_line || !acquire_line ||
+            commit_line >= ime_line || commit_line >= acquire_line) {
+            exit 1
+        }
+        checked = 1
+        exit 0
+    }
+    END {
+        if (!checked) {
+            exit 1
+        }
+    }
+' "$repo_root/behaviors/behavior_cdis_passthrough_word.c" || {
+    echo "passthrough-word must commit pending kana before activation" >&2
+    exit 1
+}
