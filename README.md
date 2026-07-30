@@ -1,28 +1,29 @@
 # zmk-chord-input-system
 
-ZMK 上で日本語の同時打鍵・親指シフト入力を行うための module。
-共通の入力 engine と、NICOLA・薙刀式のプリセットを提供する。
+ZMK で日本語の同時打鍵や親指シフト入力を実現するためのモジュールです。
+共通の入力エンジンに加え、NICOLA と薙刀式のプリセットを提供します。
 
-English version: [README.en.md](README.en.md)
+英語版: [README.en.md](README.en.md)
 
 ## 主な機能
 
-- NICOLA、薙刀式、独自配列
-- 最大 4 種類の shift と、文字キーごとの最大 5 面
-- 親指シフトと文字同士の combo
-- combo と協調する built-in hold-tap
-- shortcut、word、状態を持つ behavior の passthrough
-- split / unibody ZMK keyboard
+- NICOLA、薙刀式、独自配列に対応
+- 最大 4 種類のシフトと、文字キーごとに最大 5 つの入力面
+- 親指シフトと文字キー同士のコンボ
+- コンボと連携する組み込みの hold-tap
+- ショートカット、Passthrough Word、状態を持つ behavior のパススルー
+- 分割型・一体型の ZMK キーボードに対応
 
-ホスト側の日本語 IME はローマ字入力モードを前提とする。かな漢字変換と、
-OS や application が独立に変更した IME 状態の観測は行わない。
+利用するには、ホスト側の日本語 IME をローマ字入力モードに設定してください。
+かな漢字変換は IME に委ねており、Chordis 自体は変換を行いません。また、OS や
+アプリケーションによって別途変更された IME の状態を検出することもできません。
 
-動作の正確な定義と NICOLA 原規格との差分は
-[Chordis 入力仕様](docs/chordis-spec.md)を参照すること。
+詳しい動作と NICOLA 原規格との相違点については、
+[Chordis 入力仕様](docs/chordis-spec.md)を参照してください。
 
 ## インストール
 
-ZMK config の `west.yml` に module を追加する。
+ZMK の設定リポジトリにある `west.yml` へ、次のようにモジュールを追加します。
 
 ```yaml
 manifest:
@@ -35,12 +36,13 @@ manifest:
       revision: "REPLACE_WITH_RELEASE_TAG_OR_COMMIT_SHA"
 ```
 
-再現可能な build には release tag または commit SHA を指定する。構成に合わせて
-`ZMK_EXTRA_MODULES` から追加することもできる。
+再現性のあるビルドにするには、リリースタグまたはコミット SHA を指定してください。
+環境に応じて、`ZMK_EXTRA_MODULES` 経由でモジュールを追加することもできます。
 
 ## 最小構成
 
-プリセットを include し、default layer の直上へ chord-input layer を置く。
+プリセットをインクルードし、default layer のすぐ上に chord-input layer を
+配置します。
 
 ```dts
 #include <behaviors/cdis-naginata.dtsi>
@@ -66,18 +68,19 @@ manifest:
 };
 ```
 
-実際の keymap では通常 layer に `&cdis_on LAYER_NAGINATA` を置き、上の block
-macro の間へ実機に必要な binding を配置する。NICOLA を含む導入例は
-[Getting Started](docs/getting-started.md)を参照すること。
+実際の keymap では、通常使用する layer に `&cdis_on LAYER_NAGINATA` を置きます。
+また、上記のブロックマクロの間には、実機のレイアウトに合わせて必要な binding を
+追加してください。NICOLA プリセットを含む詳しい導入例は、
+[導入ガイド](docs/getting-started.md)を参照してください。
 
 ## ドキュメント
 
-- [Chordis 入力仕様](docs/chordis-spec.md): 唯一の規範的な動作仕様
-- [Getting Started](docs/getting-started.md): プリセットの導入
-- [Reference](docs/reference.md): behavior、macro、property
-- [Design and Architecture](docs/design.md): 実装構造と設計理由
-- [English Getting Started](docs/getting-started.en.md)
-- [English Reference](docs/reference.en.md)
+- [Chordis 入力仕様](docs/chordis-spec.md): 動作を定める唯一の規範仕様
+- [導入ガイド](docs/getting-started.md): プリセットの導入方法
+- [リファレンス](docs/reference.md): behavior、マクロ、プロパティの一覧
+- [設計とアーキテクチャ](docs/design.md): 実装の構造と設計上の判断
+- [英語版の導入ガイド](docs/getting-started.en.md)
+- [英語版リファレンス](docs/reference.en.md)
 
 ## 外部資料
 
