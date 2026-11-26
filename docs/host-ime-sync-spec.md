@@ -58,7 +58,7 @@ flowchart LR
         IME["OS IME 監視アダプタ<br/>(macOS: TIS + NSWorkspace<br/>将来: Win IMM/TSF, Linux IBus/Fcitx5)"]
         Tray["メニューバー / トレイ UI"]
         Core["共通コア<br/>(8B プロトコル / 複数KBセッション管理<br/>RECONCILE 調停 / ID 設定)"]
-        HIDClient["HID クライアント<br/>(hidapi 等 / インターフェース別セッション)"]
+        HIDClient["HID クライアント<br/>(macOS: IOKit.hid / 他: hidapi 等)"]
         IME --> Core
         Tray <--> Core
         Core <--> HIDClient
@@ -146,10 +146,11 @@ flowchart LR
 
 #### 送受信・世代番号（`gen`）ルール
 
-- **ハンドシェイク**: ホスト接続時は `QUERY` → `ACK`（`"CS"` + ver `1`）で対象キーボードを検証し、直ちに現在の実測 IME を `IME <actual> CONNECT` で送る。
-- **`ACK` / `EVT` 振り分け**: Input Report の `byte[3]`（`type`）でコマンド応答とキーボード発イベントを分離する。
+- **ハンドシェイクと初回リトライ**: ホスト接続時は `QUERY` → `ACK`（`"CS"` + ver `1`）で対象キーボードを検証し、直ちに現在の実測 IME を `IME <actual> CONNECT` で送る。BLE 接続直後は CCCD（Notify 購読）完了前に初回 `QUERY` が失敗し得るため、応答がないデバイスを即座に永久除外せず数秒おいてリトライする。
+- **`ACK` / `EVT` 振り分けと TX 逐次化**: Input Report の `byte[3]`（`type`）でコマンド応答とキーボード発イベントを分離する。キーボード側は `ACK` と `EVT` が同時発生しても欠落・上書きしないよう、同一ワークキューまたは小型 TX キューで逐次送信する。
 - **`gen` のラップアラウンド**: `uint8_t`（`1..255`、`0` は「確認待ちなし」の番兵）。インクリメントで `0` になったら `1` へスキップ。比較は大小比較を使わず **完全一致（`==`）のみ** とし、ホスト側は同一接続上の到着順で最新 `EVT` を上書き、再接続時は保留中 `RECONCILE` をクリアする。
 - **ホスト側畳み込み（coalescing）**: `ACK` 待ち中に連続発生した `OS_CHANGE` は最新 1 件に畳み込んで送信する。
+- **一時停止（Pause）とバージョン不一致**: ホストのメニューバーで一時停止した際は全セッションへ `BYE` を送ってキーボードを手動モード（`helper_known = false`）へ退避させ、再開時に `QUERY` → `CONNECT` からやり直す。`ERR(bad header/ver)` を受けたデバイスはバージョン不一致として UI 通知し、無限リトライしない。
 
 ### 3.3 複数キーボード同時接続の仕様
 
@@ -157,20 +158,19 @@ flowchart LR
   - `OS_CHANGE` は認証済みの全セッションへブロードキャストする。
   - `EVT <gen>` への `RECONCILE <gen>` は送信元セッションにのみ返す。
   - 同一キーボードが USB と BLE の両方で同時接続されている場合も、2 つの独立セッションとして安全に共存する（アクティブ側には `EVT`/`RECONCILE`、非アクティブ側には記憶スロット更新のみが走る）。
-- **キーボード側**: `EVT` は常に **現在アクティブな出力エンドポイント 1 箇所にのみ送信** する。
+- **キーボード側**: `EVT` は常に **`helper_known == true` かつ現在アクティブな出力エンドポイント 1 箇所にのみ送信** する（未導入ホストには `EVT` を送らず、USB Interrupt IN バッファの滞留や不要な BLE Notify 失敗を防ぐ）。
 
 ### 3.4 Chordis エンジン・既存機能との連携仕様
 
 #### 1. 対象レイヤーと `LANG1` / `LANG2` 非送信原則
 
-- `&cdis_config` に単一の同期対象レイヤー（例: `chord-input-layer = <1>;`）を定義する。
+- `&cdis_config` に単一の同期対象レイヤー（例: `chord-input-layer = <1>;`）を定義する。`CONFIG_ZMK_CHORDIS_HOST_SYNC=y` 有効時に `chord-input-layer` が未指定、または `<= 0`（default layer）やレイヤー数超過の場合は **ビルドエラー** にする（[chordis-spec.md §3.9](chordis-spec.md#L633) の原則に準拠）。
 - ホスト同期由来の ON/OFF では **`ime-keycode`（`LANG1`/`LANG2`）を絶対に送り返さない**。レイヤーと `chordis_active_layer` のみ更新する。
 - 状態調停コアは HID/BLE から分離し、`tests/host/run_isolated.sh` で単体テスト可能にする。
 
 #### 2. ローカル切替調停と非対称 `RECONCILE`
 
-- `&cdis_on` / `&cdis_off` 押下時は即座にレイヤー切替 + `LANG1`/`LANG2` 送信（体感遅延 0 ms）＋ `EVT <gen> <state> TOGGLE` をアクティブホストへ送信する。
-- `helper_known == true` のときのみ確認待ち（`awaiting_reconcile_gen = gen`、安全タイムアウト目安 **600〜800 ms**）に入り、待機中の `OS_CHANGE` と `gen` 不一致の `RECONCILE` を破棄する。
+- `&cdis_on` / `&cdis_off` 押下時は即座にレイヤー切替 + `LANG1`/`LANG2` 送信（体感遅延 0 ms）を行う。アクティブホストが `helper_known == true` の場合のみ `EVT <gen> <state> TOGGLE` を送信し、確認待ち（`awaiting_reconcile_gen = gen`、安全タイムアウト目安 **600〜800 ms**）に入って、待機中の `OS_CHANGE` と `gen` 不一致の `RECONCILE` を破棄する。
 - ホストは `TOGGLE` / `AUTO_OFF` / `PT_WORD_OFF` 受信後、OS の IME 変更通知が来れば即座に、来なければ能動照会タイマー（L5: 目安 **150〜200 ms**）満了後に TIS を実測して `IME <actual> RECONCILE <gen>` を返す。
 - キーボード側の補正ルール（**非対称**）：
   - `TOGGLE ON` / `PT_WORD_OFF` → `RECONCILE 0`: 強制 OFF へ補正（パスワード欄等での OS 拒否対策）。
@@ -182,26 +182,28 @@ flowchart LR
 
 #### 3. `&cdis_pt_word`（Passthrough Word）との協調
 
-- `pt_word` 起動時：ホストへは通知しない。`pt_word` active 中に届くホスト `IME 0`（`OS_CHANGE`）は Chord Input layer を閉じず無視する。
-- `pt_word` 終了時：`LANG1` 送信と同時に `EVT <gen> 1 PT_WORD_OFF` を送信。確認待ちに入ることで直前の遅延 `OS_CHANGE 0` を破棄しつつ、`RECONCILE` でかな復帰を確認（失敗時は OFF 補正）。
+- `pt_word` 起動時：ホストへは通知しない。`pt_word` active 中に届くホスト `IME 0`（`OS_CHANGE`）は、スロット記憶の更新は許容しつつ Chord Input layer は閉じず無視する。
+- `pt_word` 終了時：`LANG1` 送信と同時に（`helper_known == true` なら）`EVT <gen> 1 PT_WORD_OFF` を送信。確認待ちに入ることで直前の遅延 `OS_CHANGE 0` を破棄しつつ、`RECONCILE` でかな復帰を確認（失敗時は OFF 補正）。
+- `pt_word` active 中のエンドポイント切替：`zmk_endpoint_changed` 検知時に `pt_word` が active であれば、**`LANG1` を送らずに `pt_word` 状態だけをサイレント解除**（`deactivate_state_only()` 相当）してから切替先の同期処理へ進む（切替先で不要な `LANG1` が飛ぶ事故を防ぐ）。
 
 #### 4. 修飾キー / 内蔵 hold-tap 押下中・`auto-off-keys` との協調
 
 - **修飾キー / 内蔵 hold-tap 押下中（または release-retry 中）のホスト `IME 0`**:
-  - 既存の `auto-off` と同じく、すべての修飾キーと hold-tap が解放されるまで `chordis_engine_flush()` + `zmk_keymap_layer_deactivate()` を遅延する（ただし `LANG2` は送らない）。
-  - 遅延待機中に `IME 1` が届いた場合は遅延 OFF をキャンセルする。
+  - 遅延 OFF 機構は `auto-off-keys` 未設定時でも動作するよう `CHORDIS_AUTO_OFF_ENABLED` の外側へ汎用化し、原因を **`AUTO_OFF`**（完了時に `LANG2` + `EVT AUTO_OFF` を送信）と **`HOST_SYNC`**（完了時に `LANG2` も `EVT` も送らない）で明確に分離する。
+  - すべての修飾キーと内蔵 hold-tap が解放され、`chordis_binding_release_pending()` も解消されたタイミング（`chordis_engine_resume_after_binding_release()` からの再評価を含む）で `chordis_engine_flush()` + `zmk_keymap_layer_deactivate()` を実行する。
+  - 遅延待機中にホスト `IME 1` が届いた場合：**`HOST_SYNC` 由来ならキャンセル、`AUTO_OFF` 由来ならキャンセルしない**（ユーザーの意図的な `auto-off` を優先）。
 - **修飾キー / 内蔵 hold-tap 押下中のホスト `IME 1`**: 即座にレイヤーを有効化する（修飾キー押下中は modifier passthrough で文字キーが default layer へ逃げるため安全）。
-- **`auto-off-keys`**: 現行どおり独立維持し、Emacs の `C-x` / `M-x` やランチャー起動ホットキーなど **ホスト往復遅延（数十〜百 ms）が 1 打鍵目に間に合わない超低遅延 OFF** を担う。完了時に `EVT <gen> 0 AUTO_OFF` を送ってホスト同期と整合を取る。
+- **`auto-off-keys`**: 現行どおり独立維持し、Emacs の `C-x` / `M-x` やランチャー起動ホットキーなど **ホスト往復遅延（数十〜百 ms）が 1 打鍵目に間に合わない超低遅延 OFF** を担う。完了時に（`helper_known == true` なら）`EVT <gen> 0 AUTO_OFF` を送ってホスト同期と整合を取る。
 
 #### 5. 複数ホスト（エンドポイント切替）の状態管理
 
 - スロットごと（`USB`, `BLE_0` .. `BLE_{N-1}`）に `{ helper_known, ime_on }` を記憶する。
 - 非アクティブホストからの `IME` 通知は該当スロットの記憶更新のみ行い、現在のレイヤーは変えない。
 - `zmk_endpoint_changed` 検知時：
-  1. 切替元の `awaiting_reconcile_gen` をクリア。
+  1. 切替元の `awaiting_reconcile_gen` をクリアし、`pt_word` が active ならサイレント解除する。
   2. 切替先が `helper_known == true` なら、記憶していた `ime_on` を 0 ms で仮反映しつつ、同時に切替先へ `EVT <gen> <state> ENDPOINT` を送信。ホストは `ENDPOINT` 受信時に **L5 待ちを入れず即座に** TIS を実測して `RECONCILE <gen>` を返し、ズレがあれば対称補正する。
-  3. 切替先が `helper_known == false`（未導入ホスト）なら、意図せずかな入力にならないよう **OFF リセット**（`LANG2` 非送信、修飾キー押下中は遅延解除）。念のため送った `EVT ENDPOINT` に応答が返れば `helper_known = true` となり実測値へ追従する。
-- BLE 切断時・`BYE` 受信時は該当スロットの `helper_known = false` に戻す。
+  3. 切替先が `helper_known == false`（未導入ホスト）なら、意図せずかな入力にならないよう **OFF リセット**（`LANG2` 非送信、修飾キー押下中は遅延解除）のみ行い、`EVT ENDPOINT` は送らない（ヘルパーが後から起動した場合はホストからの `QUERY` + `CONNECT` で同期される）。
+- **切断時のクリア**: `zmk_usb_conn_state_changed` で `ZMK_USB_CONN_HID` 以外（ケーブル抜去・充電専用等）になったとき、BLE 切断時、および `BYE` 受信時は、該当スロットの `helper_known = false` に戻す。
 
 ### 3.5 ホスト側ヘルパー設計（`chordis-bridge`・Rust マルチ OS 共通基盤）
 
@@ -211,13 +213,18 @@ chordis-bridge/
 │   ├── protocol/     8 byte バイナリエンコード/デコード・共通定数
 │   └── core/         複数キーボードセッション管理・RECONCILE 調停・設定管理
 └── app/
-    ├── transport/    HID アダプタ（hidapi 等、インターフェース単位）
+    ├── transport/    OS 固有 HID アダプタ（インターフェース単位）
+    │   ├── macos     IOKit.hid (IOHIDManager + メイン CFRunLoop) ※推奨
+    │   └── others    (将来) hidapi 等（Windows / Linux）
     ├── ime/          OS 固有 IME 監視
     │   ├── macos     TIS (HIToolbox) + メイン CFRunLoop + NSWorkspace
     │   ├── windows   (将来) IMM / TSF
     │   └── linux     (将来) IBus / Fcitx5 (D-Bus)
     └── ui/           メニューバー / タスクトレイ UI（tray-icon 等）
 ```
+
+> [!NOTE]
+> macOS の `transport/` について：`hidapi` は標準でホットプラグ着脱イベントを持たず、BLE HID の切断検知や Report ID なしの書き込みで癖が出やすいため、macOS は `IOKit.hid`（`IOHIDManager` を TIS と同じメイン `CFRunLoop` に載せる方式）を直接使う構成を第一候補とする。Windows / Linux では `hidapi` 等へ差し替え可能な trait 境界にする。
 
 #### macOS IME 判定ルール（一次検証対象：Apple 標準日本語 IM）
 
@@ -229,7 +236,7 @@ chordis-bridge/
 
 - メニューバー UI 等から **現在の Input Source ID を確認できる機能** を提供し、Google 日本語入力・azooKey・かわせみ・ATOK 等のバージョン差・サブモード差も設定ファイルで吸収可能にする。
 - OS の TIS を使わない Emacs 内部 IM 等は対象外とする。
-- 監視トリガーはメイン `CFRunLoop` 上の `kTISNotifySelectedKeyboardInputSourceChanged` ＋ `NSWorkspace.didActivateApplicationNotification`（アプリ切替時の再確認）。
+- **監視トリガー**: メイン `CFRunLoop` 上の `kTISNotifySelectedKeyboardInputSourceChanged` ＋ `NSWorkspace.didActivateApplicationNotification`（アプリ切替時の再確認）に加え、`NSWorkspace.didWakeNotification`（スリープ復帰）および画面ロック解除通知（`com.apple.screenIsUnlocked`）時にも接続中全セッションへ再同期を行う。
 - ローカルビルド前提・非サンドボックスで運用する。
 
 ---
@@ -237,12 +244,12 @@ chordis-bridge/
 ## 4. 実装ロードマップ
 
 1. **Phase 1: 規範仕様更新＆調停コア（ホストテスト完備）**
-   - [docs/chordis-spec.md](chordis-spec.md) にホスト IME 同期の規範仕様を追記。
-   - `zmk-chord-input-system` に `chordis_host_sync` 調停コア（8 byte パケット処理、`gen` 管理、非対称 `RECONCILE`、`pt_word` 保護、修飾キー押下中遅延 OFF、複数ホストスロット）を実装し、`tests/host/run_isolated.sh` で網羅的に検証。
+   - [docs/chordis-spec.md](chordis-spec.md) にホスト IME 同期の入力動作規範（通信非依存の層）を追記。
+   - `zmk-chord-input-system` に `chordis_host_sync` 調停コア（8 byte パケット処理、`gen` 管理、非対称 `RECONCILE`、`pt_word` 保護・サイレント解除、汎用化された遅延 OFF、複数ホストスロット）を実装し、`tests/host/run_isolated.sh` で網羅的に検証。
 2. **Phase 2: ZMK v0.3 ベンダー HID トランスポート＆スニペット**
    - `chordis-host-sync-hid` snippet、`Kconfig`、USB (`HID_1`) / BLE 第 2 HIDS 実装、および `&cdis_config` の `chord-input-layer` プロパティを追加し、実機ファームウェアをビルド検証。
 3. **Phase 3: Rust マルチ OS ホストヘルパー（macOS 版初回実装）**
-   - `chordis-bridge` リポジトリに `protocol` / `core` / macOS (`hidapi` + TIS + `NSWorkspace` + メニューバー UI) を実装し、USB / BLE・複数キーボード・未確定中 `LANG2` 1回/2回・`pt_word`・ランチャー・Emacs・パスワード欄で実機 E2E 検証。
+   - `chordis-bridge` リポジトリに `protocol` / `core` / macOS（`IOKit.hid` + TIS + `NSWorkspace` + メニューバー UI）を実装し、USB / BLE・複数キーボード・未確定中 `LANG2` 1回/2回・`pt_word`・ランチャー・Emacs・パスワード欄・スリープ復帰／画面ロック解除で実機 E2E 検証。
 
 ---
 
