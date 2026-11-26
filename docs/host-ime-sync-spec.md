@@ -39,7 +39,7 @@
 | :-: | --- | --- |
 | **D-1** | 通信経路・未導入時互換 | **ベンダー Raw HID（USB + BLE）のみ**（USB シリアル非採用）。ビルド時オプトイン＋実行時はヘルパー未導入ホストでも現行動作を完全維持。USB デバイス名（既定 `HID_1`）は Kconfig で変更可能 |
 | **D-2** | キーボード側の切替対象 | `&cdis_config` で指定した **単一の Chord Input layer** の ON/OFF（英数 ↔ かな） |
-| **D-3** | `&cdis_on`/`&cdis_off` 調停 | **理由＋`uint8_t` 世代番号による調停**。ローカル即切替（0 ms）＋ `EVT` → `RECONCILE` で不一致補正（非対称ルール：`TOGGLE OFF` は `1` へ引き戻さない）。超低遅延が必要な強制英数ホットキーは `auto-off-keys` と役割分担 |
+| **D-3** | `&cdis_on`/`&cdis_off` 調停 | **理由＋`uint8_t` 世代番号による調停**。ローカル即切替（0 ms）＋ `EVT` → `RECONCILE` / `RECONCILE_TIMEOUT` で不一致補正（非対称ルール：`TOGGLE OFF` / `AUTO_OFF` は無反応時の `RECONCILE_TIMEOUT 1` のみ無視し、実イベントありの `RECONCILE 1` には追従）。超低遅延が必要な強制英数ホットキーは `auto-off-keys` と役割分担 |
 | **D-4** | `&cdis_pt_word` 協調 | 起動時は通知せずキーボード側で `IME 0` を抑止、終了時のみ `EVT PT_WORD_OFF` → `RECONCILE` でかな復帰を確認 |
 | **D-5** | 修飾キー / hold-tap・`auto-off` | 押下中のホスト `IME 0` は全解放まで遅延解除（`LANG2` 非送信、遅延中の `IME 1` でキャンセル）。ホスト `IME 1` は即時適用。`auto-off-keys` は独立維持し完了時に `EVT AUTO_OFF` 送信 |
 | **D-6** | 複数ホスト（USB / BLE 切替） | ホスト別スロット記憶＋ `zmk_endpoint_changed` 時に記憶値を 0 ms 仮反映＆切替先へ `EVT ENDPOINT` で即時確認（L5 待ちなし・対称補正）。未導入ホストへ切替時は **OFF リセット** |
@@ -128,8 +128,8 @@ flowchart LR
 | 2 | `version` | `0x01` |
 | 3 | `type` | `0x01`=`QUERY`（ハンドシェイク・状態照会）、`0x02`=`IME`（IME 状態通知）、`0x03`=`BYE`（ヘルパー終了通知） |
 | 4 | `state` | `0x00`=OFF（英数）、`0x01`=ON（かな） ※`IME` 時のみ有効 |
-| 5 | `reason` | `IME` 時のみ有効：`0x01`=`CONNECT`、`0x02`=`OS_CHANGE`、`0x03`=`RECONCILE` |
-| 6 | `gen` | `RECONCILE` 時は対応する `EVT` の `gen`（`1..255`）、それ以外は `0` |
+| 5 | `reason` | `IME` 時のみ有効：`0x01`=`CONNECT`、`0x02`=`OS_CHANGE`、`0x03`=`RECONCILE`（OS 変更通知あり／即時一致／`ENDPOINT` 応答）、`0x04`=`RECONCILE_TIMEOUT`（OS 無反応で L5 満了後の再照会） |
+| 6 | `gen` | `RECONCILE` / `RECONCILE_TIMEOUT` 時は対応する `EVT` の `gen`（`1..255`）、それ以外は `0` |
 | 7 | `reserved` | `0x00`（将来の拡張用予約） |
 
 #### Keyboard → Host（Input Report, 8 byte）
@@ -146,14 +146,14 @@ flowchart LR
 
 #### 送受信・世代番号（`gen`）ルール
 
-- **応答規約（1 req = 1 resp）**: `QUERY` / `IME` / `BYE` の全コマンドに対してキーボードは 1 件の `ACK`（または `ERR`）を返す（ただしアプリ終了時の `BYE` はホスト側が `ACK` を待たずに閉じてよい）。
+- **応答規約（1 req = 1 resp）**: `QUERY` / `IME` / `BYE` の全コマンドに対してキーボードは 1 件の `ACK`（または `ERR`）を返す（ただしアプリ終了時の `BYE` はホスト側が `ACK` を待たずに閉じてよい）。**`awaiting_reconcile_gen` 待機中や `pt_word` 中に状態適用を無視・破棄した `IME` コマンド（`OS_CHANGE` や旧世代 `RECONCILE` 等）に対しても、必ず正常な `ACK` を返す**（無応答によるホスト側の `ACK` タイムアウト待ちを防ぐ）。
 - **ハンドシェイク・`helper_known` 遷移・初回リトライ**:
-  - `QUERY` は副作用なしの純粋な状態照会とし、`helper_known` を変更しない。有効な **`IME` コマンド（`CONNECT` / `OS_CHANGE` / `RECONCILE`）を受信した時点で `helper_known = true` かつ `ime_on` 有効** とする（`helper_known == true` なら常に `ime_on` がホスト由来の有効値である不変条件を保つ）。
+  - `QUERY` は副作用なしの純粋な状態照会とし、`helper_known` を変更しない。有効な **`IME` コマンド（`CONNECT` / `OS_CHANGE` / `RECONCILE` / `RECONCILE_TIMEOUT`）を受信した時点で `helper_known = true` かつ `ime_on` 有効** とする（`helper_known == true` なら常に `ime_on` がホスト由来の有効値である不変条件を保つ）。
   - ホスト接続時は `QUERY` → `ACK`（`"CS"` + ver `1`）で対象キーボードを検証し、直ちに現在の実測 IME を `IME <actual> CONNECT` で送る。BLE 接続直後は CCCD（Notify 購読）完了前に初回 `QUERY` が失敗し得るため、応答がないデバイスを即座に永久除外せず数秒おいてリトライする。
   - `IME CONNECT` はセッション開始／スリープ復帰／Pause 再開時の権威ある初期同期として、アクティブホストであれば待機中の `awaiting_reconcile_gen` をクリアして適用する（非アクティブホストなら記憶更新のみ）。
 - **`ACK` / `EVT` 振り分けと TX 逐次化**: Input Report の `byte[3]`（`type`）でコマンド応答とキーボード発イベントを分離する。キーボード側は `ACK` と `EVT` が同時発生しても欠落・上書きしないよう、同一ワークキューまたは小型 TX キューで逐次送信する。
 - **`gen` のラップアラウンド**: `uint8_t`（`1..255`、`0` は「確認待ちなし」の番兵）。インクリメントで `0` になったら `1` へスキップ。比較は大小比較を使わず **完全一致（`==`）のみ** とし、ホスト側は同一接続上の到着順で最新 `EVT` を上書き、再接続時は保留中 `RECONCILE` をクリアする。
-- **ホスト側畳み込み（coalescing）**: `ACK` 待ち中に連続発生した `OS_CHANGE` は最新 1 件に畳み込んで送信する。
+- **ホスト側畳み込み（coalescing）と優先度**: `ACK` 待ち中に連続発生した `OS_CHANGE` は最新 1 件に畳み込んで送信する。ただし未送信スロットでは **`RECONCILE` / `RECONCILE_TIMEOUT`（および `CONNECT`）を `OS_CHANGE` より優先し、`OS_CHANGE` が未送信の `RECONCILE` 系を上書きして消してはならない**（直近の OS 変化は送信予定の `RECONCILE` の `state` へ最新実測値として吸収する）。
 - **一時停止（Pause）とバージョン不一致**: ホストのメニューバーで一時停止した際は全セッションへ `BYE` を送ってキーボードを手動モード（`helper_known = false`）へ退避させ、再開時に `QUERY` → `CONNECT` からやり直す。`ERR(bad header/ver)` を受けたデバイスはバージョン不一致として UI 通知し、無限リトライしない。
 
 ### 3.3 複数キーボード同時接続の仕様
@@ -175,10 +175,10 @@ flowchart LR
 #### 2. ローカル切替調停と非対称 `RECONCILE`
 
 - `&cdis_on` / `&cdis_off` 押下時は、まず待機中の `pending_off`（`HOST_SYNC` / `AUTO_OFF` 問わず）をクリアし、即座にレイヤー切替 + `LANG1`/`LANG2` 送信（体感遅延 0 ms）を行う。アクティブホストが `helper_known == true` の場合は `slot[active].ime_on` を新しい論理状態へ更新し、`EVT <gen> <state> TOGGLE` を送信して確認待ち（`awaiting_reconcile_gen = gen`、安全タイムアウト目安 **600〜800 ms**）に入る。待機中の `OS_CHANGE` と `gen` 不一致の `RECONCILE` は破棄する。
-- ホストは `TOGGLE` / `AUTO_OFF` / `PT_WORD_OFF` 受信後、**まず即座に現在の TIS 実測値を確認し、すでに `actual_ime == evt.state` であれば L5 を待たず即座に `IME <actual> RECONCILE <gen>` を返す**（`HID_0` が `HID_1` より先に処理完了した場合の不要な待機を省く）。不一致のときだけ、OS の IME 変更通知を待ち（来れば即返却）、来なければ能動照会タイマー（L5: 目安 **150〜200 ms**）満了後に TIS を再実測して返す。
+- ホストは `TOGGLE` / `AUTO_OFF` / `PT_WORD_OFF` 受信後、**まず即座に現在の TIS 実測値を確認し、すでに `actual_ime == evt.state` であれば L5 を待たず即座に `IME <actual> RECONCILE <gen>` を返す**（`HID_0` が `HID_1` より先に処理完了した場合の不要な待機を省く）。ただし **前の `EVT` から一定時間（目安 200 ms）以内に連続して別の `EVT` が届いた場合（連打中）は、先行する `LANG1`/`LANG2` の反映待ちによる一瞬のフリッカーを防ぐため L5 短縮を行わない**。不一致のとき（または連打中）は OS の IME 変更通知を待ち、通知が届けば即座に `IME <actual> RECONCILE <gen>` を返す。通知が来ないまま能動照会タイマー（L5: 目安 **150〜200 ms**）が満了した場合は TIS を再実測し、**OS 無反応を示す `IME <actual> RECONCILE_TIMEOUT <gen>`** として返す。
 - キーボード側の補正ルール（**非対称**）：
-  - `TOGGLE ON` / `PT_WORD_OFF` → `RECONCILE 0`: 強制 OFF へ補正し、`slot[active].ime_on = false` とする（パスワード欄等での OS 拒否対策）。
-  - `TOGGLE OFF` / `AUTO_OFF` → `RECONCILE 1`: **ON へ引き戻さず、`slot[active].ime_on = false` も維持する**（他社 IME・他 OS の内部英数サブモードに対する安全マージン）。
+  - `TOGGLE ON` / `PT_WORD_OFF` → `RECONCILE 0` または `RECONCILE_TIMEOUT 0`: 強制 OFF へ補正し、`slot[active].ime_on = false` とする（パスワード欄等での OS 拒否対策）。
+  - `TOGGLE OFF` / `AUTO_OFF` → **`RECONCILE_TIMEOUT 1`（OS 無反応）**: **ON へ引き戻さず、`slot[active].ime_on = false` も維持する**（他社 IME・他 OS の内部英数サブモードに対する安全マージン）。一方、OS 変更イベントを伴う **`RECONCILE 1`**（例: `auto-off` 直後にかなアプリへ切り替わった場合）は **ON へ追従**し、`slot[active].ime_on = true` へ更新する。
   - `ENDPOINT` → `RECONCILE 0/1`: **双方向（対称）** で切替先の実測値へ合わせ、`slot[active].ime_on` も実測値へ更新する。
 - **macOS 標準日本語 IM の未確定中操作（実機確認済み）**:
   - 未確定中に `LANG2` 1 回押しすると変換前状態を維持したまま OS 入力ソースが英字へ切り替わり、`LANG1` 1 回押しでひらがなへ戻るためホスト同期と完全整合する。
@@ -188,13 +188,14 @@ flowchart LR
 
 - `pt_word` 起動時：ホストへは通知しない。`pt_word` active 中に届くホスト `IME 0`（`OS_CHANGE`）は、スロット記憶の更新は許容しつつ Chord Input layer は閉じず無視する。
 - `pt_word` 終了時：`LANG1` 送信と同時に（`helper_known == true` なら）`EVT <gen> 1 PT_WORD_OFF` を送信。確認待ちに入ることで直前の遅延 `OS_CHANGE 0` を破棄しつつ、`RECONCILE` でかな復帰を確認（失敗時は OFF 補正）。
-- `pt_word` active 中のエンドポイント切替：`zmk_endpoint_changed` 検知時に `pt_word` が active であれば、**`LANG1` を送らずに `pt_word` 状態だけをサイレント解除**（`deactivate_state_only()` 相当）してから切替先の同期処理へ進む（切替先で不要な `LANG1` が飛ぶ事故を防ぐ）。
+- **`pt_word` active 中の明示 OFF / `auto-off` / エンドポイント切替**：`&cdis_off`・`auto-off` の実行時、および `zmk_endpoint_changed` 検知時に `pt_word` が active であれば、**`LANG1` も `EVT PT_WORD_OFF` も送らずに `pt_word` 状態だけをサイレント解除**（`deactivate_state_only()` 相当）してから OFF／切替先の同期処理へ進む（`LANG2` に反応した `LANG1` 暴発や、切替先への不要な `LANG1` 送信を防ぐ）。
 
-#### 4. 修飾キー / 内蔵 hold-tap 押下中・`auto-off-keys` との協調
+#### 4. 修飾キー / 内蔵 hold-tap 押下中・保留かな・`auto-off-keys` との協調
 
 - **修飾キー / 内蔵 hold-tap 押下中（または release-retry 中）のホスト `IME 0`**:
-  - 遅延 OFF 機構は `auto-off-keys` 未設定時でも動作するよう `CHORDIS_AUTO_OFF_ENABLED` の外側へ汎用化し、原因を **`AUTO_OFF`**（完了時に `LANG2` + `EVT AUTO_OFF` を送信）と **`HOST_SYNC`**（完了時に `LANG2` も `EVT` も送らない）で明確に分離する。
-  - すべての修飾キーと内蔵 hold-tap が解放され、`chordis_binding_release_pending()` も解消されたタイミング（`chordis_engine_resume_after_binding_release()` からの再評価を含む）で `chordis_engine_flush()` + `zmk_keymap_layer_deactivate()` を実行する。
+  - 遅延 OFF 機構は `auto-off-keys` 未設定時でも動作するよう `CHORDIS_AUTO_OFF_ENABLED` の外側へ汎用化し、原因を **`AUTO_OFF`**（完了時に `chordis_engine_flush()` → layer OFF → `LANG2` + `EVT AUTO_OFF`）と **`HOST_SYNC`**（完了時に保留かな・未使用親指 tap を破棄して layer OFF、`LANG2`・`EVT` とも非送信）で明確に分離する。
+  - **ホスト主導 OFF 時の保留入力は破棄（cancel）する**：ホストから `IME 0` が届いた時点では OS 側がすでに英数になっているため、`chordis_engine_flush()` でローマ字や親指 tap を吐くと英数欄へ生の英字が誤出力される。したがって `HOST_SYNC` 由来の OFF 確定時（即時・遅延完了時とも）は、修飾キー／内蔵 hold-tap の解放を待ったうえで、残っている未確定の文字 tracker と未使用の親指状態を出力せず破棄（タイマー停止・`IDLE` 復帰）してから `zmk_keymap_layer_deactivate()` を行う（後続の物理 release は安全に無視される）。
+  - **遅延 OFF の発火タイミングと 1 ms レース防止**：すべての修飾キーと内蔵 hold-tap が解放され、`chordis_binding_release_pending()` も解消されたタイミング（`chordis_engine_resume_after_binding_release()` からの再評価を含む）で OFF を完了する。さらに、文字キー／親指キーの press 入口で `pending_off` が発火条件を満たしていれば、ワークキュー実行を待たず **同期的に OFF を完了してから default layer へフォールバック** する（修飾キー解放直後の 1 文字目が旧レイヤーで処理されるレースを防ぐ）。
   - 遅延待機中にホスト `IME 1` が届いた場合：**`HOST_SYNC` 由来ならキャンセル、`AUTO_OFF` 由来ならキャンセルしない**（ユーザーの意図的な `auto-off` を優先）。なお `&cdis_on` / `&cdis_off` や `zmk_endpoint_changed` が発生した場合は、原因を問わず待機中の `pending_off` をクリアする。
 - **修飾キー / 内蔵 hold-tap 押下中のホスト `IME 1`**: 即座にレイヤーを有効化する（修飾キー押下中は modifier passthrough で文字キーが default layer へ逃げるため安全）。
 - **`auto-off-keys`**: 現行どおり独立維持し、Emacs の `C-x` / `M-x` やランチャー起動ホットキーなど **ホスト往復遅延（数十〜百 ms）が 1 打鍵目に間に合わない超低遅延 OFF** を担う。完了時に（`helper_known == true` なら）`slot[active].ime_on = false` へ更新し、`EVT <gen> 0 AUTO_OFF` を送ってホスト同期と整合を取る。
@@ -206,7 +207,7 @@ flowchart LR
 - `zmk_endpoint_changed` 検知時：
   1. 切替元の `awaiting_reconcile_gen` および待機中の `pending_off` をクリアし、`pt_word` が active ならサイレント解除する。
   2. 切替先が `helper_known == true` なら、記憶していた `ime_on` を 0 ms で仮反映しつつ、同時に切替先へ `EVT <gen> <state> ENDPOINT` を送信。ホストは `ENDPOINT` 受信時に **L5 待ちを入れず即座に** TIS を実測して `RECONCILE <gen>` を返し、ズレがあれば対称補正する。
-  3. 切替先が `helper_known == false`（未導入ホスト）なら、意図せずかな入力にならないよう **OFF リセット**（`LANG2` 非送信、修飾キー押下中は遅延解除）のみ行い、`EVT ENDPOINT` は送らない（ヘルパーが後から起動した場合はホストからの `QUERY` + `CONNECT` で同期される）。
+  3. 切替先が `helper_known == false`（未導入ホスト）なら、意図せずかな入力にならないよう **OFF リセット**（保留かな・未使用親指 tap は破棄、`LANG2` 非送信、修飾キー押下中は遅延解除）のみ行い、`EVT ENDPOINT` は送らない（ヘルパーが後から起動した場合はホストからの `QUERY` + `CONNECT` で同期される）。
 - **切断時のクリア**: `zmk_usb_conn_state_changed` で `ZMK_USB_CONN_HID` 以外（ケーブル抜去・充電専用等）になったとき、BLE 切断時、および `BYE` 受信時は、該当スロットの `helper_known = false` に戻す。
 
 ### 3.5 ホスト側ヘルパー設計（`chordis-bridge`・Rust マルチ OS 共通基盤）
