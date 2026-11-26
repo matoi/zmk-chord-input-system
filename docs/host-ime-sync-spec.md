@@ -24,7 +24,7 @@
 3. **ターゲット環境とリポジトリ分離**:
    - **ZMK v0.3**（Zephyr 3.5 ベース）、USB 専用・BLE 専用・USB+BLE 両対応のいずれもサポート。
    - **対象 OS**: まず **macOS** 実装だが、**Windows / Linux でも同一プロトコル・同一設計で実現可能** であること。
-   - **`zmk-chord-input-system`**: ファームウェア側（調停コア + オプトイン snippet + Kconfig + ベンダー HID 受信）まで単体で完結させる。
+   - **`zmk-chord-input-system`**: ファームウェア側（同期コア + オプトイン snippet + Kconfig + ベンダー HID 受信）まで単体で完結させる。
    - **`chordis-bridge`（別リポジトリ）**: Rust によるマルチ OS 共通基盤のメニューバー／タスクトレイ常駐アプリ。
 
 ### 1.3 アーキテクチャ選定理由（なぜ「キーボード側 Chordis + 軽量 IME 同期」か）
@@ -157,7 +157,7 @@ flowchart LR
 ### 3.3 複数キーボード同時接続の仕様
 
 - ホスト側はマッチした全 HID インターフェースごとに独立セッション（`QUERY` 認証・`ACK` 待ち・最新 1 件畳み込み・切断検知）を持つ。1 台の遅延や切断が他キーボードへ波及しない。
-- OS の IME 変化時・接続時・アプリ切替確認時・スリープ復帰／画面ロック解除時は、認証済みの全セッションへ `IME <actual>` を配信する。
+- OS の IME 変化時（差分送信）に加え、接続時・アプリ切替時・スリープ復帰時・画面ロック解除時は **前回送信値と同じでも無条件に `IME <actual>`** を認証済み全セッションへ配信する（冪等なため無害であり、万が一のズレを自動自己修復できる）。
 - 同一キーボードが USB と BLE の両方で同時接続されている場合も、2 つの独立セッションとして安全に共存する（アクティブ側にはレイヤー反映、非アクティブ側にはスロット記憶更新のみが走る）。
 
 ### 3.4 Chordis エンジン・既存機能との連携仕様
@@ -166,7 +166,7 @@ flowchart LR
 
 - `&cdis_config` に単一の同期対象レイヤー（例: `chord-input-layer = <1>;`）を定義する。`CONFIG_ZMK_CHORDIS_HOST_SYNC=y` 有効時に `chord-input-layer` が未指定、または `<= 0`（default layer）やレイヤー数超過の場合は **ビルドエラー** にする（[chordis-spec.md §3.9](chordis-spec.md#L633) の原則に準拠）。
 - ホスト同期由来の ON/OFF では **`ime-keycode`（`LANG1`/`LANG2`）を絶対に送り返さない**。レイヤーと `chordis_active_layer` のみ更新する。
-- 状態調停コアは HID/BLE から分離し、`tests/host/run_isolated.sh` で単体テスト可能にする。
+- 同期コアは HID/BLE から分離し、`tests/host/run_isolated.sh` で単体テスト可能にする。
 
 #### 2. ローカル切替（`&cdis_on` / `&cdis_off`）とホスト通知の関係
 
@@ -176,8 +176,9 @@ flowchart LR
   - 未確定中に `LANG2` 1 回押しすると変換前状態を維持したまま OS 入力ソースが英字へ切り替わり、`LANG1` 1 回押しでひらがなへ戻るためホスト同期と完全整合する。
   - 未確定中の `LANG2` 2 度押し（英字変換＋英数モード移行）は、default layer の同位置に `&cdis_off` または `&kp LANG2` を配置しておけば 2 回目の `LANG2` がそのまま届いて成立する。
 - **S2 設計で意図的に割り切るエッジケース**:
-  - パスワード欄の中で誤って `&cdis_on` を押した場合、OS の IME 変化が起きないため自動 OFF 補正は走らない（フォーカス移動時点で既に `IME 0` により OFF になっており、誤押下時は手動 `&cdis_off` で戻す）。
+  - パスワード欄の中で誤って `&cdis_on` を押した場合、OS の IME 変化が起きないため自動 OFF 補正は走らない（フォーカス移動時点で既に `IME 0` により OFF になっており、誤押下時は手動 `&cdis_off` または次のアプリ切替で復帰する）。
   - 20 ms 間隔で `&cdis_on` → `&cdis_off` を超高速連打した場合、途中の `LANG1` に対する `IME 1` で一瞬フリッカーし得るが、最後の `LANG2` に対する `IME 0` で確実に収束する。
+  - BLE 接続中に `&cdis_pt_word` を 1〜2 文字で極端に速く（数十 ms 以内に）終了した場合、起動時 `LANG2` 由来の遅延 `IME 0` が `pt_word` 終了後に届き、直後の `IME 1` で自己回復するまでの数十 ms だけ一時的に OFF になり得る（実運用で支障が出た場合のみ終了直後の保護窓を追加検討する）。
 
 #### 3. `&cdis_pt_word`（Passthrough Word）との協調
 
@@ -190,13 +191,13 @@ flowchart LR
   - 遅延 OFF 機構は `auto-off-keys` 未設定時でも動作するよう `CHORDIS_AUTO_OFF_ENABLED` の外側へ汎用化し、原因を **`AUTO_OFF`**（完了時に `chordis_engine_flush()` → layer OFF → `LANG2`）と **`HOST_SYNC`**（完了時に保留かな・未使用親指 tap を破棄して layer OFF、`LANG2` 非送信）で明確に分離する。
   - **ホスト主導 OFF 時の保留入力は破棄（cancel）する**: ホストから `IME 0` が届いた時点では OS 側がすでに英数になっているため、`chordis_engine_flush()` でローマ字や親指 tap を吐くと英数欄へ生の英字が誤出力される。したがって `HOST_SYNC` 由来の OFF 確定時（即時・遅延完了時とも）は、修飾キー／内蔵 hold-tap の解放を待ったうえで、残っている未確定の文字 tracker と未使用の親指状態を出力せず破棄（タイマー停止・`IDLE` 復帰）してから `zmk_keymap_layer_deactivate()` を行う（後続の物理 release は安全に無視される）。
   - **遅延 OFF の発火タイミングと 1 ms レース防止**: すべての修飾キーと内蔵 hold-tap が解放され、`chordis_binding_release_pending()` も解消されたタイミング（`chordis_engine_resume_after_binding_release()` からの再評価を含む）で OFF を完了する。さらに、文字キー／親指キーの press 入口で `pending_off` が発火条件を満たしていれば、ワークキュー実行を待たず **同期的に OFF を完了してから default layer へフォールバック** する（修飾キー解放直後の 1 文字目が旧レイヤーで処理されるレースを防ぐ）。
-  - 遅延待機中にホスト `IME 1` が届いた場合：**`HOST_SYNC` 由来ならキャンセル、`AUTO_OFF` 由来ならキャンセルしない**（ユーザーの意図的な `auto-off` を優先）。なお `&cdis_on` / `&cdis_off` や `zmk_endpoint_changed` が発生した場合は、原因を問わず待機中の `pending_off` をクリアする。
+  - 遅延待機中にホスト `IME 1` が届いた場合：**`HOST_SYNC` 由来ならキャンセル、`AUTO_OFF` 由来ならキャンセルしない**（ユーザーの意図的な `auto-off` を優先）。また、`HOST_SYNC` の遅延 OFF 実行時点で `pt_word` が active になっていれば解除をスキップする。なお `&cdis_on` / `&cdis_off` や `zmk_endpoint_changed` が発生した場合は、原因を問わず待機中の `pending_off` をクリアする。
 - **修飾キー / 内蔵 hold-tap 押下中のホスト `IME 1`**: 即座にレイヤーを有効化する（修飾キー押下中は modifier passthrough で文字キーが default layer へ逃げるため安全）。
 - **`auto-off-keys`**: 現行どおり独立維持し、Emacs の `C-x` / `M-x` やランチャー起動ホットキーなど **ホスト往復遅延（数十〜百 ms）が 1 打鍵目に間に合わない超低遅延 OFF** を担う。完了時に（`helper_known == true` なら）`slot[active].ime_on = false` へ更新する。
 
 #### 5. 複数ホスト（エンドポイント切替）の状態管理
 
-- スロットごと（`USB`, `BLE_0` .. `BLE_{N-1}`）に `{ helper_known, ime_on }` を記憶する（`helper_known` は有効な `IME` コマンド受信で `true` となり、`QUERY` のみでは変化しない）。
+- スロットごと（`USB`, `BLE_0` .. `BLE_{N-1}`）に `{ helper_known, ime_on }` を記憶する（`helper_known` は有効な `IME` コマンド受信で `true` となり、`QUERY` のみでは変化しない）。`sender == 0xFF`（BLE プロファイル未特定）の `IME` / `BYE` はどのスロット・レイヤーも変更せず `ACK`（`me=0, sender=0xFF`）のみ返す。
 - 非アクティブホストからの `IME` 通知は該当スロットの記憶更新のみ行い、現在のレイヤーは変えない。
 - `zmk_endpoint_changed` 検知時：
   1. 待機中の `pending_off` をクリアし、`pt_word` が active ならサイレント解除する。
@@ -235,7 +236,7 @@ chordis-bridge/
 
 - メニューバー UI 等から **現在の Input Source ID を確認できる機能** を提供し、Google 日本語入力・azooKey・かわせみ・ATOK 等のバージョン差・サブモード差も設定ファイルで吸収可能にする。
 - OS の TIS を使わない Emacs 内部 IM 等は対象外とする。
-- **監視トリガー**: メイン `CFRunLoop` 上の `kTISNotifySelectedKeyboardInputSourceChanged` ＋ `NSWorkspace.didActivateApplicationNotification`（アプリ切替時の再確認）に加え、`NSWorkspace.didWakeNotification`（スリープ復帰）および画面ロック解除通知（`com.apple.screenIsUnlocked`）時にも接続中全セッションへ再同期を行う。
+- **監視トリガー**: メイン `CFRunLoop` 上の `kTISNotifySelectedKeyboardInputSourceChanged`（差分送信）に加え、`NSWorkspace.didActivateApplicationNotification`（アプリ切替）、`NSWorkspace.didWakeNotification`（スリープ復帰）、および画面ロック解除通知（`com.apple.screenIsUnlocked`）時は前回値と同じでも無条件に全セッションへ `IME <actual>` を再同期する。
 - ローカルビルド前提・非サンドボックスで運用する。
 
 ---
