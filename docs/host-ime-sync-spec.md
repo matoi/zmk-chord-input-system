@@ -22,7 +22,7 @@
 - **グレースフル・デグラデーション**: ホスト OS にヘルパーを入れていなくても現行どおり動作し、入れてあれば自動で IME 同期する
 - **リポジトリ分離（案 C）**:
   - `zmk-chord-input-system` 単体でファームウェア側（調停コア + オプトイン snippet + Kconfig + ベンダー HID 受信）まで完結させる
-  - Rust 製のマルチ OS ホストヘルパー（メニューバー／タスクトレイ常駐アプリ）は別リポジトリへ分離する
+  - Rust 製のマルチ OS ホストヘルパー（メニューバー／タスクトレイ常駐アプリ）は別リポジトリ（`chordis-bridge`）へ分離する
 
 ### 1.3 アーキテクチャ選定理由（なぜ「キーボード側 Chordis + 軽量 IME 同期」か）
 
@@ -46,7 +46,7 @@
 | **D-7** | プロトコル・複数キーボード | **8 byte 固定バイナリ**（Usage Page `0xFF9C` / Usage `0x01` / Report ID なし）。ホスト側は全 HID インターフェース単位で独立セッション管理、KB 側はアクティブ出力先にのみ `EVT` 送信 |
 | **D-8** | macOS IME 判定ルール | Apple 標準日本語 IM を一次検証対象とし、汎用プロパティ判定（全角英数・`isASCIICapable`・JIS かな除外、`ja` かな系 ON）＋設定による ID 単位オーバーライド＋アプリ切替時の再確認 |
 | **D-9** | ホストヘルパー形態・言語 | **Rust によるマルチ OS 共通基盤**、**メニューバー／タスクトレイ常駐アプリ**、ローカルビルド前提（非サンドボックス） |
-| **D-10** | リポジトリ構成 | `zmk-chord-input-system` 単体でファーム側まで完結させ、Rust ホストヘルパーは別リポジトリへ分離 |
+| **D-10** | リポジトリ構成 | `zmk-chord-input-system` 単体でファーム側まで完結させ、Rust ホストヘルパーは別リポジトリ（`chordis-bridge`）へ分離 |
 
 ---
 
@@ -54,7 +54,7 @@
 
 ```mermaid
 flowchart LR
-    subgraph Host["ホスト OS（別リポジトリ：Rust マルチ OS 常駐アプリ）"]
+    subgraph Host["ホスト OS（chordis-bridge：Rust マルチ OS 常駐アプリ）"]
         IME["OS IME 監視アダプタ<br/>(macOS: TIS + NSWorkspace<br/>将来: Win IMM/TSF, Linux IBus/Fcitx5)"]
         Tray["メニューバー / トレイ UI"]
         Core["共通コア<br/>(8B プロトコル / 複数KBセッション管理<br/>RECONCILE 調停 / ID 設定)"]
@@ -203,10 +203,10 @@ flowchart LR
   3. 切替先が `helper_known == false`（未導入ホスト）なら、意図せずかな入力にならないよう **OFF リセット**（`LANG2` 非送信、修飾キー押下中は遅延解除）。念のため送った `EVT ENDPOINT` に応答が返れば `helper_known = true` となり実測値へ追従する。
 - BLE 切断時・`BYE` 受信時は該当スロットの `helper_known = false` に戻す。
 
-### 3.5 ホスト側ヘルパー設計（別リポジトリ・Rust マルチ OS 共通基盤）
+### 3.5 ホスト側ヘルパー設計（`chordis-bridge`・Rust マルチ OS 共通基盤）
 
 ```text
-chordis-ime-sync/（別リポジトリ案）
+chordis-bridge/
 ├── crates/
 │   ├── protocol/     8 byte バイナリエンコード/デコード・共通定数
 │   └── core/         複数キーボードセッション管理・RECONCILE 調停・設定管理
@@ -242,7 +242,7 @@ chordis-ime-sync/（別リポジトリ案）
 2. **Phase 2: ZMK v0.3 ベンダー HID トランスポート＆スニペット**
    - `chordis-host-sync-hid` snippet、`Kconfig`、USB (`HID_1`) / BLE 第 2 HIDS 実装、および `&cdis_config` の `chord-input-layer` プロパティを追加し、実機ファームウェアをビルド検証。
 3. **Phase 3: Rust マルチ OS ホストヘルパー（macOS 版初回実装）**
-   - 別リポジトリに `protocol` / `core` / macOS (`hidapi` + TIS + `NSWorkspace` + メニューバー UI) を実装し、USB / BLE・複数キーボード・未確定中 `LANG2` 1回/2回・`pt_word`・ランチャー・Emacs・パスワード欄で実機 E2E 検証。
+   - `chordis-bridge` リポジトリに `protocol` / `core` / macOS (`hidapi` + TIS + `NSWorkspace` + メニューバー UI) を実装し、USB / BLE・複数キーボード・未確定中 `LANG2` 1回/2回・`pt_word`・ランチャー・Emacs・パスワード欄で実機 E2E 検証。
 
 ---
 
