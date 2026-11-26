@@ -74,7 +74,10 @@ static int cdis_pt_binding_pressed(struct zmk_behavior_binding *binding,
         return ZMK_BEHAVIOR_OPAQUE;
     }
 
-    if (chordis_should_passthrough()) {
+    bool sync_off_completed =
+        chordis_engine_complete_pending_off_if_ready(event.timestamp);
+
+    if (sync_off_completed || chordis_should_passthrough()) {
         const struct zmk_behavior_binding *base =
             zmk_keymap_get_layer_binding_at_idx(zmk_keymap_layer_default(), pos);
         if (base == NULL || base->behavior_dev == NULL ||

@@ -39,3 +39,27 @@ config ZMK_BEHAVIOR_CHORDIS_PASSTHROUGH
     default y
     depends on DT_HAS_ZMK_BEHAVIOR_CHORD_INPUT_PASSTHROUGH_ENABLED
     select ZMK_CHORDIS_CORE
+
+config ZMK_CHORDIS_HOST_SYNC
+    bool "Synchronize Chord Input layer with host OS IME over vendor HID"
+    depends on ZMK_BEHAVIOR_CHORDIS
+    depends on ZMK_USB || ZMK_BLE
+    depends on !ZMK_SPLIT || ZMK_SPLIT_ROLE_CENTRAL
+    help
+      Adds a vendor-defined HID interface (Usage Page 0xFF9C, Usage 0x01,
+      8-byte Input/Output reports) over USB and/or BLE so a host helper
+      (chordis-bridge) can keep the configured chord-input-layer synchronized
+      with the host OS IME. Hosts without a helper continue to work normally.
+
+if ZMK_CHORDIS_HOST_SYNC
+
+config ZMK_CHORDIS_HOST_SYNC_USB_DEVICE
+    string "USB HID device used for host IME sync"
+    default "HID_1"
+    depends on ZMK_USB
+    help
+      HID_0 belongs to ZMK's keyboard. Change this only when another module
+      (such as zmk-raw-hid or zmk-gaze-switch) already claims HID_1, and
+      raise CONFIG_USB_HID_DEVICE_COUNT accordingly.
+
+endif # ZMK_CHORDIS_HOST_SYNC

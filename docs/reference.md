@@ -236,6 +236,9 @@ binding である。
         (MOD_LCTL|MOD_RCTL) S
         (MOD_LALT|MOD_RALT) X
     >;
+
+    /* ホスト IME 同期（CONFIG_ZMK_CHORDIS_HOST_SYNC=y）を使う場合のみ必須 */
+    chord-input-layer = <1>;
 };
 ```
 
@@ -277,12 +280,31 @@ property 間の意味的な関係は [Chordis 入力仕様](chordis-spec.md)を�
 | --- | ---: | ---: | --- |
 | `CONFIG_ZMK_CHORDIS_MAX_CHAR_COMBOS` | 128 | 1–512 | 登録できる文字コンボ数 |
 | `CONFIG_ZMK_CHORDIS_MAX_TRACKERS` | 10 | 2–32 | tracker table ごとの要素数 |
+| `CONFIG_ZMK_CHORDIS_HOST_SYNC` | `n` | `y`/`n` | ベンダー HID によるホスト IME 同期を有効化（central のみ） |
+| `CONFIG_ZMK_CHORDIS_HOST_SYNC_USB_DEVICE` | `"HID_1"` | 文字列 | ホスト IME 同期が使用する USB HID デバイス名（`CONFIG_ZMK_USB=y` 時） |
 
 文字コンボ 1 件は 12 bytes の RAM を使用する。tracker 上限は論理文字、物理文字、
 物理親指の各 table に独立して適用される。
 
+## ホスト IME 同期（オプトイン）
+
+`build.yaml` の central ターゲットに `snippet: chordis-host-sync-hid` を追加し、
+`&cdis_config` に同期対象の non-default layer を `chord-input-layer = <1>;` のように
+指定する。ホスト OS に `chordis-bridge` を入れていない端末では、従来どおり手動の
+`&cdis_on` / `&cdis_off` で動作する。
+
+- BLE 専用ボード（`CONFIG_ZMK_USB=n`）では、snippet を使わず `.conf` に
+  `CONFIG_ZMK_CHORDIS_HOST_SYNC=y` を直接指定する。
+- `zmk-raw-hid` や `zmk-gaze-switch` など `HID_1` を使う別モジュールと併用する
+  場合は、`CONFIG_ZMK_CHORDIS_HOST_SYNC_USB_DEVICE="HID_2"` と
+  `CONFIG_USB_HID_DEVICE_COUNT=3` のように調整する。
+
+プロトコルと詳細な動作仕様は [ホスト IME 同期 設計仕様書](host-ime-sync-spec.md)
+および [Chordis 入力仕様](chordis-spec.md) を参照すること。
+
 ## 関連文書
 
 - [Chordis 入力仕様](chordis-spec.md)
+- [ホスト IME 同期 設計仕様書](host-ime-sync-spec.md)
 - [Getting Started](getting-started.md)
 - [Design and Architecture](design.md)

@@ -12,6 +12,8 @@
 #include <zmk-chordis/passthrough_state.h>
 
 static atomic_t passthrough_active_count;
+static atomic_t pt_word_active_count;
+static chordis_pt_word_silent_deactivate_fn_t pt_word_silent_deactivate_cb;
 
 #define CHORDIS_ANY_MODS (MOD_LCTL | MOD_RCTL | MOD_LSFT | MOD_RSFT | \
                           MOD_LALT | MOD_RALT | MOD_LGUI | MOD_RGUI)
@@ -94,6 +96,48 @@ void chordis_passthrough_state_release(void) {
 bool chordis_is_passthrough_behavior_active(void) {
     return atomic_get(&passthrough_active_count) > 0 ||
            external_passthrough_provider_active();
+}
+
+void chordis_pt_word_register_silent_deactivate(
+    chordis_pt_word_silent_deactivate_fn_t fn) {
+    pt_word_silent_deactivate_cb = fn;
+}
+
+void chordis_pt_word_state_acquire(void) {
+    atomic_inc(&pt_word_active_count);
+}
+
+void chordis_pt_word_state_release(void) {
+    atomic_val_t current;
+
+    do {
+        current = atomic_get(&pt_word_active_count);
+        if (current <= 0) {
+            return;
+        }
+    } while (!atomic_cas(&pt_word_active_count, current, current - 1));
+}
+
+bool chordis_is_pt_word_active(void) {
+    return atomic_get(&pt_word_active_count) > 0;
+}
+
+void chordis_pt_word_deactivate_silent(void) {
+    if (!chordis_is_pt_word_active()) {
+        return;
+    }
+
+    if (pt_word_silent_deactivate_cb != NULL) {
+        pt_word_silent_deactivate_cb();
+        return;
+    }
+
+    /* Fallback for host tests where behavior_cdis_passthrough_word.c is not
+     * compiled: drain both pt_word and its paired passthrough refcounts. */
+    while (chordis_is_pt_word_active()) {
+        chordis_pt_word_state_release();
+        chordis_passthrough_state_release();
+    }
 }
 
 bool chordis_should_passthrough(void) {

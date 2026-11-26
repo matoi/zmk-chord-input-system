@@ -19,6 +19,7 @@
 #include <zmk/keymap.h>
 #include <zmk/events/keycode_state_changed.h>
 #include <zmk-chordis/chordis_engine.h>
+#include <zmk-chordis/passthrough_state.h>
 
 LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 
@@ -43,8 +44,14 @@ static int cdis_toggle_binding_pressed(struct zmk_behavior_binding *binding,
     LOG_DBG("position %d action %s layer %d ime 0x%02x", event.position,
             cfg->action == NICOLA_TOGGLE_ON ? "on" : "off", layer, cfg->ime_keycode);
 
+    /* Clear any armed deferred mode-off before explicit toggle. */
+    chordis_clear_pending_off();
+
     /* Flush state machine before turning off */
     if (cfg->action == NICOLA_TOGGLE_OFF) {
+        /* Silently clear &cdis_pt_word before flushing and emitting LANG2 so
+         * the keycode listener does not emit a spurious LANG1 restore. */
+        chordis_pt_word_deactivate_silent();
         int flush_ret = chordis_engine_flush(event.timestamp);
         if (flush_ret < 0) {
             LOG_ERR("mode-off flush failed: err=%d; keeping layer active",
@@ -58,11 +65,13 @@ static int cdis_toggle_binding_pressed(struct zmk_behavior_binding *binding,
         ret = zmk_keymap_layer_activate(layer);
         if (ret >= 0) {
             chordis_set_active_layer(layer);
+            chordis_notify_local_mode_change(true);
         }
     } else {
         ret = zmk_keymap_layer_deactivate(layer);
         if (ret >= 0) {
             chordis_clear_active_layer();
+            chordis_notify_local_mode_change(false);
         }
     }
     LOG_DBG("layer %s layer=%d ret=%d", cfg->action == NICOLA_TOGGLE_ON ? "activate" : "deactivate",

@@ -40,6 +40,7 @@
 #endif
 #include <zmk-chordis/chordis_engine.h>
 #include <zmk-chordis/keys.h>
+#include <zmk-chordis/passthrough_state.h>
 #include <zmk-chordis/release_retry.h>
 
 LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
@@ -86,21 +87,53 @@ ZMK_LISTENER(chordis_position_release, chordis_position_listener);
 ZMK_SUBSCRIPTION(chordis_position_release, zmk_position_state_changed);
 #endif
 
-/* ── Auto-off configuration ──────────────────────────────── */
+/* ── Active layer & deferred mode-off state ──────────────── */
+
+enum chordis_pending_off_cause {
+    CHORDIS_PENDING_OFF_NONE = 0,
+    CHORDIS_PENDING_OFF_HOST_SYNC,
+    CHORDIS_PENDING_OFF_AUTO_OFF,
+};
 
 static int chordis_active_layer = -1;
 
-/* Auto-off deferred dismissal:
- * When the auto-off listener detects the configured mod+key combo, it must
- * NOT release the held modifier (the user is mid-shortcut, e.g. C-x C-f).
- * Instead it records the layer here; the actual layer-deactivate + LANG2 is
- * deferred until the last hold-tap modifier releases naturally, so the IME
- * dismissal arrives without modifier collision. -1 means no pending. */
-static int chordis_pending_auto_off_layer = -1;
+/* Deferred mode-off dismissal:
+ * Shared between auto-off-keys (flush + deactivate + LANG2) and external
+ * host-sync OFF (cancel + deactivate, no LANG2). When modifiers, a confirmed
+ * hold-tap, or a binding release retry are active, layer deactivation is
+ * deferred until they clear naturally. */
+static int chordis_pending_off_layer = -1;
+static enum chordis_pending_off_cause chordis_pending_off_cause =
+    CHORDIS_PENDING_OFF_NONE;
+static struct k_work_delayable chordis_pending_off_work;
+static bool chordis_pending_off_work_initialized;
+static int64_t chordis_pending_off_timestamp;
+static chordis_local_mode_change_cb_t chordis_local_mode_change_cb;
+
+static void chordis_pending_off_work_handler(struct k_work *work);
+
+static void clear_pending_off_locked(void) {
+    chordis_pending_off_layer = -1;
+    chordis_pending_off_cause = CHORDIS_PENDING_OFF_NONE;
+    if (chordis_pending_off_work_initialized) {
+        k_work_cancel_delayable(&chordis_pending_off_work);
+    }
+}
+
+static void schedule_pending_off_locked(int64_t timestamp) {
+    if (!chordis_pending_off_work_initialized) {
+        k_work_init_delayable(&chordis_pending_off_work,
+                              chordis_pending_off_work_handler);
+        chordis_pending_off_work_initialized = true;
+    }
+    chordis_pending_off_timestamp = timestamp;
+    k_work_reschedule(&chordis_pending_off_work, K_MSEC(0));
+}
 
 void chordis_set_active_layer(int layer) {
     ENGINE_LOCK();
     chordis_active_layer = layer;
+    clear_pending_off_locked();
     LOG_DBG("nicola active layer set to %d", layer);
     ENGINE_UNLOCK();
 }
@@ -108,9 +141,40 @@ void chordis_set_active_layer(int layer) {
 void chordis_clear_active_layer(void) {
     ENGINE_LOCK();
     chordis_active_layer = -1;
-    chordis_pending_auto_off_layer = -1;
+    clear_pending_off_locked();
     LOG_DBG("nicola active layer cleared");
     ENGINE_UNLOCK();
+}
+
+int chordis_engine_get_active_layer(void) {
+    ENGINE_LOCK();
+    int layer = chordis_active_layer;
+    ENGINE_UNLOCK();
+    return layer;
+}
+
+bool chordis_engine_is_pending_off(void) {
+    ENGINE_LOCK();
+    bool pending = chordis_pending_off_layer >= 0;
+    ENGINE_UNLOCK();
+    return pending;
+}
+
+void chordis_clear_pending_off(void) {
+    ENGINE_LOCK();
+    clear_pending_off_locked();
+    ENGINE_UNLOCK();
+}
+
+void chordis_register_local_mode_change_cb(chordis_local_mode_change_cb_t cb) {
+    chordis_local_mode_change_cb = cb;
+}
+
+void chordis_notify_local_mode_change(bool active) {
+    chordis_local_mode_change_cb_t cb = chordis_local_mode_change_cb;
+    if (cb != NULL) {
+        cb(active);
+    }
 }
 
 #if DT_HAS_COMPAT_STATUS_OKAY(zmk_chord_input_config)
@@ -144,26 +208,6 @@ BUILD_ASSERT((ARRAY_SIZE(auto_off_keys) % 2) == 0,
 
 #endif /* DT_NODE_HAS_PROP auto_off_keys */
 #endif /* DT_HAS_COMPAT_STATUS_OKAY */
-
-#ifdef CHORDIS_AUTO_OFF_ENABLED
-static struct k_work_delayable chordis_auto_off_work;
-static bool chordis_auto_off_work_initialized;
-static int64_t chordis_auto_off_timestamp;
-static void chordis_auto_off_work_handler(struct k_work *work);
-
-static void schedule_auto_off_locked(int64_t timestamp) {
-    if (!chordis_auto_off_work_initialized) {
-        k_work_init_delayable(&chordis_auto_off_work, chordis_auto_off_work_handler);
-        chordis_auto_off_work_initialized = true;
-    }
-    chordis_auto_off_timestamp = timestamp;
-    k_work_reschedule(&chordis_auto_off_work, K_MSEC(0));
-}
-#else
-static void schedule_auto_off_locked(int64_t timestamp) {
-    (void)timestamp;
-}
-#endif
 
 /* ── Per-position char key tracker ─────────────────────────
  * Replaces the fixed buffered_kana/buffered_kana_2 pair from the old
@@ -2203,8 +2247,8 @@ static void chordis_on_char_released_locked(struct zmk_behavior_binding_event ev
              * pending_auto_off and no hold-tap modifiers remain, the user has
              * fully released the chord — now is the safe moment to deactivate
              * the nicola layer and emit LANG2 with no modifier collision. */
-            if (chordis_pending_auto_off_layer >= 0) {
-                schedule_auto_off_locked(event.timestamp);
+            if (chordis_pending_off_layer >= 0) {
+                schedule_pending_off_locked(event.timestamp);
             }
             return;
         }
@@ -2876,6 +2920,10 @@ void chordis_engine_resume_after_binding_release(void) {
         }
     }
 
+    if (!chordis_binding_release_pending() && chordis_pending_off_layer >= 0) {
+        schedule_pending_off_locked(k_uptime_get());
+    }
+
     ENGINE_UNLOCK();
 }
 
@@ -3000,6 +3048,40 @@ static int chordis_engine_flush_locked(int64_t timestamp) {
 int chordis_engine_flush(int64_t timestamp) {
     ENGINE_LOCK();
     int ret = chordis_engine_flush_locked(timestamp);
+    ENGINE_UNLOCK();
+    return ret;
+}
+
+static bool is_hold_active_locked(void);
+
+static int chordis_engine_cancel_locked(void) {
+    LOG_DBG("cancel state=%d", sm.state);
+
+    if (chordis_binding_release_pending()) {
+        LOG_ERR("cancel deferred while a binding release retry is pending");
+        return -EAGAIN;
+    }
+    if (is_hold_active_locked()) {
+        LOG_ERR("cancel deferred while a hold-tap action is active");
+        return -EBUSY;
+    }
+
+    cancel_timeout();
+    cancel_watchdog();
+    tracker_clear_all();
+    combo_pending_clear();
+    buffered_interaction_clear();
+    sm.char_held_count = 0;
+    char_clear_all_physical();
+    thumb_clear_all_physical();
+    sm.state = CHORDIS_IDLE;
+    return 0;
+}
+
+int chordis_engine_cancel(int64_t timestamp) {
+    (void)timestamp;
+    ENGINE_LOCK();
+    int ret = chordis_engine_cancel_locked();
     ENGINE_UNLOCK();
     return ret;
 }
@@ -3247,15 +3329,18 @@ static void cancel_watchdog(void) {
 
 /* ── Hold-tap support ─────────────────────────────────────── */
 
-bool chordis_is_hold_active(void) {
-    ENGINE_LOCK();
-    bool active = false;
+static bool is_hold_active_locked(void) {
     for (int i = 0; i < CHORDIS_MAX_TRACKERS; i++) {
         if (sm.chars[i].in_use && sm.chars[i].resolution == TRK_HOLD) {
-            active = true;
-            break;
+            return true;
         }
     }
+    return false;
+}
+
+bool chordis_is_hold_active(void) {
+    ENGINE_LOCK();
+    bool active = is_hold_active_locked();
     ENGINE_UNLOCK();
     return active;
 }
@@ -3288,8 +3373,8 @@ static void tapping_term_handler_locked(struct k_work *work) {
         } else {
             LOG_DBG("hold release retry succeeded: pos=%d", t->position);
             tracker_free(t);
-            if (chordis_pending_auto_off_layer >= 0) {
-                schedule_auto_off_locked(ev.timestamp);
+            if (chordis_pending_off_layer >= 0) {
+                schedule_pending_off_locked(ev.timestamp);
             }
             recover_deferred_release_overflow_locked(ev.timestamp);
         }
@@ -3754,41 +3839,172 @@ static void output_thumb_tap(int64_t timestamp) {
     }
 }
 
-/* ── Auto-off event listener ─────────────────────────────── */
+/* ── Deferred mode-off & host-sync layer coordination ────── */
 
-#ifdef CHORDIS_AUTO_OFF_ENABLED
-
-static void chordis_auto_off_work_handler_locked(void) {
-    if (chordis_pending_auto_off_layer < 0 ||
+static bool try_complete_pending_off_locked(int64_t timestamp,
+                                            bool *notify_auto_off_out) {
+    if (notify_auto_off_out != NULL) {
+        *notify_auto_off_out = false;
+    }
+    if (chordis_pending_off_layer < 0 ||
         zmk_hid_get_explicit_mods() != 0 ||
-        chordis_is_hold_active()) {
-        return;
+        is_hold_active_locked() ||
+        chordis_binding_release_pending()) {
+        return false;
     }
 
-    int layer = chordis_pending_auto_off_layer;
-    LOG_DBG("deferred auto-off: deactivate layer=%d + LANG2", layer);
-    if (chordis_engine_flush_locked(chordis_auto_off_timestamp) < 0) {
-        LOG_ERR("deferred auto-off postponed while hold release is pending");
-        return;
+    int layer = chordis_pending_off_layer;
+    enum chordis_pending_off_cause cause = chordis_pending_off_cause;
+
+    if (cause == CHORDIS_PENDING_OFF_HOST_SYNC) {
+        if (chordis_is_pt_word_active()) {
+            LOG_DBG("deferred host-sync off skipped: pt_word active");
+            clear_pending_off_locked();
+            return false;
+        }
+        if (chordis_engine_cancel_locked() < 0) {
+            return false;
+        }
+        clear_pending_off_locked();
+        if (zmk_keymap_layer_deactivate((zmk_keymap_layer_id_t)layer) >= 0) {
+            chordis_active_layer = -1;
+            return true;
+        }
+        return false;
     }
-    chordis_pending_auto_off_layer = -1;
-    if (zmk_keymap_layer_deactivate(layer) >= 0) {
-        chordis_active_layer = -1;
-        raise_zmk_keycode_state_changed_from_encoded(
-            LANG2, true, chordis_auto_off_timestamp);
-        raise_zmk_keycode_state_changed_from_encoded(
-            LANG2, false, chordis_auto_off_timestamp);
+
+    if (cause == CHORDIS_PENDING_OFF_AUTO_OFF) {
+        LOG_DBG("deferred auto-off: deactivate layer=%d + LANG2", layer);
+        chordis_pt_word_deactivate_silent();
+        if (chordis_engine_flush_locked(timestamp) < 0) {
+            LOG_ERR("deferred auto-off postponed while hold release is pending");
+            return false;
+        }
+        clear_pending_off_locked();
+        if (zmk_keymap_layer_deactivate((zmk_keymap_layer_id_t)layer) >= 0) {
+            chordis_active_layer = -1;
+            raise_zmk_keycode_state_changed_from_encoded(
+                LANG2, true, timestamp);
+            raise_zmk_keycode_state_changed_from_encoded(
+                LANG2, false, timestamp);
+            if (notify_auto_off_out != NULL) {
+                *notify_auto_off_out = true;
+            }
+            return true;
+        }
+        return false;
+    }
+
+    clear_pending_off_locked();
+    return false;
+}
+
+static void chordis_pending_off_work_handler(struct k_work *work) {
+    (void)work;
+    bool notify_auto_off = false;
+    ENGINE_LOCK();
+    (void)try_complete_pending_off_locked(chordis_pending_off_timestamp,
+                                          &notify_auto_off);
+    ENGINE_UNLOCK();
+    if (notify_auto_off) {
+        chordis_notify_local_mode_change(false);
     }
 }
 
-static void chordis_auto_off_work_handler(struct k_work *work) {
-    (void)work;
+bool chordis_engine_complete_pending_off_if_ready(int64_t timestamp) {
+    bool notify_auto_off = false;
     ENGINE_LOCK();
-    chordis_auto_off_work_handler_locked();
+    bool deactivated = try_complete_pending_off_locked(timestamp, &notify_auto_off);
+    ENGINE_UNLOCK();
+    if (notify_auto_off) {
+        chordis_notify_local_mode_change(false);
+    }
+    return deactivated;
+}
+
+int chordis_engine_sync_activate(int layer) {
+    if (layer <= 0) {
+        return -EINVAL;
+    }
+    ENGINE_LOCK();
+    if (chordis_pending_off_cause == CHORDIS_PENDING_OFF_HOST_SYNC) {
+        clear_pending_off_locked();
+    }
+    if (chordis_active_layer == layer) {
+        ENGINE_UNLOCK();
+        return 0;
+    }
+    int ret = zmk_keymap_layer_activate((zmk_keymap_layer_id_t)layer);
+    if (ret >= 0) {
+        chordis_active_layer = layer;
+    }
+    ENGINE_UNLOCK();
+    return ret;
+}
+
+int chordis_engine_sync_deactivate(int layer, int64_t timestamp) {
+    ENGINE_LOCK();
+    if (chordis_is_pt_word_active()) {
+        LOG_DBG("host-sync off ignored while pt_word active");
+        ENGINE_UNLOCK();
+        return 0;
+    }
+
+    int off_layer = chordis_active_layer >= 0 ? chordis_active_layer : layer;
+    if (off_layer <= 0 ||
+        (chordis_active_layer < 0 && chordis_pending_off_layer < 0)) {
+        ENGINE_UNLOCK();
+        return 0;
+    }
+
+    if (zmk_hid_get_explicit_mods() != 0 ||
+        is_hold_active_locked() ||
+        chordis_binding_release_pending()) {
+        /* Never downgrade an armed AUTO_OFF to HOST_SYNC. */
+        if (chordis_pending_off_cause != CHORDIS_PENDING_OFF_AUTO_OFF) {
+            chordis_pending_off_layer = off_layer;
+            chordis_pending_off_cause = CHORDIS_PENDING_OFF_HOST_SYNC;
+            schedule_pending_off_locked(timestamp);
+        }
+        ENGINE_UNLOCK();
+        return 0;
+    }
+
+    int cancel_ret = chordis_engine_cancel_locked();
+    if (cancel_ret < 0) {
+        if (chordis_pending_off_cause != CHORDIS_PENDING_OFF_AUTO_OFF) {
+            chordis_pending_off_layer = off_layer;
+            chordis_pending_off_cause = CHORDIS_PENDING_OFF_HOST_SYNC;
+            schedule_pending_off_locked(timestamp);
+        }
+        ENGINE_UNLOCK();
+        return cancel_ret;
+    }
+
+    if (chordis_pending_off_cause == CHORDIS_PENDING_OFF_HOST_SYNC) {
+        clear_pending_off_locked();
+    }
+    int ret = zmk_keymap_layer_deactivate((zmk_keymap_layer_id_t)off_layer);
+    if (ret >= 0) {
+        chordis_active_layer = -1;
+    }
+    ENGINE_UNLOCK();
+    return ret;
+}
+
+#ifdef CHORDIS_HOST_TEST
+void chordis_engine_arm_auto_off_for_test(int layer, int64_t timestamp) {
+    ENGINE_LOCK();
+    chordis_pending_off_layer = layer;
+    chordis_pending_off_cause = CHORDIS_PENDING_OFF_AUTO_OFF;
+    schedule_pending_off_locked(timestamp);
     ENGINE_UNLOCK();
 }
+#endif
 
-static int chordis_auto_off_listener_locked(const zmk_event_t *eh) {
+#ifndef CHORDIS_HOST_TEST
+
+static int chordis_keycode_listener_locked(const zmk_event_t *eh) {
     const struct zmk_keycode_state_changed *ev = as_zmk_keycode_state_changed(eh);
     if (ev == NULL) {
         return ZMK_EV_EVENT_BUBBLE;
@@ -3797,11 +4013,12 @@ static int chordis_auto_off_listener_locked(const zmk_event_t *eh) {
     /* Run dismissal after the current keycode event has finished bubbling.
      * zmk_hid_get_explicit_mods() is updated by ZMK's HID listener, whose
      * relative linker-section order is not part of the event API contract. */
-    if (!ev->state && chordis_pending_auto_off_layer >= 0) {
-        schedule_auto_off_locked(ev->timestamp);
+    if (!ev->state && chordis_pending_off_layer >= 0) {
+        schedule_pending_off_locked(ev->timestamp);
         return ZMK_EV_EVENT_BUBBLE;
     }
 
+#ifdef CHORDIS_AUTO_OFF_ENABLED
     if (chordis_active_layer < 0 || !ev->state) {
         return ZMK_EV_EVENT_BUBBLE;
     }
@@ -3823,36 +4040,24 @@ static int chordis_auto_off_listener_locked(const zmk_event_t *eh) {
             LOG_DBG("auto-off armed: mods=0x%02x key=0x%04x layer=%d (deferred)",
                     mods, ev->keycode, chordis_active_layer);
 
-            /* Defer dismissal: do NOT release the held modifier or deactivate
-             * the layer here. The user is mid-shortcut (e.g. C-x C-f) and
-             * expects Ctrl to remain held across multiple keystrokes.
-             *
-             * Instead, arm pending_auto_off; the deferred handler in the
-             * TRK_HOLD release path (chordis_on_char_released) will deactivate
-             * the layer and emit LANG2 once the last hold-tap modifier
-             * releases naturally. That guarantees LANG2 reaches the host with
-             * no modifier collision.
-             *
-             * Idempotent on repeated shortcut presses while still held. */
-            if (chordis_pending_auto_off_layer < 0) {
-                chordis_pending_auto_off_layer = chordis_active_layer;
-            }
-
+            chordis_pending_off_layer = chordis_active_layer;
+            chordis_pending_off_cause = CHORDIS_PENDING_OFF_AUTO_OFF;
             return ZMK_EV_EVENT_BUBBLE;
         }
     }
+#endif /* CHORDIS_AUTO_OFF_ENABLED */
 
     return ZMK_EV_EVENT_BUBBLE;
 }
 
-static int chordis_auto_off_listener(const zmk_event_t *eh) {
+static int chordis_keycode_listener(const zmk_event_t *eh) {
     ENGINE_LOCK();
-    int ret = chordis_auto_off_listener_locked(eh);
+    int ret = chordis_keycode_listener_locked(eh);
     ENGINE_UNLOCK();
     return ret;
 }
 
-ZMK_LISTENER(chordis_auto_off, chordis_auto_off_listener);
+ZMK_LISTENER(chordis_auto_off, chordis_keycode_listener);
 ZMK_SUBSCRIPTION(chordis_auto_off, zmk_keycode_state_changed);
 
-#endif /* CHORDIS_AUTO_OFF_ENABLED */
+#endif /* !CHORDIS_HOST_TEST */

@@ -1,0 +1,3 @@
+name: chordis-host-sync-hid
+append:
+  EXTRA_CONF_FILE: chordis-host-sync-hid.conf

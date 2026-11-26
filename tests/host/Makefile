@@ -18,6 +18,7 @@ INCLUDES := \
 
 SRCS := \
   $(ROOT)/behaviors/chordis_engine.c \
+  $(ROOT)/behaviors/chordis_host_sync.c \
   $(ROOT)/behaviors/chordis_passthrough_state.c \
   $(ROOT)/behaviors/chordis_release_retry.c \
   mock_runtime.c \

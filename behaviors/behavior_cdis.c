@@ -71,13 +71,20 @@ static int cdis_binding_pressed(struct zmk_behavior_binding *binding,
         return ZMK_BEHAVIOR_OPAQUE;
     }
 
+    /* Complete any ready deferred OFF synchronously so the first key pressed
+     * right after modifier release runs on the default layer without waiting
+     * for the workqueue. */
+    bool sync_off_completed =
+        chordis_engine_complete_pending_off_if_ready(event.timestamp);
+
     /* Passthrough triggers:
      *   1. external modifier held (existing shortcut path)
      *   2. NICOLA-driven hold action active (e.g. char-key hold-tap →
      *      &kp LSHFT). The engine knows authoritatively whether any
      *      tracker resolved to TRK_HOLD; we trust that over the HID
-     *      modifier state to also cover non-modifier hold bindings. */
-    if (chordis_should_passthrough()) {
+     *      modifier state to also cover non-modifier hold bindings.
+     *   3. deferred mode-off just deactivated the Chord Input layer. */
+    if (sync_off_completed || chordis_should_passthrough()) {
         const struct zmk_behavior_binding *base =
             zmk_keymap_get_layer_binding_at_idx(zmk_keymap_layer_default(), pos);
         if (base == NULL || base->behavior_dev == NULL ||

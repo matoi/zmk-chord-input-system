@@ -17,6 +17,7 @@ compile_runner() {
         "-I$repo_root/tests/host/stubs" "-I$repo_root/include" \
         -o "$output" \
         "$repo_root/behaviors/chordis_engine.c" \
+        "$repo_root/behaviors/chordis_host_sync.c" \
         "$repo_root/behaviors/chordis_passthrough_state.c" \
         "$repo_root/behaviors/chordis_release_retry.c" \
         "$repo_root/tests/host/mock_runtime.c" \

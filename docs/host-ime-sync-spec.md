@@ -1,9 +1,9 @@
 # ホスト IME 同期（Host IME Sync）設計仕様書
 
 > [!NOTE]
-> この文書は、`zmk-chord-input-system`（Chordis）にホスト OS 側の IME 状態を受信してキーボード内の入力ソース（Chord Input layer）を自動切替する拡張機能の **設計仕様書** です（未実装）。
+> この文書は、`zmk-chord-input-system`（Chordis）にホスト OS 側の IME 状態を受信してキーボード内の入力ソース（Chord Input layer）を自動切替する拡張機能の **設計仕様書** です（ファームウェア側 Phase 1–2 実装済み、ホスト側 `chordis-bridge` Phase 3 未実装）。
 >
-> 現行の Chordis 入力方式の規範仕様は [docs/chordis-spec.md](chordis-spec.md) であり、この文書は現行規範仕様を上書きしません。実装着手に合わせて規範仕様（通信非依存の入力動作層）・リファレンス・ホストテスト（`tests/host/`）を同時更新します。
+> 入力エンジン上の規範動作は [docs/chordis-spec.md](chordis-spec.md)（§7.3, §10, §12）に定義されており、この文書は通信プロトコル（8 byte Raw HID）およびホスト側 `chordis-bridge` の仕様を定める。
 
 ---
 

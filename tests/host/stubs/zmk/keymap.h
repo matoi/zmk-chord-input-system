@@ -17,4 +17,5 @@ zmk_keymap_layer_id_t zmk_keymap_layer_default(void);
 const struct zmk_behavior_binding *
 zmk_keymap_get_layer_binding_at_idx(zmk_keymap_layer_id_t layer, uint8_t binding_idx);
 
+int zmk_keymap_layer_activate(zmk_keymap_layer_id_t layer);
 int zmk_keymap_layer_deactivate(zmk_keymap_layer_id_t layer);

@@ -15,7 +15,7 @@ chordis は、ZMK 上で親指シフト系・同時打鍵系の日本語入力�
 - split keyboard と unibody keyboard で同じ判定結果を得る
 - ホスト側 IME がローマ字入力モードであることを前提に、HID キー列を出力する
 
-かな漢字変換、ホスト側 IME 状態の観測、任意の Unicode 文字の直接送信は対象外である。
+かな漢字変換、任意の Unicode 文字の直接送信は対象外である。標準 HID 経路だけではホスト側 IME 状態を観測できないが、オプトインのホスト IME 同期拡張（[host-ime-sync-spec.md](host-ime-sync-spec.md)）を有効にした場合のみ、外部ホストヘルパー（`chordis-bridge`）から片方向通知を受けて Chord Input layer を同期できる。
 
 ## 構成
 
@@ -23,15 +23,17 @@ chordis は、ZMK 上で親指シフト系・同時打鍵系の日本語入力�
 
 | ファイル | 責務 |
 | --- | --- |
-| `behaviors/chordis_engine.c` | tracker、timer、親指シフト、文字コンボ、built-in hold-tap、出力順序 |
+| `behaviors/chordis_engine.c` | tracker、timer、親指シフト、文字コンボ、built-in hold-tap、出力順序、汎用遅延 OFF |
 | `behaviors/behavior_cdis.c` | 文字 behavior と engine の接続 |
 | `behaviors/behavior_cdis_thumb.c` | 親指 behavior と engine の接続 |
 | `behaviors/chordis_char_combo.c` | Devicetree の文字コンボ登録 |
 | `behaviors/behavior_cdis_toggle.c` | layer と IME の明示的な ON/OFF |
 | `behaviors/behavior_cdis_passthrough.c` | modifier 等を包む passthrough adapter |
 | `behaviors/behavior_cdis_passthrough_word.c` | 一時的な ASCII passthrough |
-| `behaviors/chordis_passthrough_state.c` | passthrough provider の共有状態 |
+| `behaviors/chordis_passthrough_state.c` | passthrough / passthrough-word の共有状態 |
 | `behaviors/behavior_cdis_kana.c` | 確定した kana ID の ZMK behavior 出力 |
+| `behaviors/chordis_host_sync.c` | オプトインのホスト IME 同期コア（8 byte プロトコル・ホスト別記憶） |
+| `behaviors/chordis_host_sync_hid.c` | ZMK v0.3 向け USB / BLE ベンダー HID トランスポート |
 
 公開ヘッダーは `include/zmk-chordis/`、Devicetree binding は
 `dts/bindings/behaviors/`、プリセットは `dts/behaviors/` に置く。

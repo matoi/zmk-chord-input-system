@@ -150,6 +150,15 @@ void chordis_engine_resume_after_binding_release(void);
 int chordis_engine_flush(int64_t timestamp);
 
 /**
+ * Cancel pending chord-input characters and unused thumb state without
+ * emitting kana or thumb tap output. Used for host-initiated mode OFF when
+ * the host OS has already switched to alphanumeric mode.
+ * @return 0 on success, -EAGAIN while a binding release retry is pending,
+ *         or -EBUSY while a confirmed hold-tap action is active.
+ */
+int chordis_engine_cancel(int64_t timestamp);
+
+/**
  * Commit the current chord-input episode before invoking an external binding
  * whose press may change modifier/layer interpretation. The external binding
  * must be invoked only after this function returns successfully.
@@ -165,17 +174,69 @@ int chordis_engine_commit_before_external_binding(int64_t timestamp);
 void chordis_output_kana(uint32_t kana_code, int64_t timestamp);
 
 /**
- * Set the active NICOLA layer number.
+ * Set the active NICOLA layer number and clear any armed pending OFF.
  * Called by &cdis_on when activating NICOLA mode.
- * Used by the auto-off feature to deactivate the correct layer.
  */
 void chordis_set_active_layer(int layer);
 
 /**
- * Clear the active NICOLA layer (set to -1).
+ * Clear the active NICOLA layer (set to -1) and clear any armed pending OFF.
  * Called by &cdis_off when deactivating NICOLA mode.
  */
 void chordis_clear_active_layer(void);
+
+/**
+ * Return the active Chord Input layer index, or -1 if inactive.
+ */
+int chordis_engine_get_active_layer(void);
+
+/**
+ * Return true if a deferred mode OFF (auto-off or host-sync) is armed.
+ */
+bool chordis_engine_is_pending_off(void);
+
+/**
+ * Clear any armed deferred mode OFF regardless of its cause.
+ */
+void chordis_clear_pending_off(void);
+
+/**
+ * Synchronously complete an armed pending OFF if all modifiers, holds, and
+ * binding release retries have cleared.
+ * Called at the press entry of chord-input behaviors to eliminate the
+ * workqueue race on the first key pressed right after modifier release.
+ * @return true if the Chord Input layer was deactivated synchronously.
+ */
+bool chordis_engine_complete_pending_off_if_ready(int64_t timestamp);
+
+/**
+ * External host-sync mode ON. Activates the target layer without emitting
+ * any IME keycode, and cancels a pending HOST_SYNC OFF (never AUTO_OFF).
+ */
+int chordis_engine_sync_activate(int layer);
+
+/**
+ * External host-sync mode OFF. Never emits any IME keycode.
+ * Ignored while &cdis_pt_word is active. Deferred while modifiers, holds,
+ * or binding release retries are active. Cancels pending kana/thumb state
+ * without outputting on deactivation.
+ */
+int chordis_engine_sync_deactivate(int layer, int64_t timestamp);
+
+/**
+ * Optional callback invoked (outside ENGINE_LOCK) when a local mode change
+ * (&cdis_on, &cdis_off, or auto-off) changes the Chord Input active state.
+ */
+typedef void (*chordis_local_mode_change_cb_t)(bool active);
+void chordis_register_local_mode_change_cb(chordis_local_mode_change_cb_t cb);
+void chordis_notify_local_mode_change(bool active);
+
+#ifdef CHORDIS_HOST_TEST
+/**
+ * Arm a deferred AUTO_OFF on the given layer for host unit tests.
+ */
+void chordis_engine_arm_auto_off_for_test(int layer, int64_t timestamp);
+#endif
 
 /* ── Character combo support ────────────────────────────────── */
 

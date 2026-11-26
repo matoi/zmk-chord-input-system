@@ -10,16 +10,31 @@
 
 #define DT_DRV_COMPAT zmk_behavior_chord_input_thumb
 
+#include <string.h>
+
 #include <zephyr/device.h>
 #include <drivers/behavior.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/sys/util.h>
 
 #include <zmk/behavior.h>
+#include <zmk/keymap.h>
+#include <zmk/matrix.h>
 #include <zmk-chordis/chordis_engine.h>
+#include <zmk-chordis/release_retry.h>
 
 LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 
 #if DT_HAS_COMPAT_STATUS_OKAY(DT_DRV_COMPAT)
+
+enum thumb_pt_mode {
+    THUMB_PT_NONE = 0,
+    THUMB_PT_BASE,
+    THUMB_PT_SUPPRESSED,
+};
+
+static uint8_t thumb_pt_state[ZMK_KEYMAP_LEN];
+static struct zmk_behavior_binding thumb_pt_binding[ZMK_KEYMAP_LEN];
 
 struct behavior_cdis_thumb_config {
     enum chordis_thumb_side side;
@@ -28,6 +43,33 @@ struct behavior_cdis_thumb_config {
 
 static int cdis_thumb_binding_pressed(struct zmk_behavior_binding *binding,
                                         struct zmk_behavior_binding_event event) {
+    uint32_t pos = event.position;
+    if (pos < ARRAY_SIZE(thumb_pt_state) &&
+        chordis_engine_complete_pending_off_if_ready(event.timestamp)) {
+        const struct zmk_behavior_binding *base =
+            zmk_keymap_get_layer_binding_at_idx(zmk_keymap_layer_default(), pos);
+        if (base == NULL || base->behavior_dev == NULL ||
+            strcmp(base->behavior_dev, binding->behavior_dev) == 0) {
+            LOG_ERR("thumb fallback: missing or recursive default-layer binding at pos=%d", pos);
+            thumb_pt_state[pos] = THUMB_PT_SUPPRESSED;
+            return ZMK_BEHAVIOR_OPAQUE;
+        }
+        thumb_pt_binding[pos] = *base;
+        struct zmk_behavior_binding_event base_event = event;
+        base_event.layer = zmk_keymap_layer_default();
+        int ret = zmk_behavior_invoke_binding(&thumb_pt_binding[pos], base_event, true);
+        if (ret < 0) {
+            LOG_ERR("thumb fallback: default-layer press failed pos=%d err=%d", pos, ret);
+            thumb_pt_state[pos] = THUMB_PT_SUPPRESSED;
+            return ret;
+        }
+        thumb_pt_state[pos] = THUMB_PT_BASE;
+        return ZMK_BEHAVIOR_OPAQUE;
+    }
+    if (pos < ARRAY_SIZE(thumb_pt_state)) {
+        thumb_pt_state[pos] = THUMB_PT_NONE;
+    }
+
     const struct device *dev = zmk_behavior_get_binding(binding->behavior_dev);
     const struct behavior_cdis_thumb_config *cfg = dev->config;
 
@@ -47,6 +89,22 @@ static int cdis_thumb_binding_pressed(struct zmk_behavior_binding *binding,
 
 static int cdis_thumb_binding_released(struct zmk_behavior_binding *binding,
                                          struct zmk_behavior_binding_event event) {
+    uint32_t pos = event.position;
+    if (pos < ARRAY_SIZE(thumb_pt_state) &&
+        thumb_pt_state[pos] != THUMB_PT_NONE) {
+        enum thumb_pt_mode mode = thumb_pt_state[pos];
+        thumb_pt_state[pos] = THUMB_PT_NONE;
+        if (mode == THUMB_PT_BASE) {
+            struct zmk_behavior_binding base = thumb_pt_binding[pos];
+            struct zmk_behavior_binding_event base_event = event;
+            base_event.layer = zmk_keymap_layer_default();
+            thumb_pt_binding[pos].behavior_dev = NULL;
+            int ret = chordis_binding_release_or_defer(&base, base_event);
+            return ret < 0 ? ret : ZMK_BEHAVIOR_OPAQUE;
+        }
+        return ZMK_BEHAVIOR_OPAQUE;
+    }
+
     const struct device *dev = zmk_behavior_get_binding(binding->behavior_dev);
     const struct behavior_cdis_thumb_config *cfg = dev->config;
 

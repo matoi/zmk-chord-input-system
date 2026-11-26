@@ -23,4 +23,9 @@ if ((NOT CONFIG_ZMK_SPLIT) OR CONFIG_ZMK_SPLIT_ROLE_CENTRAL)
     CONFIG_ZMK_BEHAVIOR_CHORDIS_PASSTHROUGH_WORD app PRIVATE
     behaviors/behavior_cdis_passthrough_word.c
   )
+  target_sources_ifdef(
+    CONFIG_ZMK_CHORDIS_HOST_SYNC app PRIVATE
+    behaviors/chordis_host_sync.c
+    behaviors/chordis_host_sync_hid.c
+  )
 endif()

@@ -800,11 +800,22 @@ tapする。同じ操作を繰り返してもON状態を維持する。
 
 他のactive layerは変更しない。
 
-### 7.3 IME同期の限界
+### 7.3 IME同期の限界と外部ホスト同期
 
-OSやapplicationが独自にIME状態を変えても、HIDからキーボードへその状態を通知する
-標準経路はない。Chord Input layerとIMEがずれた場合は、`&cdis_on`または
-`&cdis_off`で再同期する。
+標準の HID キーボード経路では、OS や application が独自に IME 状態を変えてもキーボードへその状態を通知する手段はない。外部ホスト同期を使用しない場合、Chord Input layer と IME がずれたら `&cdis_on` または `&cdis_off` で再同期する。
+
+オプトインのホスト IME 同期拡張（通信方式とプロトコル詳細は [host-ime-sync-spec.md](host-ime-sync-spec.md) を参照）を有効にした場合、Chordis は外部ホストからの ON/OFF 状態同期を次の規則で受け入れる。
+
+1. **対象レイヤー**: `&cdis_config` の `chord-input-layer` に指定された単一の non-default layer を対象とする。本機能を有効にした状態で未指定、0（default layer）または範囲外の値が指定された場合は build を失敗させる。
+2. **IME keycode 非送信**: 外部同期由来の ON/OFF では `ime-keycode`（`LANG1`/`LANG2` 等）を送信せず、レイヤーと内部状態のみを更新する。
+3. **外部同期 ON**: 即座に対象レイヤーを有効化する。`HOST_SYNC` 由来の遅延 OFF が待機中であればキャンセルするが、`AUTO_OFF` 由来の遅延 OFF はキャンセルしない。
+4. **外部同期 OFF**:
+   - `&cdis_pt_word` が active の間はレイヤーを閉じず無視する（遅延 OFF 実行時点で `pt_word` が active になっている場合も解除をスキップする）。
+   - explicit modifier 押下中、内蔵 hold-tap（`TRK_HOLD`）押下中、または binding release 再試行中は即座に解除せず、すべてが解放されるまで遅延する（`HOST_SYNC` 由来 `pending_off`）。
+   - 発火条件を満たした状態で文字キー・親指キー・passthrough キーの press が到着した場合は、work queue 実行を待たず同期的に OFF を完了してから default layer へフォールバックする。
+   - 確定時は、すでにホスト OS が英数モードへ移行している前提のため、未確定の文字 tracker と未使用の親指状態を出力せず破棄（タイマー停止・`IDLE` 復帰）してからレイヤーを無効化する。
+5. **ローカル切替との整合**: `&cdis_on` および `&cdis_off` は待機中の `pending_off`（原因を問わない）をクリアして即座にローカル切替を行う。外部ヘルパーが存在しないホストや停止時でも現行どおり動作する。
+6. **複数ホストの状態管理**: USB および各 BLE プロファイルごとに `{ helper_known, ime_on }` を保持する。`helper_known` は有効な外部状態通知の受信で有効になり、状態照会のみでは変化しない。非アクティブホストからの通知は記憶更新のみを行い現在のレイヤーは変えない。未特定送信元からの通知はスロットもレイヤーも変更しない。アクティブエンドポイント切替時は、待機中の `pending_off` をクリアし、`pt_word` をサイレント解除したうえで、切替先が `helper_known` なら記憶値へ追従し、未導入ホストなら安全のため OFF へリセットする（保留入力は破棄、`LANG2` は送らない）。USB 切断・BLE 切断・終了通知の受信時は該当スロットの `helper_known` を解除する。
 
 ## 8. Modifier passthrough
 
@@ -859,6 +870,11 @@ deactivation:
 
 複数instanceは排他的であり、新instanceへの切替時には途中でIMEかな復帰を送らない。
 
+`&cdis_off`、`auto-off`、または外部ホスト同期に伴うエンドポイント切替が発生したときに
+`&cdis_pt_word`がactiveであれば、IMEかな復帰keycodeを送らずにactive状態だけを
+サイレント解除する。また、active中に外部ホスト同期からOFF通知が届いても
+Chord Input layerは閉じない。
+
 継続対象は英字、数字、modifierおよび`continue-list`とする。`strict-modifiers`が
 有効でexplicit modifierが押されている場合、英字・数字のbuilt-in継続を使わず
 `continue-list`で判定する。
@@ -898,7 +914,9 @@ active時にdefault-layer bindingへ分岐する通常のconditional passthrough
 OFFにし、IME英数keycodeを送る。
 
 これはmulti-step shortcutとIME driftを緩和するが、OS側状態を自動検出するもの
-ではない。
+ではない。外部ホスト同期を有効にした場合でも`auto-off-keys`は独立して機能し、
+遅延待機中の`AUTO_OFF`は外部ホスト同期ONによってキャンセルされない。また、完了時は
+`&cdis_pt_word`をサイレント解除してからflush、layer OFF、IME英数keycode送信を行う。
 
 ## 13. Key repeat
 

@@ -10,6 +10,7 @@
  * Run with `make` (see Makefile in this directory).
  */
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -18,6 +19,7 @@
 #include "mock_runtime.h"
 
 #include <zmk-chordis/chordis_engine.h>
+#include <zmk-chordis/host_sync.h>
 #include <zmk-chordis/keys.h>
 #include <zmk-chordis/passthrough_state.h>
 #include <zmk-chordis/passthrough_word_defaults.h>
@@ -59,6 +61,9 @@ static void test_state_cleanup(void) {
      * them never leak into subsequent cases. */
     chordis_engine_set_globals(200, 0, 30);
     chordis_engine_set_require_prior_idle_global(0);
+    chordis_clear_active_layer();
+    chordis_pt_word_deactivate_silent();
+    chordis_host_sync_init(-1);
 }
 
 #define TEST_BEGIN(name) do {                                \
@@ -3088,6 +3093,428 @@ static void test_cis_key_release_before_timeout(void) {
     TEST_END();
 }
 
+/* ── Host IME Sync (S2 unidirectional protocol) tests ────── */
+
+static void sync_make_req(uint8_t out[CHORDIS_HOST_SYNC_REPORT_SIZE],
+                          uint8_t cmd, uint8_t state) {
+    memset(out, 0, CHORDIS_HOST_SYNC_REPORT_SIZE);
+    out[0] = CHORDIS_HOST_SYNC_MAGIC_0;
+    out[1] = CHORDIS_HOST_SYNC_MAGIC_1;
+    out[2] = CHORDIS_HOST_SYNC_VERSION;
+    out[3] = cmd;
+    out[4] = state;
+}
+
+static void test_host_sync_query_is_read_only(void) {
+    TEST_BEGIN("host-sync: QUERY is read-only and does not set helper_known");
+    chordis_host_sync_init(1);
+    chordis_host_sync_set_initial_endpoint(chordis_sync_ep_usb());
+
+    uint8_t req[8], rsp[8];
+    sync_make_req(req, CHORDIS_SYNC_CMD_QUERY, 0);
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 10, rsp);
+
+    CHECK(rsp[0] == 'C' && rsp[1] == 'S' && rsp[2] == 1, "valid header");
+    CHECK(rsp[3] == CHORDIS_SYNC_RSP_ACK, "ACK expected");
+    CHECK(rsp[4] == 0, "layer initially OFF");
+    CHECK((rsp[5] & CHORDIS_SYNC_FLAG_ME) != 0, "USB sender is active");
+    CHECK(rsp[6] == CHORDIS_SYNC_SENDER_USB, "USB sender code");
+    CHECK(!chordis_host_sync_is_helper_known(chordis_sync_ep_usb()),
+          "QUERY must not mark helper_known");
+    CHECK(mock_event_count == 0, "no keycodes emitted");
+    TEST_END();
+}
+
+static void test_host_sync_rejects_bad_packets(void) {
+    TEST_BEGIN("host-sync: bad header, version, command, and state return ERR");
+    chordis_host_sync_init(1);
+
+    uint8_t req[8] = {0}, rsp[8] = {0};
+    /* Bad magic */
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 0, rsp);
+    CHECK(rsp[3] == CHORDIS_SYNC_RSP_ERR && rsp[5] == CHORDIS_SYNC_ERR_BAD_HEADER,
+          "bad magic -> ERR_BAD_HEADER");
+
+    /* Bad version */
+    sync_make_req(req, CHORDIS_SYNC_CMD_QUERY, 0);
+    req[2] = 0x02;
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 0, rsp);
+    CHECK(rsp[3] == CHORDIS_SYNC_RSP_ERR && rsp[5] == CHORDIS_SYNC_ERR_BAD_HEADER,
+          "bad version -> ERR_BAD_HEADER");
+
+    /* Short packet */
+    sync_make_req(req, CHORDIS_SYNC_CMD_QUERY, 0);
+    chordis_host_sync_handle_packet(req, 4, chordis_sync_ep_usb(), 0, rsp);
+    CHECK(rsp[3] == CHORDIS_SYNC_RSP_ERR && rsp[5] == CHORDIS_SYNC_ERR_BAD_HEADER,
+          "short packet -> ERR_BAD_HEADER");
+
+    /* Unknown command */
+    sync_make_req(req, 0x99, 0);
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 0, rsp);
+    CHECK(rsp[3] == CHORDIS_SYNC_RSP_ERR && rsp[5] == CHORDIS_SYNC_ERR_BAD_CMD,
+          "unknown cmd -> ERR_BAD_CMD");
+
+    /* Invalid IME state value */
+    sync_make_req(req, CHORDIS_SYNC_CMD_IME, 2);
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 0, rsp);
+    CHECK(rsp[3] == CHORDIS_SYNC_RSP_ERR && rsp[5] == CHORDIS_SYNC_ERR_BAD_CMD,
+          "state=2 -> ERR_BAD_CMD");
+    CHECK(!chordis_host_sync_is_helper_known(chordis_sync_ep_usb()),
+          "invalid packet must not mark helper_known");
+
+    /* Format busy error helper */
+    chordis_host_sync_format_err(CHORDIS_SYNC_ERR_BUSY, chordis_sync_ep_ble(2), rsp);
+    CHECK(rsp[0] == 'C' && rsp[1] == 'S' && rsp[2] == 1, "err header");
+    CHECK(rsp[3] == CHORDIS_SYNC_RSP_ERR && rsp[5] == CHORDIS_SYNC_ERR_BUSY,
+          "busy err code");
+    CHECK(rsp[6] == (CHORDIS_SYNC_SENDER_BLE_BASE + 2), "ble profile 2 sender");
+    TEST_END();
+}
+
+static void test_host_sync_ime_on_off_no_keycode(void) {
+    TEST_BEGIN("host-sync: active IME 1/0 switches layer without emitting IME keycodes");
+    chordis_host_sync_init(1);
+    chordis_host_sync_set_initial_endpoint(chordis_sync_ep_usb());
+
+    uint8_t req[8], rsp[8];
+    sync_make_req(req, CHORDIS_SYNC_CMD_IME, 1);
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 10, rsp);
+
+    CHECK(rsp[3] == CHORDIS_SYNC_RSP_ACK && rsp[4] == 1, "ACK state=1");
+    CHECK((mock_active_layers_mask & (1u << 1)) != 0, "layer 1 activated");
+    CHECK(chordis_engine_get_active_layer() == 1, "engine active_layer=1");
+    CHECK(chordis_host_sync_is_helper_known(chordis_sync_ep_usb()), "helper_known=true");
+    CHECK(mock_event_count == 0, "no LANG1 emitted");
+
+    sync_make_req(req, CHORDIS_SYNC_CMD_IME, 0);
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 20, rsp);
+
+    CHECK(rsp[3] == CHORDIS_SYNC_RSP_ACK && rsp[4] == 0, "ACK state=0");
+    CHECK((mock_active_layers_mask & (1u << 1)) == 0, "layer 1 deactivated");
+    CHECK(chordis_engine_get_active_layer() == -1, "engine active_layer=-1");
+    CHECK(mock_event_count == 0, "no LANG2 emitted");
+    TEST_END();
+}
+
+static void test_host_sync_off_cancels_pending_kana_and_thumb(void) {
+    TEST_BEGIN("host-sync: IME 0 cancels pending kana and unused thumb without output");
+    chordis_host_sync_init(1);
+    chordis_host_sync_set_initial_endpoint(chordis_sync_ep_usb());
+
+    uint8_t req[8], rsp[8];
+    sync_make_req(req, CHORDIS_SYNC_CMD_IME, 1);
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 0, rsp);
+
+    /* Pending character in CHAR_WAIT */
+    press_char(KANA_KA, 10, 10);
+    sync_make_req(req, CHORDIS_SYNC_CMD_IME, 0);
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 20, rsp);
+    CHECK(rsp[4] == 0, "layer OFF immediately");
+    CHECK(mock_event_count == 0, "pending kana cancelled, not emitted as ASCII");
+    CHECK(!mock_fire_pending_timer(), "char timeout timer cancelled");
+    release_char(10, 30);
+    CHECK(mock_event_count == 0, "late release ignored");
+
+    /* Re-enable, hold unused thumb in THUMB_HELD, then host IME 0 */
+    sync_make_req(req, CHORDIS_SYNC_CMD_IME, 1);
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 40, rsp);
+    press_thumb(CHORDIS_SHIFT_0, 30, 50);
+    sync_make_req(req, CHORDIS_SYNC_CMD_IME, 0);
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 60, rsp);
+    CHECK(rsp[4] == 0, "layer OFF immediately");
+    CHECK(mock_event_count == 0, "unused thumb tap cancelled, not emitted");
+    release_thumb(CHORDIS_SHIFT_0, 30, 70);
+    CHECK(mock_event_count == 0, "late thumb release ignored");
+    TEST_END();
+}
+
+static void test_host_sync_off_deferred_during_mod_and_cancelled_by_on(void) {
+    TEST_BEGIN("host-sync: IME 0 deferred during explicit mod, cancelled by IME 1");
+    chordis_host_sync_init(1);
+    chordis_host_sync_set_initial_endpoint(chordis_sync_ep_usb());
+
+    uint8_t req[8], rsp[8];
+    sync_make_req(req, CHORDIS_SYNC_CMD_IME, 1);
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 0, rsp);
+
+    mock_explicit_mods = MOD_LGUI;
+    sync_make_req(req, CHORDIS_SYNC_CMD_IME, 0);
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 10, rsp);
+
+    CHECK(rsp[4] == 1, "layer stays ON while mod held");
+    CHECK((rsp[5] & CHORDIS_SYNC_FLAG_PENDING_OFF) != 0, "PENDING_OFF flag set");
+    CHECK(chordis_engine_is_pending_off(), "engine pending_off armed");
+
+    /* Host switches back to IME 1 before mod is released -> cancels HOST_SYNC pending_off */
+    sync_make_req(req, CHORDIS_SYNC_CMD_IME, 1);
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 20, rsp);
+    CHECK((rsp[5] & CHORDIS_SYNC_FLAG_PENDING_OFF) == 0, "PENDING_OFF cleared by IME 1");
+    CHECK(!chordis_engine_is_pending_off(), "engine pending_off cleared");
+
+    mock_explicit_mods = 0;
+    CHECK(!chordis_engine_complete_pending_off_if_ready(30), "no pending off to complete");
+    CHECK(chordis_engine_get_active_layer() == 1, "layer remains ON");
+    TEST_END();
+}
+
+static void test_host_sync_off_sync_complete_on_press_prevents_race(void) {
+    TEST_BEGIN("host-sync: pending OFF completes synchronously on next press after mod release");
+    chordis_host_sync_init(1);
+    chordis_host_sync_set_initial_endpoint(chordis_sync_ep_usb());
+
+    uint8_t req[8], rsp[8];
+    sync_make_req(req, CHORDIS_SYNC_CMD_IME, 1);
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 0, rsp);
+
+    mock_explicit_mods = MOD_LGUI;
+    sync_make_req(req, CHORDIS_SYNC_CMD_IME, 0);
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 10, rsp);
+    CHECK(chordis_engine_is_pending_off(), "pending_off armed");
+    CHECK(!chordis_engine_complete_pending_off_if_ready(15), "cannot complete while mod held");
+
+    /* Mod released, next key arrives before workqueue runs */
+    mock_explicit_mods = 0;
+    CHECK(chordis_engine_complete_pending_off_if_ready(20),
+          "completes synchronously at press entry");
+    CHECK(chordis_engine_get_active_layer() == -1, "layer deactivated");
+    CHECK((mock_active_layers_mask & (1u << 1)) == 0, "mock layer bit cleared");
+    CHECK(mock_event_count == 0, "no LANG2 emitted by HOST_SYNC off");
+    TEST_END();
+}
+
+static void test_host_sync_off_deferred_during_builtin_hold_tap(void) {
+    TEST_BEGIN("host-sync: IME 0 deferred during built-in TRK_HOLD and runs on release");
+    chordis_host_sync_init(1);
+    chordis_host_sync_set_initial_endpoint(chordis_sync_ep_usb());
+
+    uint8_t req[8], rsp[8];
+    sync_make_req(req, CHORDIS_SYNC_CMD_IME, 1);
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 0, rsp);
+
+    static const struct chordis_hold_config ht_cfg = {
+        .binding = { .behavior_dev = "kp", .param1 = 0xE3, .param2 = 0 },
+        .tapping_term_ms = 200,
+    };
+    press_char_ht(KANA_SI, 10, 10, &ht_cfg);
+    mock_advance_time(210);
+    CHECK(chordis_is_hold_active(), "TRK_HOLD active");
+
+    sync_make_req(req, CHORDIS_SYNC_CMD_IME, 0);
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 220, rsp);
+    CHECK(rsp[4] == 1 && (rsp[5] & CHORDIS_SYNC_FLAG_PENDING_OFF) != 0,
+          "deferred while TRK_HOLD active");
+    CHECK(chordis_is_hold_active(), "hold binding NOT force-released");
+
+    release_char(10, 250);
+    mock_advance_time(250);
+    CHECK(!chordis_is_hold_active(), "hold released naturally");
+    CHECK(chordis_engine_get_active_layer() == -1, "layer deactivated after hold release");
+    /* Exactly 2 events: BIND_PRESS + BIND_RELEASE of hold binding, no LANG2 */
+    CHECK(mock_event_count == 2 &&
+          mock_event_log[0].kind == MOCK_EVT_BINDING_PRESS &&
+          mock_event_log[1].kind == MOCK_EVT_BINDING_RELEASE,
+          "only hold press/release emitted, no kana or LANG2");
+    TEST_END();
+}
+
+static void test_host_sync_off_deferred_during_release_retry(void) {
+    TEST_BEGIN("host-sync: IME 0 deferred during release-retry and runs on resume");
+    chordis_host_sync_init(1);
+    chordis_host_sync_set_initial_endpoint(chordis_sync_ep_usb());
+
+    uint8_t req[8], rsp[8];
+    sync_make_req(req, CHORDIS_SYNC_CMD_IME, 1);
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 0, rsp);
+
+    struct zmk_behavior_binding dummy = { .behavior_dev = "kp", .param1 = 0xE0, .param2 = 0 };
+    struct zmk_behavior_binding_event ev = { .position = 5, .timestamp = 10 };
+    mock_binding_release_error = -EAGAIN;
+    CHECK(chordis_binding_release_or_defer(&dummy, ev) < 0, "release deferred");
+    CHECK(chordis_binding_release_pending(), "release retry pending");
+
+    sync_make_req(req, CHORDIS_SYNC_CMD_IME, 0);
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 12, rsp);
+    CHECK(rsp[4] == 1 && (rsp[5] & CHORDIS_SYNC_FLAG_PENDING_OFF) != 0,
+          "deferred while binding release pending");
+
+    mock_binding_release_error = 0;
+    mock_advance_time(25); /* retry timer fires at 20ms and schedules pending_off */
+    CHECK(!chordis_binding_release_pending(), "retry succeeded");
+    CHECK(chordis_engine_get_active_layer() == -1, "layer deactivated after retry resume");
+    TEST_END();
+}
+
+static void test_host_sync_auto_off_priority_over_host_sync(void) {
+    TEST_BEGIN("host-sync: armed AUTO_OFF is not cancelled by IME 1 or downgraded by IME 0");
+    chordis_host_sync_init(1);
+    chordis_host_sync_set_initial_endpoint(chordis_sync_ep_usb());
+
+    uint8_t req[8], rsp[8];
+    sync_make_req(req, CHORDIS_SYNC_CMD_IME, 1);
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 0, rsp);
+
+    mock_explicit_mods = MOD_LCTL;
+    chordis_engine_arm_auto_off_for_test(1, 10);
+    CHECK(chordis_engine_is_pending_off(), "AUTO_OFF armed");
+
+    /* Host IME 1 must NOT cancel AUTO_OFF */
+    sync_make_req(req, CHORDIS_SYNC_CMD_IME, 1);
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 15, rsp);
+    CHECK(chordis_engine_is_pending_off(), "IME 1 must not cancel AUTO_OFF");
+
+    /* Host IME 0 must NOT downgrade AUTO_OFF to HOST_SYNC */
+    sync_make_req(req, CHORDIS_SYNC_CMD_IME, 0);
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 18, rsp);
+
+    /* Release modifier -> AUTO_OFF completes with LANG2 and updates USB slot to OFF */
+    mock_explicit_mods = 0;
+    CHECK(chordis_engine_complete_pending_off_if_ready(20), "AUTO_OFF completes");
+    CHECK(chordis_engine_get_active_layer() == -1, "layer deactivated");
+    expect_raw_keycode(LANG2, "LANG2 from AUTO_OFF");
+    TEST_END();
+}
+
+static void test_host_sync_pt_word_coordination(void) {
+    TEST_BEGIN("host-sync: pt_word blocks IME 0, skips pending OFF, and clears silently on switch");
+    chordis_host_sync_init(1);
+    chordis_host_sync_set_initial_endpoint(chordis_sync_ep_usb());
+
+    uint8_t req[8], rsp[8];
+    sync_make_req(req, CHORDIS_SYNC_CMD_IME, 1);
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 0, rsp);
+
+    /* Simulate &cdis_pt_word active */
+    chordis_passthrough_state_acquire();
+    chordis_pt_word_state_acquire();
+
+    sync_make_req(req, CHORDIS_SYNC_CMD_IME, 0);
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 10, rsp);
+    CHECK(rsp[3] == CHORDIS_SYNC_RSP_ACK, "ACK still returned while pt_word active");
+    CHECK(rsp[4] == 1, "Chord Input layer stays ON while pt_word active");
+    CHECK((rsp[5] & CHORDIS_SYNC_FLAG_PT_WORD) != 0, "PT_WORD flag set");
+    CHECK(chordis_engine_get_active_layer() == 1, "engine active_layer stays 1");
+
+    /* Endpoint switch silently clears pt_word without emitting LANG1 */
+    chordis_host_sync_set_active_endpoint(chordis_sync_ep_ble(0), 20);
+    CHECK(!chordis_is_pt_word_active(), "pt_word silently deactivated on endpoint switch");
+    CHECK(!chordis_is_passthrough_behavior_active(), "passthrough refcount released");
+    CHECK(chordis_engine_get_active_layer() == -1, "unmanaged BLE 0 reset OFF");
+    CHECK(mock_event_count == 0, "no LANG1/LANG2 emitted");
+
+    /* Pending HOST_SYNC OFF skipped if pt_word becomes active before completion */
+    chordis_host_sync_set_active_endpoint(chordis_sync_ep_usb(), 30);
+    sync_make_req(req, CHORDIS_SYNC_CMD_IME, 1);
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 35, rsp);
+    mock_explicit_mods = MOD_LGUI;
+    sync_make_req(req, CHORDIS_SYNC_CMD_IME, 0);
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 40, rsp);
+    CHECK(chordis_engine_is_pending_off(), "pending_off armed");
+    chordis_passthrough_state_acquire();
+    chordis_pt_word_state_acquire();
+    mock_explicit_mods = 0;
+    CHECK(!chordis_engine_complete_pending_off_if_ready(50),
+          "deferred HOST_SYNC off skipped while pt_word active");
+    CHECK(!chordis_engine_is_pending_off(), "pending_off cleared");
+    CHECK(chordis_engine_get_active_layer() == 1, "layer stayed ON");
+    chordis_pt_word_deactivate_silent();
+    TEST_END();
+}
+
+static void test_host_sync_multi_host_and_disconnect(void) {
+    TEST_BEGIN("host-sync: per-host memory, non-active isolation, endpoint switch, BYE/disconnect");
+    chordis_host_sync_init(1);
+    chordis_host_sync_set_initial_endpoint(chordis_sync_ep_usb());
+
+    uint8_t req[8], rsp[8];
+
+    /* USB active -> ON */
+    sync_make_req(req, CHORDIS_SYNC_CMD_IME, 1);
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 0, rsp);
+    CHECK(chordis_engine_get_active_layer() == 1, "USB ON");
+
+    /* Non-active BLE 0 reports OFF -> must NOT change USB layer */
+    sync_make_req(req, CHORDIS_SYNC_CMD_IME, 0);
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_ble(0), 10, rsp);
+    CHECK((rsp[5] & CHORDIS_SYNC_FLAG_ME) == 0, "BLE 0 is not active");
+    CHECK(rsp[6] == (CHORDIS_SYNC_SENDER_BLE_BASE + 0), "BLE 0 sender code");
+    CHECK(chordis_engine_get_active_layer() == 1, "USB layer unaffected by BLE 0");
+
+    /* Non-active BLE 2 reports ON */
+    sync_make_req(req, CHORDIS_SYNC_CMD_IME, 1);
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_ble(2), 15, rsp);
+
+    /* Switch to BLE 0 (known OFF) -> layer OFF */
+    chordis_host_sync_set_active_endpoint(chordis_sync_ep_ble(0), 20);
+    CHECK(chordis_engine_get_active_layer() == -1, "BLE 0 remembered OFF");
+
+    /* Switch to BLE 2 (known ON) -> layer ON */
+    chordis_host_sync_set_active_endpoint(chordis_sync_ep_ble(2), 30);
+    CHECK(chordis_engine_get_active_layer() == 1, "BLE 2 remembered ON");
+
+    /* Switch to BLE 1 (unmanaged) -> OFF reset */
+    chordis_host_sync_set_active_endpoint(chordis_sync_ep_ble(1), 40);
+    CHECK(chordis_engine_get_active_layer() == -1, "unmanaged BLE 1 resets OFF");
+
+    /* Switch back to USB (remembered ON) -> layer ON */
+    chordis_host_sync_set_active_endpoint(chordis_sync_ep_usb(), 50);
+    CHECK(chordis_engine_get_active_layer() == 1, "USB restored ON");
+
+    /* USB BYE clears helper_known (without changing current layer immediately) */
+    sync_make_req(req, CHORDIS_SYNC_CMD_BYE, 0);
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 60, rsp);
+    CHECK(rsp[3] == CHORDIS_SYNC_RSP_ACK, "BYE returns ACK");
+    CHECK(!chordis_host_sync_is_helper_known(chordis_sync_ep_usb()), "USB helper_known cleared");
+
+    /* BLE 2 disconnect clears its helper_known -> switching to BLE 2 resets OFF */
+    chordis_host_sync_on_disconnect(chordis_sync_ep_ble(2));
+    CHECK(!chordis_host_sync_is_helper_known(chordis_sync_ep_ble(2)), "BLE 2 helper_known cleared");
+    chordis_host_sync_set_active_endpoint(chordis_sync_ep_ble(2), 70);
+    CHECK(chordis_engine_get_active_layer() == -1, "disconnected BLE 2 resets OFF");
+    CHECK(mock_event_count == 0, "zero IME keycodes emitted across all sync switches");
+    TEST_END();
+}
+
+static void test_host_sync_unknown_sender_ignored(void) {
+    TEST_BEGIN("host-sync: unknown BLE sender (0xFF) does not modify any slot or layer");
+    chordis_host_sync_init(1);
+    chordis_host_sync_set_initial_endpoint(chordis_sync_ep_usb());
+
+    uint8_t req[8], rsp[8];
+    sync_make_req(req, CHORDIS_SYNC_CMD_IME, 1);
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_ble(-1), 10, rsp);
+    CHECK(rsp[3] == CHORDIS_SYNC_RSP_ACK, "ACK returned");
+    CHECK(rsp[4] == 0, "layer unchanged");
+    CHECK((rsp[5] & CHORDIS_SYNC_FLAG_ME) == 0, "me=0");
+    CHECK(rsp[6] == CHORDIS_SYNC_SENDER_UNKNOWN, "sender=0xFF");
+    CHECK(chordis_engine_get_active_layer() == -1, "engine layer still OFF");
+    TEST_END();
+}
+
+static void test_host_sync_local_toggle_updates_slot_and_clears_pending_off(void) {
+    TEST_BEGIN("host-sync: local toggle clears pending_off and updates active slot memory");
+    chordis_host_sync_init(1);
+    chordis_host_sync_set_initial_endpoint(chordis_sync_ep_usb());
+
+    uint8_t req[8], rsp[8];
+    /* Mark USB helper known in OFF state */
+    sync_make_req(req, CHORDIS_SYNC_CMD_IME, 0);
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 0, rsp);
+
+    /* Simulate local &cdis_on while pending_off was armed */
+    chordis_engine_arm_auto_off_for_test(1, 5);
+    CHECK(chordis_engine_is_pending_off(), "pending_off armed");
+    chordis_set_active_layer(1);
+    chordis_notify_local_mode_change(true);
+    CHECK(!chordis_engine_is_pending_off(), "local &cdis_on clears pending_off");
+
+    /* Switch away and back to USB -> USB remembers local ON */
+    chordis_host_sync_set_active_endpoint(chordis_sync_ep_ble(0), 20);
+    CHECK(chordis_engine_get_active_layer() == -1, "BLE 0 OFF");
+    chordis_host_sync_set_active_endpoint(chordis_sync_ep_usb(), 30);
+    CHECK(chordis_engine_get_active_layer() == 1, "USB restored local ON");
+    TEST_END();
+}
+
 int main(int argc, char **argv) {
     if (argc > 1 && strcmp(argv[1], "-v") == 0) {
         mock_verbose = 1;
@@ -3230,6 +3657,21 @@ int main(int argc, char **argv) {
     test_cis_key_with_modifier();
     test_cis_key_none_still_silent();
     test_cis_key_release_before_timeout();
+
+    /* Host IME Sync (S2 unidirectional protocol & engine hooks) */
+    test_host_sync_query_is_read_only();
+    test_host_sync_rejects_bad_packets();
+    test_host_sync_ime_on_off_no_keycode();
+    test_host_sync_off_cancels_pending_kana_and_thumb();
+    test_host_sync_off_deferred_during_mod_and_cancelled_by_on();
+    test_host_sync_off_sync_complete_on_press_prevents_race();
+    test_host_sync_off_deferred_during_builtin_hold_tap();
+    test_host_sync_off_deferred_during_release_retry();
+    test_host_sync_auto_off_priority_over_host_sync();
+    test_host_sync_pt_word_coordination();
+    test_host_sync_multi_host_and_disconnect();
+    test_host_sync_unknown_sender_ignored();
+    test_host_sync_local_toggle_updates_slot_and_clears_pending_off();
 
     fprintf(stderr, "\n%d run, %d failed\n", tests_run, tests_failed);
     return tests_failed == 0 ? 0 : 1;

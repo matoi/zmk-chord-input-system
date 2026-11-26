@@ -148,7 +148,25 @@ static void deactivate_state_only(struct behavior_cdis_pt_word_data *data) {
         return;
     }
     data->active = false;
+    chordis_pt_word_state_release();
     chordis_passthrough_state_release();
+}
+
+static void pt_word_deactivate_all_silent(void) {
+    for (int i = 0; i < ARRAY_SIZE(devs); i++) {
+        struct behavior_cdis_pt_word_data *data =
+            (struct behavior_cdis_pt_word_data *)devs[i]->data;
+        if (data->active) {
+            LOG_DBG("passthrough-word: silently deactivated");
+            deactivate_state_only(data);
+        }
+    }
+}
+
+static int pt_word_init(const struct device *dev) {
+    (void)dev;
+    chordis_pt_word_register_silent_deactivate(pt_word_deactivate_all_silent);
+    return 0;
 }
 
 static void deactivate(struct behavior_cdis_pt_word_data *data,
@@ -250,6 +268,7 @@ static int pt_word_binding_pressed(struct zmk_behavior_binding *binding,
 
         data->active = true;
         chordis_passthrough_state_acquire();
+        chordis_pt_word_state_acquire();
         LOG_DBG("passthrough-word activated");
     }
 
@@ -291,7 +310,7 @@ static const struct behavior_driver_api behavior_cdis_pt_word_driver_api = {
             .continue_keys = &pt_word_continue_list_##n,                                           \
             .strict_modifiers = DT_INST_PROP(n, strict_modifiers),                                 \
         };                                                                                         \
-    BEHAVIOR_DT_INST_DEFINE(n, NULL, NULL, &behavior_cdis_pt_word_data_##n,                     \
+    BEHAVIOR_DT_INST_DEFINE(n, pt_word_init, NULL, &behavior_cdis_pt_word_data_##n,              \
                             &behavior_cdis_pt_word_config_##n, POST_KERNEL,                      \
                             CONFIG_KERNEL_INIT_PRIORITY_DEFAULT,                                   \
                             &behavior_cdis_pt_word_driver_api);

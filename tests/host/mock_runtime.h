@@ -37,6 +37,9 @@ extern uint8_t           mock_explicit_mods;
 extern int64_t           mock_now_ms;
 extern int               mock_binding_press_error;
 extern int               mock_binding_release_error;
+extern uint32_t          mock_active_layers_mask;
+extern int               mock_layer_activate_count;
+extern int               mock_layer_deactivate_count;
 
 void mock_reset(void);
 void mock_set_time(int64_t now_ms);

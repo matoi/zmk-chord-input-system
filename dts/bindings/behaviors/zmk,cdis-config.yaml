@@ -97,3 +97,10 @@ properties:
       Revalidate the contract when updating ZMK or a provider module.
       Custom behaviors owned by this module may instead use the explicit
       chordis_passthrough_state_acquire()/release() C API.
+  chord-input-layer:
+    type: int
+    description: |
+      Target non-default Chord Input layer index controlled by optional Host
+      IME Sync (CONFIG_ZMK_CHORDIS_HOST_SYNC). Required when host IME sync is
+      enabled; must be greater than 0 (non-default) and within the keymap
+      layer count.

@@ -242,6 +242,9 @@ providers directly.
         (MOD_LCTL|MOD_RCTL) S
         (MOD_LALT|MOD_RALT) X
     >;
+
+    /* Required only when CONFIG_ZMK_CHORDIS_HOST_SYNC=y */
+    chord-input-layer = <1>;
 };
 ```
 
@@ -285,12 +288,32 @@ with the operands reversed is unnecessary.
 | --- | ---: | ---: | --- |
 | `CONFIG_ZMK_CHORDIS_MAX_CHAR_COMBOS` | 128 | 1–512 | registered character combos |
 | `CONFIG_ZMK_CHORDIS_MAX_TRACKERS` | 10 | 2–32 | entries in each tracker table |
+| `CONFIG_ZMK_CHORDIS_HOST_SYNC` | `n` | `y`/`n` | enable opt-in host IME sync over vendor HID (central only) |
+| `CONFIG_ZMK_CHORDIS_HOST_SYNC_USB_DEVICE` | `"HID_1"` | string | USB HID device claimed for host IME sync (when `CONFIG_ZMK_USB=y`) |
 
 Each character combo uses 12 bytes of RAM. The tracker limit independently
 sizes the logical-character, physical-character, and physical-thumb tables.
 
+## Host IME Sync (Opt-In)
+
+Add `snippet: chordis-host-sync-hid` to your central build target in
+`build.yaml`, and set `chord-input-layer = <1>;` (the target non-default layer)
+on `&cdis_config`. Hosts without `chordis-bridge` installed continue to work
+manually via `&cdis_on` / `&cdis_off`.
+
+- On BLE-only boards (`CONFIG_ZMK_USB=n`), set `CONFIG_ZMK_CHORDIS_HOST_SYNC=y`
+  directly in your `.conf` instead of using the USB-counting snippet.
+- When combining with another module that claims `HID_1` (such as `zmk-raw-hid`
+  or `zmk-gaze-switch`), set `CONFIG_ZMK_CHORDIS_HOST_SYNC_USB_DEVICE="HID_2"`
+  and raise `CONFIG_USB_HID_DEVICE_COUNT` accordingly.
+
+See [Host IME Sync Specification](host-ime-sync-spec.md) (Japanese) and the
+[Chordis Input Specification](chordis-spec.md) for protocol and behavioral
+details.
+
 ## Related Documents
 
 - [Chordis Input Specification](chordis-spec.md) (Japanese)
+- [Host IME Sync Specification](host-ime-sync-spec.md) (Japanese)
 - [Getting Started](getting-started.en.md)
 - [Design and Architecture](design.md) (Japanese)

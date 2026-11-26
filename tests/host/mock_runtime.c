@@ -26,6 +26,9 @@ uint8_t                 mock_explicit_mods = 0;
 int64_t                 mock_now_ms = 0;
 int                     mock_binding_press_error = 0;
 int                     mock_binding_release_error = 0;
+uint32_t                mock_active_layers_mask = 1u; /* layer 0 default */
+int                     mock_layer_activate_count = 0;
+int                     mock_layer_deactivate_count = 0;
 
 struct mock_timer_slot  mock_timers[MOCK_MAX_TIMERS];
 
@@ -42,6 +45,9 @@ void mock_reset(void) {
     mock_now_ms        = 0;
     mock_binding_press_error = 0;
     mock_binding_release_error = 0;
+    mock_active_layers_mask = 1u;
+    mock_layer_activate_count = 0;
+    mock_layer_deactivate_count = 0;
     memset(mock_event_log, 0, sizeof(mock_event_log));
     memset(mock_keymap,    0, sizeof(mock_keymap));
     for (int i = 0; i < MOCK_MAX_TIMERS; i++) {
@@ -84,8 +90,19 @@ void mock_clear_keymap_bindings(void) {
 
 zmk_keymap_layer_id_t zmk_keymap_layer_default(void) { return 0; }
 
+int zmk_keymap_layer_activate(zmk_keymap_layer_id_t layer) {
+    if (layer < 32) {
+        mock_active_layers_mask |= (1u << layer);
+    }
+    mock_layer_activate_count++;
+    return 0;
+}
+
 int zmk_keymap_layer_deactivate(zmk_keymap_layer_id_t layer) {
-    (void)layer;
+    if (layer > 0 && layer < 32) {
+        mock_active_layers_mask &= ~(1u << layer);
+    }
+    mock_layer_deactivate_count++;
     return 0;
 }
 
