@@ -25,11 +25,15 @@ BUILD_ASSERT(DT_NUM_INST_STATUS_OKAY(DT_DRV_COMPAT) <=
              "CONFIG_ZMK_CHORDIS_MAX_CHAR_COMBOS is smaller than the "
              "number of enabled zmk,chord-input-char-combo nodes");
 
-#define REGISTER_COMBO(n)                                             \
-    chordis_register_char_combo(                                       \
-        DT_INST_PROP(n, kana_a),                                     \
-        DT_INST_PROP(n, kana_b),                                     \
-        DT_INST_PROP(n, result));
+#define REGISTER_COMBO(n)                                                                          \
+    chordis_register_char_combo_with_mode(                                                         \
+        DT_INST_PROP(n, kana_a),                                                                   \
+        DT_INST_PROP(n, kana_b),                                                                   \
+        DT_INST_PROP(n, result),                                                                   \
+        COND_CODE_1(                                                                               \
+            DT_INST_NODE_HAS_PROP(n, match_mode),                                                  \
+            ((enum chordis_combo_match_mode)(DT_ENUM_IDX(DT_DRV_INST(n), match_mode) + 1)),       \
+            (CHORDIS_COMBO_MATCH_INHERIT)));
 
 static int nicola_char_combo_init(void) {
     DT_INST_FOREACH_STATUS_OKAY(REGISTER_COMBO)

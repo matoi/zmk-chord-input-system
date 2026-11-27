@@ -32,3 +32,19 @@ properties:
     type: int
     required: true
     description: Output kana ID when both keys are pressed simultaneously
+  match-mode:
+    type: string
+    required: false
+    enum:
+      - "any-face"
+      - "unshifted-only"
+      - "active-face-only"
+      - "shifted-only"
+    description: |
+      Controls which kana faces and shift states may match this combo.
+      Omit to inherit default-combo-match-mode from cdis_config ("any-face").
+      - "any-face": all 5 faces in both unshifted and shifted contexts
+      - "unshifted-only": kana[0] + kana[0] only when unshifted; never shifted
+      - "active-face-only": kana[0] + kana[0] when unshifted, active shift face
+        + active shift face when shifted
+      - "shifted-only": matches only while shifted (never unshifted)

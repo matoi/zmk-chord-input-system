@@ -269,6 +269,7 @@ kana and invokes its inner binding.
 | --- | ---: | ---: |
 | `timeout-ms` | 100 | 1–300 |
 | `combo-timeout-ms` | 300 | 1–1000 |
+| `default-combo-match-mode` | `"any-face"` | `"any-face"` / `"unshifted-only"` / `"active-face-only"` / `"shifted-only"` |
 | `sequential-ratio-threshold` | 2 | 1–5 |
 | `sequential-min-overlap-ms` | 20 | 0–500 |
 | `thumb-watchdog-ms` | 5000 | 1000–60000 |
@@ -297,9 +298,16 @@ with the operands reversed is unnecessary.
         kana-a = <KANA_SI>;
         kana-b = <KANA_YO>;
         result = <KANA_SYO>;
+        /* Omit to inherit default-combo-match-mode ("any-face") from cdis_config */
+        match-mode = "any-face";
     };
 };
 ```
+
+`match-mode` accepts `"any-face"` (all 5 faces), `"unshifted-only"` (unshifted
+`kana[0]` + `kana[0]` only), `"active-face-only"` (`kana[0]` + `kana[0]` when
+unshifted; active shift face + active shift face when shifted), or
+`"shifted-only"` (shifted contexts only).
 
 ## Kconfig
 
@@ -310,7 +318,7 @@ with the operands reversed is unnecessary.
 | `CONFIG_ZMK_CHORDIS_HOST_SYNC` | `n` | `y`/`n` | enable opt-in host IME sync over vendor HID (central only) |
 | `CONFIG_ZMK_CHORDIS_HOST_SYNC_USB_DEVICE` | `"HID_1"` | string | USB HID device claimed for host IME sync (when `CONFIG_ZMK_USB=y`) |
 
-Each character combo uses 12 bytes of RAM. The tracker limit independently
+Each character combo uses 16 bytes of RAM. The tracker limit independently
 sizes the logical-character, physical-character, and physical-thumb tables.
 
 ## Host IME Sync (Opt-In)

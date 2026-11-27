@@ -239,6 +239,14 @@ typedef void (*chordis_local_mode_change_cb_t)(bool active);
 void chordis_register_local_mode_change_cb(chordis_local_mode_change_cb_t cb);
 void chordis_notify_local_mode_change(bool active);
 
+enum chordis_combo_match_mode {
+    CHORDIS_COMBO_MATCH_INHERIT = 0,          /* inherit cdis_config default */
+    CHORDIS_COMBO_MATCH_ANY_FACE = 1,         /* all 5 faces (default, legacy) */
+    CHORDIS_COMBO_MATCH_UNSHIFTED_ONLY = 2,   /* unshifted kana[0]+kana[0] only */
+    CHORDIS_COMBO_MATCH_ACTIVE_FACE_ONLY = 3, /* kana[0]+kana[0] or shifted+shifted */
+    CHORDIS_COMBO_MATCH_SHIFTED_ONLY = 4,     /* shifted only (priority 1..4) */
+};
+
 #ifdef CHORDIS_HOST_TEST
 /**
  * Arm a deferred AUTO_OFF on the given layer for host unit tests.
@@ -254,6 +262,12 @@ void chordis_engine_set_combo_timeout_for_test(uint32_t combo_timeout_ms);
  * Override auto-off-ime-keycode for host unit tests.
  */
 void chordis_engine_set_auto_off_ime_keycode_for_test(uint32_t keycode);
+
+/**
+ * Override default-combo-match-mode for host unit tests.
+ */
+void chordis_engine_set_default_combo_match_mode_for_test(
+    enum chordis_combo_match_mode mode);
 
 /**
  * Reset per-test release/quick-tap history and timing overrides.
@@ -272,10 +286,14 @@ void chordis_engine_reset_test_state(void);
 #endif
 
 /**
- * Register a character combo: when kana_a and kana_b are pressed
- * simultaneously (within the CHAR_WAIT window), output result instead.
- * The combo is bidirectional (a+b and b+a both trigger).
- * Called during DT init (e.g. from a combo config node).
+ * Register a character combo with explicit match mode.
+ */
+void chordis_register_char_combo_with_mode(uint32_t kana_a, uint32_t kana_b,
+                                           uint32_t result,
+                                           enum chordis_combo_match_mode match_mode);
+
+/**
+ * Register a character combo inheriting default-combo-match-mode.
  */
 void chordis_register_char_combo(uint32_t kana_a, uint32_t kana_b, uint32_t result);
 

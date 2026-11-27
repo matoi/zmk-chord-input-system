@@ -19,6 +19,17 @@ properties:
     description: |
       Maximum time in milliseconds that a character-combo candidate accepts
       another character as its combo partner. Valid range: 1-1000.
+  default-combo-match-mode:
+    type: string
+    default: "any-face"
+    enum:
+      - "any-face"
+      - "unshifted-only"
+      - "active-face-only"
+      - "shifted-only"
+    description: |
+      Default match-mode inherited by zmk,chord-input-char-combo nodes that do
+      not specify match-mode explicitly. Defaults to "any-face".
   sequential-ratio-threshold:
     type: int
     default: 2

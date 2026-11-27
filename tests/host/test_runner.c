@@ -4225,6 +4225,88 @@ static void test_shifted_combo_prefers_both_shifted_faces(void) {
     TEST_END();
 }
 
+static void test_combo_match_modes(void) {
+    TEST_BEGIN("S-2.3: combo match-mode controls face and shift participation");
+    /* Use fresh kana pairs not present in register_test_combos() */
+    chordis_register_char_combo_with_mode(KANA_TE, KANA_RU, KANA_RYO,
+                                          CHORDIS_COMBO_MATCH_UNSHIFTED_ONLY);
+    chordis_register_char_combo_with_mode(KANA_KE, KANA_MI, KANA_MYA,
+                                          CHORDIS_COMBO_MATCH_ACTIVE_FACE_ONLY);
+    chordis_register_char_combo_with_mode(KANA_RO, KANA_SE, KANA_SYE,
+                                          CHORDIS_COMBO_MATCH_SHIFTED_ONLY);
+
+    /* 1. UNSHIFTED_ONLY: matches kana[0]+kana[0] when unshifted */
+    uint32_t k_te_unshifted[CHORDIS_KANA_SLOTS] = { KANA_TE, KANA_RI, KANA_NONE, KANA_NONE, KANA_NONE };
+    uint32_t k_ru_unshifted[CHORDIS_KANA_SLOTS] = { KANA_RU, KANA_YO, KANA_NONE, KANA_NONE, KANA_NONE };
+    press_kana(k_te_unshifted, 10, 0);
+    press_kana(k_ru_unshifted, 11, 10);
+    release_char(11, 30);
+    release_char(10, 40);
+    expect_romaji("ryo");
+
+    /* UNSHIFTED_ONLY must NOT match shift faces when unshifted, nor when shifted */
+    mock_reset();
+    uint32_t k_te_on_shift[CHORDIS_KANA_SLOTS] = { KANA_NA, KANA_TE, KANA_NONE, KANA_NONE, KANA_NONE };
+    uint32_t k_ru_on_shift[CHORDIS_KANA_SLOTS] = { KANA_NU, KANA_RU, KANA_NONE, KANA_NONE, KANA_NONE };
+    press_kana(k_te_on_shift, 10, 100);
+    press_kana(k_ru_on_shift, 11, 110);
+    release_char(11, 130);
+    release_char(10, 140);
+    mock_advance_time(250);
+    expect_romaji("nanu");
+
+    mock_reset();
+    press_thumb(CHORDIS_SIDE_LEFT, 40, 300);
+    press_kana(k_te_on_shift, 10, 310);
+    press_kana(k_ru_on_shift, 11, 320);
+    release_char(11, 330);
+    release_char(10, 340);
+    release_thumb(CHORDIS_SIDE_LEFT, 40, 350);
+    expect_romaji("teru");
+
+    /* 2. ACTIVE_FACE_ONLY: matches shifted+shifted, NOT unshifted+shift-face */
+    mock_reset();
+    uint32_t k_ke_s[CHORDIS_KANA_SLOTS] = { KANA_NA, KANA_KE, KANA_NONE, KANA_NONE, KANA_NONE };
+    uint32_t k_mi_s[CHORDIS_KANA_SLOTS] = { KANA_NU, KANA_MI, KANA_NONE, KANA_NONE, KANA_NONE };
+    /* Unshifted: shift faces must not trigger ACTIVE_FACE_ONLY */
+    press_kana(k_ke_s, 10, 400);
+    press_kana(k_mi_s, 11, 410);
+    release_char(11, 420);
+    release_char(10, 430);
+    mock_advance_time(550);
+    expect_romaji("nanu");
+    /* Shifted: both on SHIFT_0 triggers ACTIVE_FACE_ONLY -> MYA */
+    mock_reset();
+    press_thumb(CHORDIS_SIDE_LEFT, 40, 600);
+    press_kana(k_ke_s, 10, 610);
+    press_kana(k_mi_s, 11, 620);
+    release_char(11, 640);
+    release_char(10, 650);
+    release_thumb(CHORDIS_SIDE_LEFT, 40, 660);
+    expect_romaji("mya");
+
+    /* 3. SHIFTED_ONLY: never triggers unshifted (and emits on normal timeout,
+     * not release-driven), triggers when shifted. */
+    mock_reset();
+    uint32_t k_ro[CHORDIS_KANA_SLOTS] = { KANA_RO, KANA_RO, KANA_NONE, KANA_NONE, KANA_NONE };
+    uint32_t k_se[CHORDIS_KANA_SLOTS] = { KANA_SE, KANA_SE, KANA_NONE, KANA_NONE, KANA_NONE };
+    press_kana(k_ro, 10, 700);
+    release_char(10, 710);
+    CHECK(mock_event_count == 0, "SHIFTED_ONLY key is not an unshifted combo candidate");
+    mock_advance_time(810);
+    expect_romaji("ro");
+
+    mock_reset();
+    press_thumb(CHORDIS_SIDE_LEFT, 40, 900);
+    press_kana(k_ro, 10, 910);
+    press_kana(k_se, 11, 920);
+    release_char(11, 940);
+    release_char(10, 950);
+    release_thumb(CHORDIS_SIDE_LEFT, 40, 960);
+    expect_romaji("sye");
+    TEST_END();
+}
+
 int main(int argc, char **argv) {
     if (argc > 1 && strcmp(argv[1], "-v") == 0) {
         mock_verbose = 1;
@@ -4407,6 +4489,7 @@ int main(int argc, char **argv) {
     test_extended_kana_portable_romaji_and_silent_markers();
     test_cross_hand_dakuten_markers();
     test_shifted_combo_prefers_both_shifted_faces();
+    test_combo_match_modes();
 
     fprintf(stderr, "\n%d run, %d failed\n", tests_run, tests_failed);
     return tests_failed == 0 ? 0 : 1;

@@ -264,6 +264,7 @@ Chord Input layer から `&caps_word` や `&shift_word` を起動・トグルす
 | --- | ---: | ---: |
 | `timeout-ms` | 100 | 1–300 |
 | `combo-timeout-ms` | 300 | 1–1000 |
+| `default-combo-match-mode` | `"any-face"` | `"any-face"` / `"unshifted-only"` / `"active-face-only"` / `"shifted-only"` |
 | `sequential-ratio-threshold` | 2 | 1–5 |
 | `sequential-min-overlap-ms` | 20 | 0–500 |
 | `thumb-watchdog-ms` | 5000 | 1000–60000 |
@@ -290,9 +291,15 @@ property 間の意味的な関係は [Chordis 入力仕様](chordis-spec.md)を�
         kana-a = <KANA_SI>;
         kana-b = <KANA_YO>;
         result = <KANA_SYO>;
+        /* 省略時は cdis_config の default-combo-match-mode ("any-face") を継承 */
+        match-mode = "any-face";
     };
 };
 ```
+
+`match-mode` には `"any-face"`（全 5 面）、`"unshifted-only"`（非シフト時の
+`kana[0]` 同士のみ）、`"active-face-only"`（非シフト時は `kana[0]` 同士、シフト時は
+現在シフト面同士のみ）、`"shifted-only"`（シフト中のみ）を指定できる。
 
 ## Kconfig
 
@@ -303,7 +310,7 @@ property 間の意味的な関係は [Chordis 入力仕様](chordis-spec.md)を�
 | `CONFIG_ZMK_CHORDIS_HOST_SYNC` | `n` | `y`/`n` | ベンダー HID によるホスト IME 同期を有効化（central のみ） |
 | `CONFIG_ZMK_CHORDIS_HOST_SYNC_USB_DEVICE` | `"HID_1"` | 文字列 | ホスト IME 同期が使用する USB HID デバイス名（`CONFIG_ZMK_USB=y` 時） |
 
-文字コンボ 1 件は 12 bytes の RAM を使用する。tracker 上限は論理文字、物理文字、
+文字コンボ 1 件は 16 bytes の RAM を使用する。tracker 上限は論理文字、物理文字、
 物理親指の各 table に独立して適用される。
 
 ## ホスト IME 同期（オプトイン）
