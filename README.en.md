@@ -59,6 +59,13 @@ layer:
     keymap {
         compatible = "zmk,keymap";
 
+        base_layer {
+            bindings = <
+                /* Normal bindings for the keyboard */
+                &cdis_on LAYER_NAGINATA
+            >;
+        };
+
         naginata_layer {
             bindings = <
                 CDIS_NAGINATA_LT  CDIS_NAGINATA_RT

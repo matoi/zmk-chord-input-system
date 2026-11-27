@@ -255,7 +255,7 @@ ChordisはOSのIMEがこれらをかなへ変換することを前提とする�
 
 ## 5. 同時打鍵
 
-## 5.1 同時打鍵による文字の選択
+### 5.1 同時打鍵による文字の選択
 
 文字キーと親指キーの押下順は問わない。
 
@@ -267,9 +267,9 @@ ChordisはOSのIMEがこれらをかなへ変換することを前提とする�
 `timeout-ms`は1〜300 msの範囲で設定できる。既定値は100 msである。NICOLAが
 実験上妥当とする50〜200 msの外も設定可能だが、利用者が意図して選択する値とする。
 
-## 5.2 文字単独打鍵の確定
+### 5.2 文字単独打鍵の確定
 
-### 5.2.1 通常文字
+#### 5.2.1 通常文字
 
 通常文字は文字ONでbufferされる。次のいずれかで単独面を確定する。
 
@@ -284,7 +284,7 @@ ChordisはOSのIMEがこれらをかなへ変換することを前提とする�
 > 確定する。Chordisの通常文字はrelease後も判定窓の残りでPostfix親指を受理する。
 > これはChordisが採用した、原規格より寛容なPostfix入力である。
 
-### 5.2.2 combo candidate
+#### 5.2.2 combo candidate
 
 combo candidateは、押下から`combo-timeout-ms`が満了するまで文字comboの相手を
 受け付ける。既定値は300 ms、設定範囲は1〜1000 msである。
@@ -300,13 +300,13 @@ hold-tap文字がcombo candidateでもある場合、`combo-timeout-ms`の満了
 > **NICOLAとの差分:** 文字キー同士のcomboはNICOLAに存在しない。Chordisの
 > combo candidateでは、releaseと有限の専用時間窓を確定条件として扱う。
 
-### 5.2.3 hold-tap文字
+#### 5.2.3 hold-tap文字
 
 hold-tap文字がholdへ確定せずOFFになった場合、tapとして単独面を出力する。ただし、
 別trackerとのcomboまたはrolling解決が保留されている場合は、その解決規則を優先
 する。
 
-## 5.3 文字・親指・文字の割り当て
+### 5.3 文字・親指・文字の割り当て
 
 親指到着時に固定済みの文字comboグループがある場合、各構成trackerと親指の
 押下間隔を個別に`timeout-ms`で判定する。
@@ -348,7 +348,7 @@ hold-tap文字がholdへ確定せずOFFになった場合、tapとして単独�
 文字aと文字bにシフト付き文字comboが登録されている場合は、距離比較より先に
 comboを成立させる。
 
-## 5.4 文字・親指・文字OFFの逐次判定
+### 5.4 文字・親指・文字OFFの逐次判定
 
 次の順序を対象とする。
 
@@ -378,7 +378,7 @@ comboを成立させる。
 比率閾値である。`n`は1〜5、`m`は0〜500 msの絶対範囲
 だけを検証し、`timeout-ms`との大小関係は強制しない。
 
-## 5.5 親指先行中の文字入力
+### 5.5 親指先行中の文字入力
 
 親指が先に押されている場合、通常文字は押下時にシフト面を即時出力する。親指を
 押し続ける限り、後続する通常文字にも同じ論理シフトを適用する。
@@ -391,7 +391,7 @@ combo candidateは即時出力せず`THUMB_CHAR_WAIT`へ入り、文字combo相�
 > 押下中の待ち時間を設けない。これはNICOLA第6章の緩慢な打鍵への対応に合致する
 > 一方、親指単独tapの確定は最後の親指releaseまで遅れる。
 
-## 5.6 親指・文字・親指の割り当て
+### 5.6 親指・文字・親指の割り当て
 
 ```text
 親指a ON → 文字c ON → 親指b ON
@@ -404,7 +404,7 @@ Chordisは文字cを最初の論理active親指aで処理する。2つ目の親�
 > 振り分けることを求める。ChordisはPrefix入力の低遅延を優先し、この再配分を
 > 意図的に実装しない。
 
-## 5.7 複数親指の重なり
+### 5.7 複数親指の重なり
 
 Chordisは物理的に押されているすべての親指をposition別に保持する。一方、新しい
 入力に使う論理active親指は常に1つとする。
@@ -422,9 +422,9 @@ Chordisは物理的に押されているすべての親指をposition別に保�
 > **NICOLAとの差分:** NICOLAは左右親指の競合を適切に振り分けることを要求する。
 > Chordisは複数物理親指を追跡するが、論理シフトは単一active方式である。
 
-## 5.8 文字コンボの解決
+### 5.8 文字コンボの解決
 
-### 5.8.1 2キーcombo
+#### 5.8.1 2キーcombo
 
 新しい文字キーと複数の保留trackerがcomboを作れる場合、押下時刻が最も新しい
 適合trackerを選ぶ。同時刻の場合はpositionで決定する。
@@ -432,12 +432,12 @@ Chordisは物理的に押されているすべての親指をposition別に保�
 選ばれた2trackerのidentityは`combo_pending`として固定する。別のhold-tap tracker
 が同時に存在しても、押下順先頭の別trackerへ組み替えない。
 
-### 5.8.2 release
+#### 5.8.2 release
 
 pending comboの参加キーがreleaseされたら、登録済みcomboを出力する。登録済み
 comboが成立しなければ、両キーを各単独面として出力する。
 
-### 5.8.3 親指の到着
+#### 5.8.3 親指の到着
 
 2キーpending中に親指が到着したら、両キーをtap役へ確定し、次の順に解決する。
 
@@ -447,9 +447,9 @@ comboが成立しなければ、両キーを各単独面として出力する。
 
 親指参加後にhold-tap timerが遡及してholdへ変えることはない。
 
-## 5.9 文字キー内蔵hold-tap
+### 5.9 文字キー内蔵hold-tap
 
-### 5.9.1 基本判定
+#### 5.9.1 基本判定
 
 hold-tap文字は、個別の`tapping-term-ms`満了までにtapへ確定しなければhold候補と
 なる。値が0ならglobal値を継承し、global既定値は200 msである。
@@ -457,20 +457,20 @@ hold-tap文字は、個別の`tapping-term-ms`満了までにtapへ確定しな�
 キー単独holdでは、物理的に押され続け、rolling blockerがなければtapping termで
 hold bindingをpressする。
 
-### 5.9.2 quick tap
+#### 5.9.2 quick tap
 
 同じpositionの前回releaseからの間隔が`quick-tap-ms`未満の再押下はtapへ固定する。
 per-keyの0はglobal継承、1 msは非0 globalを実質無効化する指定として扱う。
 履歴は物理press/releaseに結び付ける。comboや親指参加によって論理trackerが
 releaseより先に解決されても、その後の物理releaseは次回のquick tap判定に使う。
 
-### 5.9.3 prior idle
+#### 5.9.3 prior idle
 
 hold-tapキー自身の押下と直前のいずれかのキーreleaseとの間隔が
 `require-prior-idle-ms`未満ならtapへ固定する。前回releaseは同じpositionでも
 対象とする。
 
-### 5.9.4 prior plain blocker
+#### 5.9.4 prior plain blocker
 
 先行するplain文字が物理的に押されている途中でhold-tap文字が押された場合、その
 hold-tapはtapping termだけではholdへ昇格しない。先行plainの物理release後に、
@@ -483,7 +483,7 @@ hold-tapはtapping termだけではholdへ昇格しない。先行plainの物理
 
 先行文字へmodifierを遡及適用しない。
 
-### 5.9.5 hold partnerの制限
+#### 5.9.5 hold partnerの制限
 
 `hold-required-key-positions`が設定されている場合、未確定中に押された最初の
 non-self positionだけでhold許可を決める。
@@ -493,7 +493,7 @@ non-self positionだけでhold許可を決める。
 - 一度決めた結果を後続partnerで反転しない
 - partnerなしの単独holdは通常どおり許可する
 
-### 5.9.6 partner releaseの猶予
+#### 5.9.6 partner releaseの猶予
 
 plain combo partnerが先にreleaseされ、hold-tapが未確定の場合、次のdeadlineの
 遅い方まで待つ。
@@ -507,7 +507,7 @@ max(HT押下 + tapping-term-ms,
 holdを確定する。複数hold-tapが同じplain releaseに関わる場合は、それぞれの
 effective deadlineの最大値を使う。
 
-### 5.9.7 hold確定時の出力順序
+#### 5.9.7 hold確定時の出力順序
 
 - hold-tapより前に押されたplain文字は、hold bindingのpressより前にかなとして
   commitする
@@ -515,7 +515,7 @@ effective deadlineの最大値を使う。
   default layerの同一positionをpress、releaseする
 - hold中の新しいChordis文字キーは、default layerへpassthroughできる
 
-### 5.9.8 behavior失敗
+#### 5.9.8 behavior失敗
 
 - hold bindingのpressが失敗した場合、そのhold-tapキーを抑止し、残るplain文字を
   かなとして回収する
@@ -529,7 +529,7 @@ effective deadlineの最大値を使う。
 > **NICOLAとの差分:** 文字キーのmodifier-on-hold、rolling保護、partner制約、
 > quick tapおよびbase-layer replayはChordis固有の拡張である。
 
-## 5.10 親指単独打鍵
+### 5.10 親指単独打鍵
 
 親指episodeの最後の物理親指がreleaseされた時点で、そのepisode中に文字が一度も
 使われていなければ、active親指に保存されたtap bindingをinvokeする。

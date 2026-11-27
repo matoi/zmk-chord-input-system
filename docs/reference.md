@@ -125,7 +125,9 @@ tap behavior は node の `bindings` で置き換えられる。
 ```
 
 親指 node の `side` は `"left"`、`"right"`、`"shift2"`、`"shift3"` のいずれか。
-`bindings` は単独 tap で invoke する behavior を指定する。
+`bindings` は単独 tap で invoke する behavior を指定する。なお、薙刀式プリセットでは
+左右どちらの親指もセンターシフト（`shift 0`）として機能させるため、`&cdis_thumb_l`・
+`&cdis_thumb_r` ともに `side = "left"` に設定されている。
 
 ## Built-In Hold-Tap
 
@@ -182,6 +184,12 @@ keymap では `&cdis_lctrl` を配置する。chord-input layer に裸の `&kp L
 生成 node の `bindings` が、passthrough していないときに invoke する内側の
 binding である。
 
+なお、いずれかの modifier や passthrough 状態が有効になると、他の
+`ZMK_NC_PASSTHROUGH` キーも default layer の同位置 binding へ分岐する。そのため、
+Chord Input layer 側の独自配置同士で modifier を重ね押し（modifier stacking）する
+用途には対応しない（default layer の同位置に同じ modifier が配置されていれば
+重ね押しとして機能する）。
+
 ### Passthrough Word
 
 ```dts
@@ -237,7 +245,9 @@ binding である。
         (MOD_LALT|MOD_RALT) X
     >;
 
-    /* ホスト IME 同期（CONFIG_ZMK_CHORDIS_HOST_SYNC=y）を使う場合のみ必須 */
+    /* ホスト IME 同期（CONFIG_ZMK_CHORDIS_HOST_SYNC=y）かつ
+     * Chordis 文字キー有効（CONFIG_ZMK_BEHAVIOR_CHORDIS=y）の場合に必須。
+     * 通常配列単体利用（CONFIG_ZMK_BEHAVIOR_CHORDIS=n）では省略可能。 */
     chord-input-layer = <1>;
 };
 ```

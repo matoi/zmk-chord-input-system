@@ -20,7 +20,7 @@ English version: [getting-started.en.md](getting-started.en.md)
 ```
 
 上位の一時 layer より chord-input layer を下に置く必要がある。詳細な制約は
-[Chordis 入力仕様](chordis-spec.md)の「レイヤー構成」を参照すること。
+[Chordis 入力仕様](chordis-spec.md)の「3.1 配列の一般則」および「7. LayerとIME」を参照すること。
 
 ## 薙刀式プリセット
 

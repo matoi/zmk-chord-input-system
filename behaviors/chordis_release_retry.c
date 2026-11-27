@@ -12,7 +12,6 @@
 #include <zephyr/logging/log.h>
 
 #include <zmk/behavior.h>
-#include <zmk/matrix.h>
 
 #include <zmk-chordis/chordis_engine.h>
 #include <zmk-chordis/release_retry.h>
@@ -21,6 +20,11 @@ LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 
 #define CHORDIS_RELEASE_RETRY_MS 10
 
+#ifndef CONFIG_ZMK_CHORDIS_MAX_TRACKERS
+#define CONFIG_ZMK_CHORDIS_MAX_TRACKERS 10
+#endif
+#define CHORDIS_RELEASE_RETRY_SLOTS CONFIG_ZMK_CHORDIS_MAX_TRACKERS
+
 struct chordis_release_retry_slot {
     bool pending;
     bool retrying;
@@ -28,7 +32,7 @@ struct chordis_release_retry_slot {
     struct zmk_behavior_binding_event event;
 };
 
-static struct chordis_release_retry_slot retry_slots[ZMK_KEYMAP_LEN];
+static struct chordis_release_retry_slot retry_slots[CHORDIS_RELEASE_RETRY_SLOTS];
 static struct k_work_delayable retry_work;
 static bool retry_work_initialized;
 K_MUTEX_DEFINE(retry_mutex);
@@ -43,7 +47,7 @@ static void ensure_retry_work_initialized_locked(void) {
 }
 
 static bool any_pending_locked(void) {
-    for (int i = 0; i < ZMK_KEYMAP_LEN; i++) {
+    for (int i = 0; i < CHORDIS_RELEASE_RETRY_SLOTS; i++) {
         if (retry_slots[i].pending) {
             return true;
         }
@@ -54,7 +58,7 @@ static bool any_pending_locked(void) {
 static void retry_handler(struct k_work *work) {
     (void)work;
 
-    for (int i = 0; i < ZMK_KEYMAP_LEN; i++) {
+    for (int i = 0; i < CHORDIS_RELEASE_RETRY_SLOTS; i++) {
         struct zmk_behavior_binding binding;
         struct zmk_behavior_binding_event event;
 
@@ -102,20 +106,21 @@ int chordis_binding_release_or_defer(
     if (ret >= 0) {
         return ret;
     }
-    if (event.position >= ZMK_KEYMAP_LEN) {
-        LOG_ERR("cannot defer binding release outside keymap: pos=%d err=%d",
-                event.position, ret);
-        return ret;
-    }
 
     k_mutex_lock(&retry_mutex, K_FOREVER);
     ensure_retry_work_initialized_locked();
-    struct chordis_release_retry_slot *slot = &retry_slots[event.position];
-    if (slot->pending) {
-        LOG_ERR("binding release retry slot already occupied: pos=%d",
-                event.position);
+    struct chordis_release_retry_slot *slot = NULL;
+    for (int i = 0; i < CHORDIS_RELEASE_RETRY_SLOTS; i++) {
+        if (!retry_slots[i].pending && !retry_slots[i].retrying) {
+            slot = &retry_slots[i];
+            break;
+        }
+    }
+    if (slot == NULL) {
+        LOG_ERR("binding release retry table full: pos=%d err=%d",
+                event.position, ret);
         k_mutex_unlock(&retry_mutex);
-        return -EBUSY;
+        return -ENOSPC;
     }
     slot->pending = true;
     slot->retrying = false;

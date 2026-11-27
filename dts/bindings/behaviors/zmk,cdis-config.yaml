@@ -101,6 +101,8 @@ properties:
     type: int
     description: |
       Target non-default Chord Input layer index controlled by optional Host
-      IME Sync (CONFIG_ZMK_CHORDIS_HOST_SYNC). Required when host IME sync is
-      enabled; must be greater than 0 (non-default) and within the keymap
-      layer count.
+      IME Sync (CONFIG_ZMK_CHORDIS_HOST_SYNC). Required when both
+      CONFIG_ZMK_CHORDIS_HOST_SYNC and CONFIG_ZMK_BEHAVIOR_CHORDIS are enabled;
+      optional for standalone normal-layout builds (CONFIG_ZMK_BEHAVIOR_CHORDIS=n).
+      When specified, must be greater than 0 (non-default) and within the
+      keymap layer count.

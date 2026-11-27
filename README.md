@@ -58,6 +58,13 @@ manifest:
     keymap {
         compatible = "zmk,keymap";
 
+        base_layer {
+            bindings = <
+                /* 実機の通常 bindings */
+                &cdis_on LAYER_NAGINATA
+            >;
+        };
+
         naginata_layer {
             bindings = <
                 CDIS_NAGINATA_LT  CDIS_NAGINATA_RT

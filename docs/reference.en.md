@@ -128,7 +128,9 @@ Override `bindings` to select another tap behavior:
 ```
 
 The thumb node's `side` is `"left"`, `"right"`, `"shift2"`, or `"shift3"`.
-`bindings` selects the behavior invoked for a standalone tap.
+`bindings` selects the behavior invoked for a standalone tap. In the Naginata
+preset, both `&cdis_thumb_l` and `&cdis_thumb_r` use `side = "left"` (`shift 0`)
+so either thumb acts as the center shift.
 
 ## Built-In Hold-Tap
 
@@ -185,6 +187,12 @@ Place `&cdis_lctrl` in the keymap. A naked `&kp LCTRL` on the chord-input
 layer is outside the supported configuration.
 The generated node's `bindings` property selects the inner binding invoked
 when passthrough is inactive.
+
+Once any modifier or passthrough state is active, other `ZMK_NC_PASSTHROUGH`
+keys also fall through to the default layer at the same position. Stacking two
+modifiers placed at chord-input-layer-only positions is therefore not supported
+(stacking works when the same modifiers occupy those positions on the default
+layer).
 
 ### Passthrough word
 
@@ -243,7 +251,9 @@ providers directly.
         (MOD_LALT|MOD_RALT) X
     >;
 
-    /* Required only when CONFIG_ZMK_CHORDIS_HOST_SYNC=y */
+    /* Required when both CONFIG_ZMK_CHORDIS_HOST_SYNC=y and
+     * CONFIG_ZMK_BEHAVIOR_CHORDIS=y; optional for standalone normal-layout
+     * builds (CONFIG_ZMK_BEHAVIOR_CHORDIS=n). */
     chord-input-layer = <1>;
 };
 ```

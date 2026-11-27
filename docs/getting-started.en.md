@@ -19,8 +19,8 @@ Japanese version: [getting-started.md](getting-started.md)
 #define LAYER_FN 3
 ```
 
-The chord-input layer must remain below temporary higher layers. See “Layer
-configuration” in the [Chordis Input Specification](chordis-spec.md).
+The chord-input layer must remain below temporary higher layers. See “3.1 General
+layout rules” and “7. Layer and IME” in the [Chordis Input Specification](chordis-spec.md).
 
 ## Naginata Preset
 

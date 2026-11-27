@@ -45,7 +45,7 @@
 | **D-3** | `&cdis_on`/`&cdis_off` と同期モデル | **S2（片方向プロトコル＋ローカル即切替＋ホスト通知に素直に従う）**。超低遅延が必要な強制英数ホットキー（Emacs `C-x`/`M-x` やランチャー起動等）は `auto-off-keys` と役割分担 |
 | **D-4** | `&cdis_pt_word` 協調 | `pt_word` active 中はホスト `IME 0` でレイヤーを閉じない。`&cdis_off` / `auto-off` / ホスト切替時は `LANG1` を送らずサイレント解除 |
 | **D-5** | 修飾キー / hold-tap・`auto-off` | 押下中のホスト `IME 0` は全解放まで遅延解除（`LANG2` 非送信、保留かな・未使用親指 tap は破棄、遅延中の `IME 1` でキャンセル）。ホスト `IME 1` は即時適用。`auto-off-keys` は独立維持 |
-| **D-6** | 複数ホスト（USB / BLE 切替） | ホスト別スロット記憶（`{ helper_known, ime_on }`）を持ち、`zmk_endpoint_changed` 時に記憶値を 0 ms で反映。未導入ホストへ切替時は **OFF リセット** |
+| **D-6** | 複数ホスト（USB / BLE 切替） | ホスト別スロット記憶（`{ helper_known, ime_on, suppress_layer }`）を持ち、`zmk_endpoint_changed` 時に記憶値を 0 ms で反映。未導入ホストへ切替時は **OFF リセット** |
 | **D-7** | プロトコル・複数キーボード | **8 byte 固定バイナリ・片方向（1 req = 1 resp）**（Usage Page `0xFF9C` / Usage `0x01` / Report ID なし）。ホスト側は全 HID インターフェース単位で独立セッション管理 |
 | **D-8** | macOS IME 判定ルール | Apple 標準日本語 IM を一次検証対象とし、汎用プロパティ判定（全角英数・`isASCIICapable`・JIS かな除外、`ja` かな系 ON）＋設定による ID 単位オーバーライド＋アプリ切替／スリープ復帰／画面ロック解除時の再同期 |
 | **D-9** | ホストヘルパー形態・言語 | **Rust によるマルチ OS 共通基盤**、**メニューバー／タスクトレイ常駐アプリ**、ローカルビルド前提（非サンドボックス） |
@@ -148,7 +148,7 @@ flowchart LR
 
 #### 送受信ルール
 
-- **完全 1 req = 1 resp**: `QUERY` / `IME` / `BYE` の全コマンドに対してキーボードは 1 件の `ACK`（または `ERR`）を返す（`pt_word` 中に `IME 0` のレイヤー解除を無視したときも必ず `ACK` を返す。アプリ終了時の `BYE` はホストが `ACK` を待たず閉じてよい）。キーボードからの自発送信は行わない。
+- **完全 1 req = 1 resp**: `QUERY` / `IME` / `BYE` の全コマンドに対してキーボードは 1 件の `ACK`（または `ERR`）を返す（`pt_word` 中に `IME 0` のレイヤー解除を無視したときも必ず `ACK` を返す。アプリ終了時の `BYE` はホストが `ACK` を待たず閉じてよい）。キーボードからの自発送信は行わない。将来の後方互換拡張のため、送信側は予約ビット・予約バイト（byte 5 bit1–7、byte 6–7、`QUERY`/`BYE` の byte 4–5）に `0` を設定し、受信側は未知の予約ビット・予約バイトを無視する。
 - **ハンドシェイク・`helper_known` 遷移・初回リトライ**:
   - `QUERY` は副作用なしの純粋な状態照会とし、`helper_known` を変更しない。有効な **`IME` コマンドを受信した時点で `helper_known = true` かつ `{ ime_on, suppress_layer }` 有効** とする（`helper_known == true` なら常にホスト由来の有効値である不変条件を保つ）。
   - ホスト接続時は `QUERY` → `ACK`（`"CS"` + ver `1`）で対象キーボードを検証し、直ちに現在の実測 IME と `flags` を `IME(actual, flags)` で送る（1 往復で `ime_on` と `suppress_layer` をアトミックに確定）。BLE 接続直後は CCCD（Notify 購読）完了前に初回 `QUERY` が失敗し得るため、応答がないデバイスを即座に永久除外せず数秒おいてリトライする。
@@ -168,7 +168,7 @@ flowchart LR
 
 #### 1. 対象レイヤー・通常配列単体利用・状態公開・`LANG1` / `LANG2` 非送信原則
 
-- `CONFIG_ZMK_BEHAVIOR_CHORDIS=y`（Chordis 文字キー使用構成）で `CONFIG_ZMK_CHORDIS_HOST_SYNC=y` を有効にする場合、`&cdis_config` に単一の同期対象レイヤー（例: `chord-input-layer = <1>;`）を定義することが必須であり、未指定または `<= 0`・レイヤー数超過の場合は **ビルドエラー** にする（[chordis-spec.md §3.9](chordis-spec.md#L633) の原則に準拠）。
+- `CONFIG_ZMK_BEHAVIOR_CHORDIS=y`（Chordis 文字キー使用構成）で `CONFIG_ZMK_CHORDIS_HOST_SYNC=y` を有効にする場合、`&cdis_config` に単一の同期対象レイヤー（例: `chord-input-layer = <1>;`）を定義することが必須であり、未指定または `<= 0`・レイヤー数超過の場合は **ビルドエラー** にする（[chordis-spec.md 解説 §3（9）](chordis-spec.md#L633) の原則に準拠）。
 - `CONFIG_ZMK_BEHAVIOR_CHORDIS=n`（通常配列のみ・Chordis 未使用構成）でも `CONFIG_ZMK_CHORDIS_HOST_SYNC=y` を単体で有効化できる。この場合 `chord-input-layer` は省略可能（未指定時はレイヤー切替を行わず、真の `ime_on` 同期・`auto-off-keys`・ZMK イベント通知のみ機能する）。
 - ホスト同期由来の ON/OFF および `suppress_layer` 切替では **`ime-keycode`（`LANG1`/`LANG2`）を絶対に送り返さない**。
 - アクティブホストの真の IME 状態とレイヤー抑止状態は `chordis_host_sync_is_ime_on()` / `chordis_host_sync_is_layer_suppressed()` および ZMK イベント `zmk_chordis_ime_state_changed`（`<zmk-chordis/events/ime_state_changed.h>`）として公開し、LED・OLED 等の他モジュールから購読できるようにする。
@@ -176,7 +176,7 @@ flowchart LR
 
 #### 2. ローカル切替（`&cdis_on` / `&cdis_off`）とホスト通知の関係
 
-- `&cdis_on` / `&cdis_off` 押下時は、待機中の `pending_off`（`HOST_SYNC` / `AUTO_OFF` 問わず）をクリアし、即座にレイヤー切替 + `LANG1`/`LANG2` を送信する（体感遅延 0 ms）。アクティブホストが `helper_known == true` なら `slot[active].ime_on` も新しい論理状態へ更新する。
+- `&cdis_on` / `&cdis_off` 押下時は、待機中の `pending_off`（`HOST_SYNC` / `AUTO_OFF` 問わず）をクリアし、即座にレイヤー切替 + `LANG1`/`LANG2` を送信する（体感遅延 0 ms）。ただしアクティブホストが `suppress_layer == true` の間、`&cdis_on` は対象レイヤーを有効化せず論理 `ime_on` 更新と `LANG1` 送信のみを行う。アクティブホストが `helper_known == true` なら `slot[active].ime_on` も新しい論理状態へ更新する。
 - アクティブホストから `IME 0` / `IME 1` を受信したら、キーボードは特別な抑止ウィンドウを設けず **素直にホストの状態へ追従** する（通常の `&cdis_on`/`&cdis_off` 単発時は直後に同方向の `IME` が届くため冪等）。
 - **macOS 標準日本語 IM の未確定中操作（実機確認済み）**:
   - 未確定中に `LANG2` 1 回押しすると変換前状態を維持したまま OS 入力ソースが英字へ切り替わり、`LANG1` 1 回押しでひらがなへ戻るためホスト同期と完全整合する。
@@ -203,13 +203,13 @@ flowchart LR
 
 #### 5. 複数ホスト（エンドポイント切替）の状態管理
 
-- スロットごと（`USB`, `BLE_0` .. `BLE_{N-1}`）に `{ helper_known, ime_on }` を記憶する（`helper_known` は有効な `IME` コマンド受信で `true` となり、`QUERY` のみでは変化しない）。`sender == 0xFF`（BLE プロファイル未特定）の `IME` / `BYE` はどのスロット・レイヤーも変更せず `ACK`（`me=0, sender=0xFF`）のみ返す。
+- スロットごと（`USB`, `BLE_0` .. `BLE_{N-1}`）に `{ helper_known, ime_on, suppress_layer }` を記憶する（`helper_known` は有効な `IME` コマンド受信で `true` となり、`QUERY` のみでは変化しない）。`sender == 0xFF`（BLE プロファイル未特定）の `IME` / `BYE` はどのスロット・レイヤーも変更せず `ACK`（`me=0, sender=0xFF`）のみ返す。
 - 非アクティブホストからの `IME` 通知は該当スロットの記憶更新のみ行い、現在のレイヤーは変えない。
 - `zmk_endpoint_changed` 検知時：
   1. 待機中の `pending_off` をクリアし、`pt_word` が active ならサイレント解除する。
-  2. 切替先が `helper_known == true` なら、記憶していた `ime_on` を 0 ms で反映する（OFF の場合は修飾キー押下中なら遅延解除、保留かな・親指 tap は破棄、`LANG1`/`LANG2` 非送信）。
-  3. 切替先が `helper_known == false`（未導入ホスト）なら、意図せずかな入力にならないよう **OFF リセット**（保留かな・未使用親指 tap は破棄、`LANG2` 非送信、修飾キー押下中は遅延解除）する。
-- **切断時のクリア**: `zmk_usb_conn_state_changed` で `ZMK_USB_CONN_HID` 以外（ケーブル抜去・充電専用等）になったとき、BLE 切断時、および `BYE` 受信時は、該当スロットの `helper_known = false` に戻す。
+  2. 切替先が `helper_known == true` なら、記憶していた `{ ime_on, suppress_layer }` を 0 ms で反映する（`ime_on && !suppress_layer` なら対象レイヤーを有効化し、それ以外は OFF にする。OFF の場合は修飾キー押下中なら遅延解除、保留かな・親指 tap は破棄、`LANG1`/`LANG2` 非送信）。
+  3. 切替先が `helper_known == false`（未導入ホスト）なら、意図せずかな入力にならないよう **OFF リセット**（`ime_on = false`, `suppress_layer = false`、保留かな・未使用親指 tap は破棄、`LANG2` 非送信、修飾キー押下中は遅延解除）する。
+- **切断時のクリア**: `zmk_usb_conn_state_changed` で `ZMK_USB_CONN_HID` 以外（ケーブル抜去・充電専用等）になったとき、BLE 切断時、および `BYE` 受信時は、該当スロットの `helper_known` / `ime_on` / `suppress_layer` をすべて `false` に戻す。
 
 ### 3.5 ホスト側ヘルパー設計（`chordis-bridge`・Rust マルチ OS 共通基盤）
 

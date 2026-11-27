@@ -3959,6 +3959,67 @@ static void test_host_sync_auto_off_deactivates_layer_activated_before_release(v
     TEST_END();
 }
 
+static void test_potential_chain_index_both_directions(void) {
+    TEST_BEGIN("P-1: indexed potential-chain holds both (yu+daku) and (daku+yu) for 3rd key");
+    uint32_t he_yu[CHORDIS_KANA_SLOTS] = {
+        KANA_HE, KANA_YU, KANA_NONE, KANA_NONE, KANA_NONE
+    };
+    uint32_t daku[CHORDIS_KANA_SLOTS] = {
+        KANA_KA, KANA_MA, KANA_NONE, KANA_DAKUTEN, KANA_NONE
+    };
+    uint32_t hi[CHORDIS_KANA_SLOTS] = {
+        KANA_HI, KANA_NONE, KANA_NONE, KANA_NONE, KANA_NONE
+    };
+
+    /* Forward order: he_yu + daku (potential chain) + hi -> byu */
+    press_kana(he_yu, 10, 0);
+    press_kana(daku, 11, 10);
+    CHECK(mock_event_count == 0, "yu+daku must stay pending for potential chain");
+    press_kana(hi, 12, 20);
+    expect_romaji("byu");
+    release_char(10, 40);
+    release_char(11, 45);
+    release_char(12, 50);
+
+    /* Reverse order: daku + he_yu (potential chain) + hi -> byu */
+    mock_reset();
+    press_kana(daku, 11, 100);
+    press_kana(he_yu, 10, 110);
+    CHECK(mock_event_count == 0, "daku+yu must stay pending for potential chain");
+    press_kana(hi, 12, 120);
+    expect_romaji("byu");
+    release_char(11, 140);
+    release_char(10, 145);
+    release_char(12, 150);
+    TEST_END();
+}
+
+static void test_release_retry_supports_duplicate_position_slots(void) {
+    TEST_BEGIN("P-2: release retry table retains multiple failures at same position");
+    struct zmk_behavior_binding b1 = { .behavior_dev = "b1", .param1 = 0x111 };
+    struct zmk_behavior_binding b2 = { .behavior_dev = "b2", .param1 = 0x222 };
+    struct zmk_behavior_binding_event ev1 = { .position = 7, .timestamp = 10 };
+    struct zmk_behavior_binding_event ev2 = { .position = 7, .timestamp = 12 };
+
+    mock_binding_release_error = -EAGAIN;
+    int r1 = chordis_binding_release_or_defer(&b1, ev1);
+    int r2 = chordis_binding_release_or_defer(&b2, ev2);
+    CHECK(r1 == -EAGAIN && r2 == -EAGAIN,
+          "both failures at same position should be deferred (got %d, %d)", r1, r2);
+    CHECK(chordis_binding_release_pending(), "retry should be pending");
+
+    mock_binding_release_error = 0;
+    mock_advance_time(25);
+    CHECK(!chordis_binding_release_pending(), "all deferred releases should complete");
+    CHECK(mock_event_count == 2 &&
+              mock_event_log[0].kind == MOCK_EVT_BINDING_RELEASE &&
+              mock_event_log[0].value == 0x111 &&
+              mock_event_log[1].kind == MOCK_EVT_BINDING_RELEASE &&
+              mock_event_log[1].value == 0x222,
+          "both deferred bindings at pos 7 must be released");
+    TEST_END();
+}
+
 int main(int argc, char **argv) {
     if (argc > 1 && strcmp(argv[1], "-v") == 0) {
         mock_verbose = 1;
@@ -4132,6 +4193,8 @@ int main(int argc, char **argv) {
     test_combo_timeout_shorter_than_timeout_ms_commits_standalone();
     test_host_sync_rejects_oversized_packet();
     test_host_sync_auto_off_deactivates_layer_activated_before_release();
+    test_potential_chain_index_both_directions();
+    test_release_retry_supports_duplicate_position_slots();
 
     fprintf(stderr, "\n%d run, %d failed\n", tests_run, tests_failed);
     return tests_failed == 0 ? 0 : 1;
