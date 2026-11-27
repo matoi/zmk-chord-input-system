@@ -4379,6 +4379,76 @@ static void test_combo_crossing_rollover_and_max_gap(void) {
     TEST_END();
 }
 
+static void test_chain_failure_fallback_and_d1_d2_partition(void) {
+    TEST_BEGIN("S-2.5: 3-key chain failure rescues (t2, t3) and applies d1/d2 partition");
+    chordis_register_char_combo(KANA_DAKUTEN, KANA_KO, KANA_GO);
+    chordis_register_char_combo(KANA_YU, KANA_RI, KANA_RYU);
+
+    uint32_t he_yu[CHORDIS_KANA_SLOTS] = {
+        KANA_HE, KANA_YU, KANA_NONE, KANA_NONE, KANA_NONE
+    };
+    uint32_t daku[CHORDIS_KANA_SLOTS] = {
+        KANA_KA, KANA_MA, KANA_NONE, KANA_DAKUTEN, KANA_NONE
+    };
+
+    /* Case A: (he_yu, daku) buffered only for potential chain (HI+YU+DAKUTEN=BYU).
+     * 3rd key KO fails 3-key chain, commits t1 ("he"), and rescues daku+KO -> "go"! */
+    press_kana(he_yu, 10, 0);
+    press_kana(daku, 11, 20);
+    press_char(KANA_KO, 12, 40);
+    release_char(12, 60);
+    release_char(11, 70);
+    release_char(10, 80);
+    expect_romaji("hego");
+
+    /* Case A with HT t2 and no (t2, t3) combo: t1 commits ("he"), t2 HT stays alive
+     * instead of being prematurely flushed! */
+    mock_reset();
+    press_kana(he_yu, 10, 100);
+    press_kana_ht(daku, 11, 120, &hold_lshft_200);
+    press_char(KANA_NO, 12, 140);
+    expect_romaji("he");
+    release_char(12, 150);
+    release_char(10, 160);
+    mock_advance_time(320); /* daku HT promotes to HOLD after tapping_term (120+200) */
+    CHECK(chordis_is_hold_active(), "t2 HT must remain alive after potential-chain fallback");
+    release_char(11, 350);
+
+    /* Case C (d1 <= d2): HI(0) -> YU(10) -> RI(40) (d1=10 <= d2=30) -> HYU + RI */
+    mock_reset();
+    press_char(KANA_HI, 10, 500);
+    press_char(KANA_YU, 11, 510);
+    press_char(KANA_RI, 12, 540);
+    expect_romaji("hyu");
+    release_char(12, 560);
+    release_char(11, 570);
+    release_char(10, 580);
+    expect_romaji("hyuri");
+
+    /* Case C (d1 == d2): tie prefers earlier pair (HI+YU -> HYU, then RI) */
+    mock_reset();
+    press_char(KANA_HI, 10, 700);
+    press_char(KANA_YU, 11, 720);
+    press_char(KANA_RI, 12, 740);
+    expect_romaji("hyu");
+    release_char(12, 760);
+    release_char(11, 770);
+    release_char(10, 780);
+    expect_romaji("hyuri");
+
+    /* Case C (d1 > d2): HI(0) -> YU(40) -> RI(50) (d1=40 > d2=10) -> HI + RYU */
+    mock_reset();
+    press_char(KANA_HI, 10, 900);
+    press_char(KANA_YU, 11, 940);
+    press_char(KANA_RI, 12, 950);
+    expect_romaji("hi");
+    release_char(12, 970);
+    release_char(11, 980);
+    release_char(10, 990);
+    expect_romaji("hiryu");
+    TEST_END();
+}
+
 int main(int argc, char **argv) {
     if (argc > 1 && strcmp(argv[1], "-v") == 0) {
         mock_verbose = 1;
@@ -4563,6 +4633,7 @@ int main(int argc, char **argv) {
     test_shifted_combo_prefers_both_shifted_faces();
     test_combo_match_modes();
     test_combo_crossing_rollover_and_max_gap();
+    test_chain_failure_fallback_and_d1_d2_partition();
 
     fprintf(stderr, "\n%d run, %d failed\n", tests_run, tests_failed);
     return tests_failed == 0 ? 0 : 1;

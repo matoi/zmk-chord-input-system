@@ -272,6 +272,16 @@ ChordisはOSのIMEがこれらをかなへ変換することを前提とする�
 
 直接comboがなくても、3キー目でchain comboが成立し得る2キーは保留する。
 
+`(t1, t2)` が `combo_pending` の状態で 3 キー目 `t3` が到着し、3 キー chain combo
+が不成立だった場合、`(t1, t2)` の直接コンボ（`direct12`）と、`(t2, t3)` の直接コンボ
+（`t2` が解放待ちでなくコンボ窓内であれば `direct23`）の両方を確認し、次で解決する。
+
+- **`direct12 == NONE`（potential chain のみで保留していた場合）**: `t1` を単独面で確定・解放し、`combo_pending` を解除したうえで、`t3` を通常の 2 キー到着として再評価する（`t2 + t3` が直接コンボや potential chain なら新しい `combo_pending` へ入り、`t2` が未確定 hold-tap なら保持される）。ただし `t2` が既に解放済み（hold-commit 待ち）なら `t1`・`t2` をともに単独確定して `t3` を `CHAR_WAIT` へ入れる。
+- **`direct12 != NONE` かつ `direct23 == NONE`（または `t2` が解放済み）**: `direct12` を確定出力して `t1`・`t2` を解放し、`t3` を `CHAR_WAIT` へ入れる。
+- **`direct12 != NONE` かつ `direct23 != NONE`**: 5.3 と同様に押下間隔 `d1 = t2押下時刻 - t1押下時刻` と `d2 = t3押下時刻 - t2押下時刻` を比較する。
+  - `d1 <= d2`: `direct12` を確定出力して `t1`・`t2` を解放し、`t3` を `CHAR_WAIT` へ入れる。
+  - `d1 > d2`: `t1` を単独面で確定・解放し、`(t2, t3)` を新しい `combo_pending` とする。
+
 > **NICOLAとの差分:** NICOLAの文字選択は単独、左親指、右親指の3面である。
 > Chordisは最大5面、文字同士のcombo、chain comboおよび生keycodeを追加する。
 

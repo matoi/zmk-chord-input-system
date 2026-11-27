@@ -2569,11 +2569,54 @@ static void chordis_on_char_pressed_locked(const uint32_t kana[CHORDIS_KANA_SLOT
                     sm.state = CHORDIS_CHAR_WAIT;
                     start_char_timeout();
                 }
+                break;
+            }
+
+            /* No 3-key chain — check both (t1, t2) and (t2, t3) (spec 4.6). */
+            uint32_t direct12 = lookup_any_combo(t1->kana, t2->kana);
+            bool t2_can_pair =
+                !t2->awaiting_hold_commit && t2->combo_eligible &&
+                event.timestamp < t2->combo_deadline &&
+                combo_gap_within_limit(t2->pressed_ts, event.timestamp);
+            uint32_t direct23 =
+                t2_can_pair ? lookup_any_combo(t2->kana, kana) : KANA_NONE;
+
+            if (direct12 == KANA_NONE && !t2->awaiting_hold_commit) {
+                /* Case A: (t1, t2) was held only for potential chain. Commit t1
+                 * standalone and fall through to normal 2-key matching so t2
+                 * can pair with t3 (or remain intact if HT). */
+                LOG_DBG("potential chain failed: commit t1 pos=%d, re-evaluate t2+t3",
+                        t1->position);
+                tracker_resolve_as_tap(t1);
+                output_kana(t1->kana[0], t1->pressed_ts);
+                tracker_free(t1);
+                combo_pending_clear();
+            } else if (direct12 != KANA_NONE && direct23 != KANA_NONE &&
+                       (t2->pressed_ts - t1->pressed_ts) >
+                           (event.timestamp - t2->pressed_ts)) {
+                /* Case C (d1 > d2): t1 was an earlier rollover; commit t1
+                 * standalone and form combo_pending(t2, t3). */
+                LOG_DBG("3-key combo conflict d1>d2: commit t1 pos=%d, pair t2+t3",
+                        t1->position);
+                tracker_resolve_as_tap(t1);
+                output_kana(t1->kana[0], t1->pressed_ts);
+                tracker_free(t1);
+                combo_pending_clear();
+                struct key_tracker *added = tracker_alloc_for_key_or_recover(
+                    kana, event, hold, blocked_by_prior_plain);
+                if (added == NULL) {
+                    return;
+                }
+                if (t2->in_use && t2 != added) {
+                    combo_pending_set(t2, added);
+                }
+                start_char_timeout();
+                break;
             } else {
-                /* No chain — flush buffered chars, buffer new char */
-                uint32_t result = lookup_any_combo(t1->kana, t2->kana);
-                if (result != KANA_NONE) {
-                    output_kana(result, t1->pressed_ts);
+                /* Case B (or Case C with d1 <= d2, or released t2): resolve
+                 * (t1, t2) and buffer t3 in CHAR_WAIT. */
+                if (direct12 != KANA_NONE) {
+                    output_kana(direct12, t1->pressed_ts);
                 } else {
                     output_kana(t1->kana[0], t1->pressed_ts);
                     output_kana(t2->kana[0], t2->pressed_ts);
@@ -2586,8 +2629,8 @@ static void chordis_on_char_pressed_locked(const uint32_t kana[CHORDIS_KANA_SLOT
                     return;
                 }
                 start_char_timeout();
+                break;
             }
-            break;
         }
 
         uint32_t combo_result = KANA_NONE;
