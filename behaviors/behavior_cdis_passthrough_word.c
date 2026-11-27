@@ -23,6 +23,8 @@
 
 #define DT_DRV_COMPAT zmk_behavior_chord_input_passthrough_word
 
+#include <errno.h>
+
 #include <zephyr/device.h>
 #include <drivers/behavior.h>
 #include <zephyr/logging/log.h>
@@ -39,6 +41,7 @@
 #include <zmk-chordis/chordis_engine.h>
 #include <zmk-chordis/passthrough_state.h>
 #include <zmk-chordis/passthrough_word_defaults.h>
+#include <zmk-chordis/release_retry.h>
 
 LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 
@@ -111,12 +114,52 @@ static bool pt_word_is_mod(uint16_t usage_page, uint32_t keycode) {
             keycode <= HID_USAGE_KEY_KEYBOARD_RIGHT_GUI);
 }
 
+static bool mod_pair_satisfied(zmk_mod_flags_t required, zmk_mod_flags_t actual,
+                               zmk_mod_flags_t pair_mask) {
+    if ((required & pair_mask) == 0) {
+        return true;
+    }
+    return (actual & pair_mask) != 0;
+}
+
+static bool key_list_modifiers_match(zmk_mod_flags_t required,
+                                     zmk_mod_flags_t actual,
+                                     bool strict_modifiers) {
+    /* Treat left/right variants of the same modifier symmetrically so keys
+     * such as UNDERSCORE (encoded as LS(MINUS)) match right-Shift + MINUS. */
+    if (!mod_pair_satisfied(required, actual, MOD_LSFT | MOD_RSFT) ||
+        !mod_pair_satisfied(required, actual, MOD_LCTL | MOD_RCTL) ||
+        !mod_pair_satisfied(required, actual, MOD_LALT | MOD_RALT) ||
+        !mod_pair_satisfied(required, actual, MOD_LGUI | MOD_RGUI)) {
+        return false;
+    }
+    if (strict_modifiers) {
+        /* Reject unrequested non-Shift modifiers (e.g. Ctrl+- / Cmd+-) even
+         * when the continue-list entry itself specifies no modifiers. */
+        if ((required & (MOD_LCTL | MOD_RCTL)) == 0 &&
+            (actual & (MOD_LCTL | MOD_RCTL)) != 0) {
+            return false;
+        }
+        if ((required & (MOD_LALT | MOD_RALT)) == 0 &&
+            (actual & (MOD_LALT | MOD_RALT)) != 0) {
+            return false;
+        }
+        if ((required & (MOD_LGUI | MOD_RGUI)) == 0 &&
+            (actual & (MOD_LGUI | MOD_RGUI)) != 0) {
+            return false;
+        }
+    }
+    return true;
+}
+
 static bool key_list_contains(const struct key_list *list, uint16_t usage_page,
-                              uint32_t usage_id, zmk_mod_flags_t modifiers) {
+                              uint32_t usage_id, zmk_mod_flags_t modifiers,
+                              bool strict_modifiers) {
     for (int i = 0; i < list->size; i++) {
         const struct zmk_key_param *key = &list->keys[i];
         if (key->page == usage_page && key->id == usage_id &&
-            (key->modifiers & modifiers) == key->modifiers) {
+            key_list_modifiers_match(key->modifiers, modifiers,
+                                     strict_modifiers)) {
             return true;
         }
     }
@@ -140,7 +183,8 @@ static bool pt_word_should_continue(const struct behavior_cdis_pt_word_config *c
         }
     }
 
-    return key_list_contains(cfg->continue_keys, ev->usage_page, ev->keycode, modifiers);
+    return key_list_contains(cfg->continue_keys, ev->usage_page, ev->keycode,
+                             modifiers, cfg->strict_modifiers);
 }
 
 static void deactivate_state_only(struct behavior_cdis_pt_word_data *data) {
@@ -229,6 +273,10 @@ static int pt_word_binding_pressed(struct zmk_behavior_binding *binding,
         (struct behavior_cdis_pt_word_data *)dev->data;
 
     if (data->active) {
+        if (chordis_binding_release_pending()) {
+            LOG_ERR("passthrough-word: deactivation suppressed while binding release is pending");
+            return -EAGAIN;
+        }
         deactivate(data, cfg, event.timestamp);
     } else {
         /* Changing the IME and passthrough state is an external-binding

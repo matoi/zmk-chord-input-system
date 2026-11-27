@@ -77,6 +77,23 @@ IME 切替・modifier・passthrough の activation 順序は動作仕様に従�
 default-layer binding を直接 invoke する。release は press 時に選んだ経路へ返し、
 途中で状態が変わっても press/release の相手を変えない。
 
+シフト／親指キー（`zmk,behavior-chord-input-thumb`）も文字キーと同じ条件
+（`chordis_should_passthrough()`）で default layer へ passthrough する。
+これは `Ctrl+Space` / `Cmd+Space` 等のショートカット、`&cdis_pt_word` や
+`&caps_word` 中の `Space` 遅延・文字順逆転の解消、および文字キー位置へ配置した
+`shift2`/`shift3`（グリッドシフト）のショートカット・英字入力を維持するための
+シンプルな統一設計である。検討時に確認したトレードオフとあり得る問題点は次のとおり。
+
+- **modifier 解放直前のロールオーバー**: `Ctrl+C` などの直後、modifier を離し切る前に
+  親指キーや文字キーを押すと、通常キーボードと同様に `Mod+Space` 等として
+  passthrough される。modifier との重なり時間に閾値を設けてロールオーバーを吸収する
+  案も検討したが、全ショートカットにバッファ遅延が乗るうえ、熟練者の素早い
+  ショートカット（10〜20 ms 程度の重なり）をかな／親指シフトへ誤判定する副作用が
+  大きいため採用しない。
+- **default layer の同位置 binding への依存**: passthrough 中は `&cdis_thumb_*` の
+  tap parameter ではなく default layer の同位置 binding を invoke する。default layer
+  側の親指位置が `&none` 等の特殊な keymap では passthrough 中に反応しなくなる。
+
 状態を内部に持つ外部 behavior は provider ABI、chordis が所有する behavior は
 `chordis_passthrough_state_acquire()` / `release()` を使って共有状態へ参加できる。
 activation 前に未確定入力を commit する責務は adapter/API 側にある。公開契約と
@@ -85,8 +102,9 @@ activation 前に未確定入力を commit する責務は adapter/API 側にあ
 ## Timer と並行性
 
 ZMK callback と delayable work が同じ状態へ触れるため、engine の更新は lock の下で
-行う。外部 behavior の invoke や HID 出力は、再入可能性と lock 順序の問題を避ける
-ため、必要な状態遷移を確定してから実行する。
+行う。複数 mutex を跨ぐ場合は `host_sync_mutex` → `chordis_engine_mutex` → `retry_mutex`
+の順序を守り、外部 behavior の invoke や HID 出力は再入可能性と lock 順序逆転を
+避けるため、状態遷移を確定して `chordis_engine_mutex` を解放してから実行する。
 
 timer は tracker の期限を再評価するための wake-up であり、timer callback の実行時刻
 そのものを判定時刻とはみなさない。期限を過ぎた複数候補は engine が決定的な順序で

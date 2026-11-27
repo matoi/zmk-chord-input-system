@@ -244,6 +244,16 @@ void chordis_notify_local_mode_change(bool active);
  * Arm a deferred AUTO_OFF on the given layer for host unit tests.
  */
 void chordis_engine_arm_auto_off_for_test(int layer, int64_t timestamp);
+
+/**
+ * Override combo-timeout-ms for host unit tests.
+ */
+void chordis_engine_set_combo_timeout_for_test(uint32_t combo_timeout_ms);
+
+/**
+ * Reset per-test release/quick-tap history and timing overrides.
+ */
+void chordis_engine_reset_test_state(void);
 #endif
 
 /* ── Character combo support ────────────────────────────────── */

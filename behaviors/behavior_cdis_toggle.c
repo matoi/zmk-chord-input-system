@@ -11,6 +11,8 @@
 
 #define DT_DRV_COMPAT zmk_behavior_chord_input_toggle
 
+#include <errno.h>
+
 #include <zephyr/device.h>
 #include <drivers/behavior.h>
 #include <zephyr/logging/log.h>
@@ -20,6 +22,7 @@
 #include <zmk/events/keycode_state_changed.h>
 #include <zmk-chordis/chordis_engine.h>
 #include <zmk-chordis/passthrough_state.h>
+#include <zmk-chordis/release_retry.h>
 
 LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 
@@ -44,14 +47,15 @@ static int cdis_toggle_binding_pressed(struct zmk_behavior_binding *binding,
     LOG_DBG("position %d action %s layer %d ime 0x%02x", event.position,
             cfg->action == NICOLA_TOGGLE_ON ? "on" : "off", layer, cfg->ime_keycode);
 
-    /* Clear any armed deferred mode-off before explicit toggle. */
-    chordis_clear_pending_off();
+    if (chordis_binding_release_pending()) {
+        LOG_ERR("toggle suppressed while binding release is pending: pos=%d",
+                event.position);
+        return -EAGAIN;
+    }
 
-    /* Flush state machine before turning off */
+    /* Flush state machine before turning off. Keep armed pending_off and
+     * pt_word state intact if flush fails so nothing is lost on retry. */
     if (cfg->action == NICOLA_TOGGLE_OFF) {
-        /* Silently clear &cdis_pt_word before flushing and emitting LANG2 so
-         * the keycode listener does not emit a spurious LANG1 restore. */
-        chordis_pt_word_deactivate_silent();
         int flush_ret = chordis_engine_flush(event.timestamp);
         if (flush_ret < 0) {
             LOG_ERR("mode-off flush failed: err=%d; keeping layer active",
@@ -59,6 +63,12 @@ static int cdis_toggle_binding_pressed(struct zmk_behavior_binding *binding,
             return flush_ret;
         }
     }
+
+    /* Clear any armed deferred mode-off and silently retire &cdis_pt_word
+     * before switching so the keycode listener does not emit a duplicate
+     * LANG1 on &cdis_on or a spurious LANG1 on &cdis_off. */
+    chordis_clear_pending_off();
+    chordis_pt_word_deactivate_silent();
 
     int ret;
     if (cfg->action == NICOLA_TOGGLE_ON) {
@@ -86,8 +96,10 @@ static int cdis_toggle_binding_pressed(struct zmk_behavior_binding *binding,
 
     /* Keep layer state and the host IME in sync if layer mutation fails. */
     if (ret >= 0) {
-        raise_zmk_keycode_state_changed_from_encoded(cfg->ime_keycode, true, event.timestamp);
-        raise_zmk_keycode_state_changed_from_encoded(cfg->ime_keycode, false, event.timestamp);
+        if (cfg->ime_keycode != 0) {
+            raise_zmk_keycode_state_changed_from_encoded(cfg->ime_keycode, true, event.timestamp);
+            raise_zmk_keycode_state_changed_from_encoded(cfg->ime_keycode, false, event.timestamp);
+        }
     } else {
         LOG_ERR("layer mutation failed: layer=%d ret=%d", layer, ret);
     }

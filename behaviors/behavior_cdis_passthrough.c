@@ -53,6 +53,7 @@ struct behavior_cdis_passthrough_config {
 
 /* Per-position state to track how press was handled */
 enum pt_mode {
+    PT_NONE = 0,   /* no press recorded for this position */
     PT_NORMAL,     /* invoked inner binding */
     PT_BASE,       /* invoked the default-layer binding */
     PT_SUPPRESSED, /* passthrough press failed; consume the matching release */
@@ -126,7 +127,7 @@ static int cdis_pt_binding_pressed(struct zmk_behavior_binding *binding,
         return ret;
     }
     pt_state[pos] = PT_NORMAL;
-    return ret;
+    return ZMK_BEHAVIOR_OPAQUE;
 }
 
 static int cdis_pt_binding_released(struct zmk_behavior_binding *binding,
@@ -137,6 +138,7 @@ static int cdis_pt_binding_released(struct zmk_behavior_binding *binding,
         return ZMK_BEHAVIOR_OPAQUE;
     }
     enum pt_mode mode = pt_state[pos];
+    pt_state[pos] = PT_NONE;
 
     if (mode == PT_BASE) {
         struct zmk_behavior_binding base = pt_base_binding[pos];
@@ -144,14 +146,12 @@ static int cdis_pt_binding_released(struct zmk_behavior_binding *binding,
         base_event.layer = zmk_keymap_layer_default();
         LOG_DBG("passthrough: releasing default-layer binding %s pos=%d",
                 base.behavior_dev, pos);
-        int ret = chordis_binding_release_or_defer(&base, base_event);
         pt_base_binding[pos].behavior_dev = NULL;
-        pt_state[pos] = PT_NORMAL;
+        int ret = chordis_binding_release_or_defer(&base, base_event);
         return ret < 0 ? ret : ZMK_BEHAVIOR_OPAQUE;
     }
 
-    if (mode == PT_SUPPRESSED) {
-        pt_state[pos] = PT_NORMAL;
+    if (mode == PT_NONE || mode == PT_SUPPRESSED) {
         return ZMK_BEHAVIOR_OPAQUE;
     }
 
@@ -162,7 +162,6 @@ static int cdis_pt_binding_released(struct zmk_behavior_binding *binding,
             cfg->binding.behavior_dev, pos);
 
     int ret = chordis_binding_release_or_defer(&cfg->binding, event);
-    pt_state[pos] = PT_NORMAL;
     return ret < 0 ? ret : ZMK_BEHAVIOR_OPAQUE;
 }
 

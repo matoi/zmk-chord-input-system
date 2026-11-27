@@ -10,12 +10,15 @@
 #include "mock_runtime.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <zephyr/kernel.h>
 #include <zmk/behavior.h>
 #include <zmk/hid.h>
 #include <zmk/keymap.h>
+
+extern struct k_mutex chordis_engine_mutex;
 
 /* ── Globals ──────────────────────────────────────────────── */
 
@@ -154,6 +157,12 @@ uint8_t zmk_hid_get_explicit_mods(void) {
 }
 
 int raise_zmk_keycode_state_changed_from_encoded(uint32_t encoded, bool pressed, int64_t timestamp) {
+    if (chordis_engine_mutex.lock_count != 0) {
+        fprintf(stderr,
+                "mock_runtime: keycode emitted while chordis_engine_mutex is held (lock_count=%d)\n",
+                chordis_engine_mutex.lock_count);
+        abort();
+    }
     capture_event(pressed ? MOCK_EVT_KEYCODE_PRESS : MOCK_EVT_KEYCODE_RELEASE,
                   encoded, timestamp);
     return 0;
@@ -163,6 +172,12 @@ int zmk_behavior_invoke_binding(const struct zmk_behavior_binding *binding,
                                 struct zmk_behavior_binding_event event,
                                 bool pressed) {
     (void)event;
+    if (chordis_engine_mutex.lock_count != 0) {
+        fprintf(stderr,
+                "mock_runtime: behavior invoked while chordis_engine_mutex is held (lock_count=%d)\n",
+                chordis_engine_mutex.lock_count);
+        abort();
+    }
     if (pressed && mock_binding_press_error < 0) {
         return mock_binding_press_error;
     }

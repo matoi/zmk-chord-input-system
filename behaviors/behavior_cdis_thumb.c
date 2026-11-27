@@ -21,6 +21,7 @@
 #include <zmk/keymap.h>
 #include <zmk/matrix.h>
 #include <zmk-chordis/chordis_engine.h>
+#include <zmk-chordis/passthrough_state.h>
 #include <zmk-chordis/release_retry.h>
 
 LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
@@ -44,13 +45,26 @@ struct behavior_cdis_thumb_config {
 static int cdis_thumb_binding_pressed(struct zmk_behavior_binding *binding,
                                         struct zmk_behavior_binding_event event) {
     uint32_t pos = event.position;
-    if (pos < ARRAY_SIZE(thumb_pt_state) &&
-        chordis_engine_complete_pending_off_if_ready(event.timestamp)) {
+    if (pos >= ARRAY_SIZE(thumb_pt_state)) {
+        LOG_ERR("position %u is outside the physical keymap", pos);
+        return ZMK_BEHAVIOR_OPAQUE;
+    }
+    if (chordis_binding_release_pending()) {
+        LOG_ERR("thumb press suppressed while binding release is pending: pos=%d", pos);
+        thumb_pt_state[pos] = THUMB_PT_SUPPRESSED;
+        return ZMK_BEHAVIOR_OPAQUE;
+    }
+
+    bool sync_off_completed =
+        chordis_engine_complete_pending_off_if_ready(event.timestamp);
+
+    if (sync_off_completed || chordis_should_passthrough()) {
         const struct zmk_behavior_binding *base =
             zmk_keymap_get_layer_binding_at_idx(zmk_keymap_layer_default(), pos);
         if (base == NULL || base->behavior_dev == NULL ||
             strcmp(base->behavior_dev, binding->behavior_dev) == 0) {
-            LOG_ERR("thumb fallback: missing or recursive default-layer binding at pos=%d", pos);
+            LOG_ERR("thumb passthrough: missing or recursive default-layer binding at pos=%d",
+                    pos);
             thumb_pt_state[pos] = THUMB_PT_SUPPRESSED;
             return ZMK_BEHAVIOR_OPAQUE;
         }
@@ -59,16 +73,14 @@ static int cdis_thumb_binding_pressed(struct zmk_behavior_binding *binding,
         base_event.layer = zmk_keymap_layer_default();
         int ret = zmk_behavior_invoke_binding(&thumb_pt_binding[pos], base_event, true);
         if (ret < 0) {
-            LOG_ERR("thumb fallback: default-layer press failed pos=%d err=%d", pos, ret);
+            LOG_ERR("thumb passthrough: default-layer press failed pos=%d err=%d", pos, ret);
             thumb_pt_state[pos] = THUMB_PT_SUPPRESSED;
             return ret;
         }
         thumb_pt_state[pos] = THUMB_PT_BASE;
         return ZMK_BEHAVIOR_OPAQUE;
     }
-    if (pos < ARRAY_SIZE(thumb_pt_state)) {
-        thumb_pt_state[pos] = THUMB_PT_NONE;
-    }
+    thumb_pt_state[pos] = THUMB_PT_NONE;
 
     const struct device *dev = zmk_behavior_get_binding(binding->behavior_dev);
     const struct behavior_cdis_thumb_config *cfg = dev->config;
@@ -90,8 +102,11 @@ static int cdis_thumb_binding_pressed(struct zmk_behavior_binding *binding,
 static int cdis_thumb_binding_released(struct zmk_behavior_binding *binding,
                                          struct zmk_behavior_binding_event event) {
     uint32_t pos = event.position;
-    if (pos < ARRAY_SIZE(thumb_pt_state) &&
-        thumb_pt_state[pos] != THUMB_PT_NONE) {
+    if (pos >= ARRAY_SIZE(thumb_pt_state)) {
+        LOG_ERR("position %u is outside the physical keymap", pos);
+        return ZMK_BEHAVIOR_OPAQUE;
+    }
+    if (thumb_pt_state[pos] != THUMB_PT_NONE) {
         enum thumb_pt_mode mode = thumb_pt_state[pos];
         thumb_pt_state[pos] = THUMB_PT_NONE;
         if (mode == THUMB_PT_BASE) {

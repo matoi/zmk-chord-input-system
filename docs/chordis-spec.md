@@ -822,8 +822,8 @@ tapする。同じ操作を繰り返してもON状態を維持する。
 
 ## 8. Modifier passthrough
 
-次のいずれかが成立すると、Chordis文字キーはかな処理ではなくdefault layerの同一
-positionをinvokeする。
+次のいずれかが成立すると、Chordis文字キーおよびシフト／親指キーはかな処理や
+シフト処理ではなくdefault layerの同一positionをinvokeする。
 
 - Ctrl、Shift、Alt、GUIのexplicit modifierが有効
 - Chordis内蔵holdが有効
@@ -832,6 +832,10 @@ positionをinvokeする。
 
 press時にdefault bindingをcopyし、releaseでも同じcopyを使う。pressが失敗した
 positionのreleaseはconsumeする。
+
+modifier押下中のpressは、modifierとの重なり時間による閾値判定を設けず即座に
+passthroughする。したがって、modifier解放直前のロールオーバーで文字キーまたは
+親指キーを押した場合もdefault layerへpassthroughされる。
 
 途中のnon-default layerは探索しない。
 
@@ -873,9 +877,10 @@ deactivation:
 
 複数instanceは排他的であり、新instanceへの切替時には途中でIMEかな復帰を送らない。
 
-`&cdis_off`、`auto-off`、または外部ホスト同期に伴うエンドポイント切替が発生したときに
+`&cdis_on`、`&cdis_off`、`auto-off`、または外部ホスト同期に伴うエンドポイント切替が発生したときに
 `&cdis_pt_word`がactiveであれば、IMEかな復帰keycodeを送らずにactive状態だけを
-サイレント解除する。また、active中に外部ホスト同期からOFF通知が届いても
+サイレント解除する（`&cdis_on`ではその後通常どおり`&cdis_on`自身のIME keycodeを送信する）。
+また、active中に外部ホスト同期からOFF通知が届いても
 Chord Input layerは閉じない。
 
 継続対象は英字、数字、modifierおよび`continue-list`とする。`strict-modifiers`が

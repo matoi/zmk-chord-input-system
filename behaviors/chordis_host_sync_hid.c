@@ -110,6 +110,7 @@ static atomic_t rejected_usb;
 #endif
 #if IS_ENABLED(CONFIG_ZMK_BLE)
 static atomic_t rejected_ble[CONFIG_BT_MAX_CONN];
+static atomic_t ble_disconnected_mask;
 #endif
 
 static void answer_requests(struct k_work *work);
@@ -123,9 +124,18 @@ static void accept_report(
     struct sync_request req = {0};
 #if IS_ENABLED(CONFIG_ZMK_BLE)
     req.conn = conn != NULL ? bt_conn_ref(conn) : NULL;
+    if (conn != NULL) {
+        int idx = zmk_ble_profile_index(bt_conn_get_dst(conn));
+        if (idx >= 0 && idx < CHORDIS_SYNC_MAX_BLE_PROFILES) {
+            /* Cancel any queued stale disconnect for this reconnected profile. */
+            atomic_and(&ble_disconnected_mask, ~BIT(idx));
+        }
+    }
 #endif
-    req.len = (uint32_t)MIN(len, sizeof(req.data));
-    memcpy(req.data, data, req.len);
+    /* Preserve the actual packet length so oversized reports are rejected by
+     * chordis_host_sync_handle_packet() rather than silently truncated. */
+    req.len = (uint32_t)len;
+    memcpy(req.data, data, MIN(len, sizeof(req.data)));
 
     if (k_msgq_put(&cdis_sync_requests, &req, K_NO_WAIT) != 0) {
         LOG_WRN("host-sync request rejected: queue full");
@@ -186,7 +196,10 @@ static void usb_reply(const uint8_t rsp[CHORDIS_HOST_SYNC_REPORT_SIZE]) {
     if (usb_dev == NULL) {
         return;
     }
-    k_sem_take(&usb_in_idle, K_MSEC(50));
+    if (k_sem_take(&usb_in_idle, K_MSEC(50)) != 0) {
+        LOG_WRN("host-sync usb reply timed out waiting for IN endpoint");
+        return;
+    }
     memcpy(report, rsp, sizeof(report));
 
     if (hid_int_ep_write(usb_dev, report, sizeof(report), NULL) != 0) {
@@ -196,6 +209,10 @@ static void usb_reply(const uint8_t rsp[CHORDIS_HOST_SYNC_REPORT_SIZE]) {
 
 static void usb_disconnect_work_handler(struct k_work *work) {
     (void)work;
+    if (zmk_usb_get_conn_state() == ZMK_USB_CONN_HID) {
+        /* USB already reconnected to HID before this work ran; keep state. */
+        return;
+    }
     chordis_host_sync_on_disconnect(chordis_sync_ep_usb());
 }
 static K_WORK_DEFINE(usb_disconnect_work, usb_disconnect_work_handler);
@@ -203,6 +220,9 @@ static K_WORK_DEFINE(usb_disconnect_work, usb_disconnect_work_handler);
 static int usb_conn_listener(const zmk_event_t *eh) {
     const struct zmk_usb_conn_state_changed *ev = as_zmk_usb_conn_state_changed(eh);
     if (ev != NULL && ev->conn_state != ZMK_USB_CONN_HID) {
+        /* Release any stuck IN semaphore from a transfer interrupted by unplug
+         * or suspend (k_sem max count is 1, so extra gives are safe). */
+        k_sem_give(&usb_in_idle);
         k_work_submit(&usb_disconnect_work);
     }
     return ZMK_EV_EVENT_BUBBLE;
@@ -309,8 +329,12 @@ static ssize_t write_ctrl_point(struct bt_conn *conn, const struct bt_gatt_attr 
     return len;
 }
 
-/* Attribute index of the Input Report value in cdis_sync_hog_svc below. */
-#define REPLY_ATTR_INDEX 5
+/* Attribute index of the Input Report value in cdis_sync_hog_svc below:
+ *   [0] Primary Service (HIDS)
+ *   [1] HIDS_INFO decl, [2] HIDS_INFO value
+ *   [3] HIDS_REPORT_MAP decl, [4] HIDS_REPORT_MAP value
+ *   [5] Input HIDS_REPORT decl, [6] Input HIDS_REPORT value */
+#define REPLY_ATTR_INDEX 6
 
 BT_GATT_SERVICE_DEFINE(
     cdis_sync_hog_svc, BT_GATT_PRIMARY_SERVICE(BT_UUID_HIDS),
@@ -350,8 +374,6 @@ static void ble_reply(struct bt_conn *conn,
     }
 }
 
-static atomic_t ble_disconnected_mask;
-
 static void ble_disconnect_work_handler(struct k_work *work) {
     (void)work;
     atomic_val_t mask = atomic_clear(&ble_disconnected_mask);
@@ -362,6 +384,16 @@ static void ble_disconnect_work_handler(struct k_work *work) {
     }
 }
 static K_WORK_DEFINE(ble_disconnect_work, ble_disconnect_work_handler);
+
+static void on_ble_connected(struct bt_conn *conn, uint8_t err) {
+    if (err != 0) {
+        return;
+    }
+    int idx = zmk_ble_profile_index(bt_conn_get_dst(conn));
+    if (idx >= 0 && idx < CHORDIS_SYNC_MAX_BLE_PROFILES) {
+        atomic_and(&ble_disconnected_mask, ~BIT(idx));
+    }
+}
 
 static void on_ble_disconnected(struct bt_conn *conn, uint8_t reason) {
     (void)reason;
@@ -374,6 +406,7 @@ static void on_ble_disconnected(struct bt_conn *conn, uint8_t reason) {
 }
 
 BT_CONN_CB_DEFINE(cdis_host_sync_conn_cb) = {
+    .connected = on_ble_connected,
     .disconnected = on_ble_disconnected,
 };
 
@@ -436,10 +469,14 @@ static struct chordis_sync_endpoint selected_endpoint(void) {
     if (ep.transport == ZMK_TRANSPORT_BLE) {
         return chordis_sync_ep_ble(zmk_ble_active_profile_index());
     }
-#else
-    (void)ep;
 #endif
-    return chordis_sync_ep_usb();
+#if IS_ENABLED(CONFIG_ZMK_USB)
+    if (ep.transport == ZMK_TRANSPORT_USB) {
+        return chordis_sync_ep_usb();
+    }
+#endif
+    (void)ep;
+    return chordis_sync_ep_ble(-1);
 }
 
 static void endpoint_work_handler(struct k_work *work) {

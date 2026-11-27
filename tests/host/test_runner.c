@@ -61,6 +61,7 @@ static void test_state_cleanup(void) {
      * them never leak into subsequent cases. */
     chordis_engine_set_globals(200, 0, 30);
     chordis_engine_set_require_prior_idle_global(0);
+    chordis_engine_reset_test_state();
     chordis_clear_active_layer();
     chordis_pt_word_deactivate_silent();
     chordis_host_sync_init(-1);
@@ -1614,7 +1615,6 @@ static void test_holdtap_prior_idle_same_key_release_counts(void) {
     TEST_BEGIN("prior-idle: same-key prior release counts");
     press_char_ht(KANA_KE, 10, 0, &hold_lshft_prior_idle_100);
     release_char(10, 20);
-    CHECK(mock_fire_pending_timer(), "char_timeout fires");
     expect_romaji("ke");
 
     /* Gap 60 ms < 100 ms gate. quick_tap_ms is 0, so only prior-idle can
@@ -3694,6 +3694,271 @@ static void test_host_sync_multi_host_preserves_suppress_per_slot(void) {
     TEST_END();
 }
 
+/* ── Regression tests for B-1..B-7 ────────────────────────── */
+
+static void test_prefix_thumb_char_wait_suppresses_hold_tap(void) {
+    static const struct chordis_hold_config hold_lshft_100 = {
+        .binding = { .behavior_dev = "hold_dummy",
+                     .param1 = HOLD_BINDING_PARAM, .param2 = 0 },
+        .tapping_term_ms = 100,
+    };
+    TEST_BEGIN("B-1: prefix thumb + HT combo candidate never promotes to stuck HOLD");
+    press_thumb(CHORDIS_SIDE_LEFT, 40, 0);
+    /* KANA_HI is a combo candidate; shift0 face is KANA_BI. */
+    uint32_t kana[CHORDIS_KANA_SLOTS] = {
+        KANA_HI, KANA_BI, KANA_NONE, KANA_NONE, KANA_NONE
+    };
+    press_kana_ht(kana, 10, 20, &hold_lshft_100);
+
+    /* Past tapping-term (120ms) but before combo-timeout (320ms): must NOT
+     * promote to TRK_HOLD. */
+    mock_advance_time(200);
+    CHECK(!chordis_is_hold_active(), "prefix thumb char must not activate hold");
+    CHECK(mock_event_count == 0, "no output before combo timeout");
+
+    /* Combo timeout fires at 320ms -> emits shifted face, no stuck modifier. */
+    mock_advance_time(320);
+    CHECK(!chordis_is_hold_active(), "still no hold after combo timeout");
+    expect_romaji("bi");
+
+    release_char(10, 350);
+    release_thumb(CHORDIS_SIDE_LEFT, 40, 360);
+    CHECK(!chordis_is_hold_active(), "clean state after release");
+    TEST_END();
+}
+
+static void test_two_ht_combo_pending_one_promotes_to_hold(void) {
+    static const struct chordis_hold_config hold_lshft_100 = {
+        .binding = { .behavior_dev = "hold_dummy",
+                     .param1 = HOLD_BINDING_PARAM, .param2 = 0 },
+        .tapping_term_ms = 100,
+    };
+    static const struct chordis_hold_config hold_lctl_250 = {
+        .binding = { .behavior_dev = "hold_dummy_2",
+                     .param1 = HOLD_BINDING_PARAM_2, .param2 = 0 },
+        .tapping_term_ms = 250,
+    };
+    TEST_BEGIN("B-4: two-HT combo_pending clears cleanly when one promotes to HOLD");
+    press_char_ht(KANA_HI, 10, 0, &hold_lshft_100);
+    press_char_ht(KANA_YU, 11, 20, &hold_lctl_250);
+
+    /* At t=100, HI promotes to HOLD while YU remains undecided HT. */
+    mock_advance_time(100);
+    CHECK(chordis_is_hold_active(), "HI must be TRK_HOLD");
+    CHECK(mock_event_count == 1 &&
+              mock_event_log[0].kind == MOCK_EVT_BINDING_PRESS &&
+              mock_event_log[0].value == HOLD_BINDING_PARAM,
+          "only HI hold press expected");
+
+    /* Releasing YU at t=150 must resolve YU as tap WITHOUT triggering an
+     * error recovery flush that forcefully releases HI's active hold. */
+    release_char(11, 150);
+    CHECK(chordis_is_hold_active(), "HI hold must remain active after YU release");
+    for (int i = 0; i < mock_event_count; i++) {
+        CHECK(mock_event_log[i].kind != MOCK_EVT_BINDING_RELEASE,
+              "HI hold binding must not be prematurely released");
+    }
+
+    release_char(10, 200);
+    CHECK(!chordis_is_hold_active(), "HI hold released cleanly on physical OFF");
+    TEST_END();
+}
+
+static void test_plain_combo_pair_not_hijacked_by_sidecar_ht(void) {
+    TEST_BEGIN("B-4: plain+plain combo_pending is not hijacked by unrelated sidecar HT");
+    press_char_ht(KANA_KA, 10, 0, &hold_lshft_200);  /* unrelated sidecar HT */
+    press_char(KANA_HI, 11, 10);
+    press_char(KANA_YU, 12, 20);                     /* combo_pending = (HI, YU) */
+
+    /* Release HI: plain+plain combo resolves immediately without waiting on KA[HT]. */
+    release_char(11, 40);
+    expect_romaji("hyu");
+    CHECK(!chordis_is_hold_active(), "sidecar HT must stay undecided");
+
+    release_char(12, 50);
+    release_char(10, 60);
+    expect_romaji("hyuka");
+    TEST_END();
+}
+
+static void test_option_a_respects_remaining_ht_and_logical_order(void) {
+    TEST_BEGIN("B-4: Option A waits for last undecided HT and emits in logical order");
+    press_char_ht(KANA_KA, 10, 0, &hold_lshft_200);
+    press_char_ht(KANA_KE, 11, 10, &hold_lctl_200);
+    press_char(KANA_SI, 12, 20);
+    release_char(12, 30); /* deferred under HT1 and HT2 */
+    CHECK(mock_event_count == 0, "plain deferred");
+
+    /* Tap HT1 while HT2 is still undecided: SI must stay deferred for HT2. */
+    release_char(10, 40);
+    expect_romaji("ka");
+
+    /* Now tap HT2: KE emits, then deferred SI emits cleanly. */
+    release_char(11, 50);
+    expect_romaji("kakesi");
+    TEST_END();
+}
+
+static void test_postfix_thumb_combo_split_commits_earlier_ht_standalone(void) {
+    TEST_BEGIN("B-4: postfix thumb combo split commits earlier HT standalone (spec 5.3)");
+    press_char_ht(KANA_HI, 10, 0, &hold_lshft_200);
+    /* YU pressed at t=80 forms combo_pending with HI; thumb at t=120 puts
+     * HI outside timeout_ms (120-0=120 >= 100) and YU inside (120-80=40 < 100). */
+    press_char_with_shift(KANA_YU, KANA_YO, 11, 80);
+
+    press_thumb(CHORDIS_SIDE_LEFT, 40, 120);
+    /* HI must be committed standalone immediately and stripped of hold. */
+    expect_romaji("hi");
+
+    /* Wait past HI's original tapping_term (200ms) and thumb timeout (220ms). */
+    mock_advance_time(250);
+    CHECK(!chordis_is_hold_active(), "split earlier HT must not later promote to HOLD");
+    expect_romaji("hiyo");
+
+    release_char(10, 260);
+    release_char(11, 270);
+    release_thumb(CHORDIS_SIDE_LEFT, 40, 280);
+    TEST_END();
+}
+
+static void test_tapping_term_with_held_thumb_returns_to_thumb_held(void) {
+    TEST_BEGIN("B-4: HT promotion with held thumb transitions cleanly to THUMB_HELD");
+    press_char_ht(KANA_KA, 10, 0, &hold_lshft_200);
+    /* Thumb arrives outside timeout_ms? No: press thumb while CHAR_WAIT, then
+     * enter CHAR_THUMB_WAIT? Instead press KA[HT] (t=0), then SI (t=50, no combo),
+     * then thumb (t=80 -> captures SI), release SI sequentially (t=85 -> THUMB_HELD
+     * while KA[HT] remains tracked). Wait for KA tapping_term at t=200. */
+    press_char(KANA_SI, 11, 50);
+    press_thumb(CHORDIS_SIDE_LEFT, 40, 80);
+    release_char(11, 85); /* sequential: SI emitted unshifted, state=THUMB_HELD */
+    expect_romaji("si");
+
+    mock_advance_time(200);
+    CHECK(chordis_is_hold_active(), "KA sidecar promotes to HOLD while thumb is held");
+
+    release_char(10, 250);
+    CHECK(!chordis_is_hold_active(), "KA hold released");
+    /* Thumb was unused after sequential release; releasing it should tap Space. */
+    release_thumb(CHORDIS_SIDE_LEFT, 40, 260);
+    bool got_thumb_tap = false;
+    for (int i = 0; i < mock_event_count; i++) {
+        if (mock_event_log[i].kind == MOCK_EVT_BINDING_PRESS &&
+            mock_event_log[i].value == dummy_thumb_tap.param1) {
+            got_thumb_tap = true;
+        }
+    }
+    CHECK(got_thumb_tap, "held thumb remained valid across HT promotion");
+    TEST_END();
+}
+
+static void test_rapid_same_position_repress_no_duplicate_tracker(void) {
+    TEST_BEGIN("B-5: rapid re-press of same position commits older tracker first");
+    press_char_ht(KANA_KA, 10, 0, &hold_lshft_200);
+    press_char(KANA_SI, 11, 20);
+    release_char(11, 30); /* Option A deferred at pos 11 */
+    CHECK(mock_event_count == 0, "SI deferred");
+
+    /* Rapidly re-press pos 11 before KA resolves: older SI must commit first
+     * so no duplicate pos 11 trackers coexist. */
+    press_char(KANA_SI, 11, 40);
+    expect_romaji("si");
+
+    release_char(11, 50);
+    release_char(10, 60);
+    expect_romaji("sikasi");
+    TEST_END();
+}
+
+static void test_combo_timeout_shorter_than_timeout_ms_commits_standalone(void) {
+    TEST_BEGIN("B-6: combo-timeout-ms < timeout-ms commits plain candidate at combo timeout (spec 5.2.2)");
+    chordis_engine_set_combo_timeout_for_test(50);
+
+    press_char_with_shift(KANA_HI, KANA_BI, 10, 0);
+
+    /* At t=50 (combo-timeout-ms), plain combo candidate must commit standalone
+     * immediately even though timeout-ms is 100ms. */
+    mock_advance_time(50);
+    expect_romaji("hi");
+
+    /* Thumb arriving at t=70 (< timeout-ms=100) must NOT retroactively shift HI. */
+    press_thumb(CHORDIS_SIDE_LEFT, 40, 70);
+    release_thumb(CHORDIS_SIDE_LEFT, 40, 90);
+    release_char(10, 120);
+    expect_romaji_at(0, "hi");
+    bool got_thumb_tap = false;
+    for (int i = 0; i < mock_event_count; i++) {
+        if (mock_event_log[i].kind == MOCK_EVT_BINDING_PRESS &&
+            mock_event_log[i].value == dummy_thumb_tap.param1) {
+            got_thumb_tap = true;
+        }
+    }
+    CHECK(got_thumb_tap, "thumb after combo-timeout commit should act as fresh thumb tap");
+
+    /* HT combo candidate with combo-timeout-ms < timeout-ms ends only combo
+     * eligibility at t=50 and still promotes to HOLD at t=200. */
+    mock_reset();
+    press_char_ht(KANA_HI, 10, 0, &hold_lshft_200);
+    mock_advance_time(50);
+    CHECK(mock_event_count == 0 && !chordis_is_hold_active(),
+          "HT combo candidate stays alive past combo-timeout-ms");
+    mock_advance_time(200);
+    CHECK(chordis_is_hold_active(), "HT combo candidate still promotes at tapping_term");
+    release_char(10, 250);
+    TEST_END();
+}
+
+static void test_host_sync_rejects_oversized_packet(void) {
+    TEST_BEGIN("B-7: host-sync rejects oversized (>8 byte) packet with ERR_BAD_HEADER");
+    chordis_host_sync_init(1);
+    chordis_host_sync_set_initial_endpoint(chordis_sync_ep_usb());
+
+    uint8_t oversized[9] = {
+        CHORDIS_HOST_SYNC_MAGIC_0, CHORDIS_HOST_SYNC_MAGIC_1,
+        CHORDIS_HOST_SYNC_VERSION, CHORDIS_SYNC_CMD_IME,
+        1, 0, 0, 0, 0xAA
+    };
+    uint8_t rsp[8];
+    chordis_host_sync_handle_packet(oversized, sizeof(oversized),
+                                    chordis_sync_ep_usb(), 10, rsp);
+    CHECK(rsp[3] == CHORDIS_SYNC_RSP_ERR &&
+              rsp[5] == CHORDIS_SYNC_ERR_BAD_HEADER,
+          "oversized packet must return ERR_BAD_HEADER");
+    CHECK(chordis_engine_get_active_layer() == -1,
+          "oversized packet must not activate layer");
+    TEST_END();
+}
+
+static void test_host_sync_auto_off_deactivates_layer_activated_before_release(void) {
+    TEST_BEGIN("B-7: default-layer AUTO_OFF still closes layer activated before mod release");
+    chordis_host_sync_init(1);
+    chordis_host_sync_set_initial_endpoint(chordis_sync_ep_usb());
+
+    /* Start in suppressed normal-layout mode (layer=-1, ime_on=true). */
+    uint8_t req[8], rsp[8];
+    sync_make_ime_req(req, 1, CHORDIS_SYNC_REQ_FLAG_SUPPRESS_LAYER);
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 10, rsp);
+    CHECK(chordis_engine_get_active_layer() == -1, "layer initially suppressed");
+
+    /* Arm default-layer AUTO_OFF (layer 0) while Ctrl is held. */
+    mock_explicit_mods = MOD_LCTL;
+    chordis_engine_arm_auto_off_for_test(0, 20);
+
+    /* Before Ctrl is released, host clears suppress_layer -> layer 1 opens.
+     * Per spec, AUTO_OFF is not cancelled. */
+    sync_make_ime_req(req, 1, 0);
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 30, rsp);
+    CHECK(chordis_engine_get_active_layer() == 1, "layer 1 opened while AUTO_OFF armed");
+
+    /* Release Ctrl and complete AUTO_OFF: layer 1 MUST be deactivated + LANG2 sent. */
+    mock_explicit_mods = 0;
+    bool deactivated = chordis_engine_complete_pending_off_if_ready(40);
+    CHECK(deactivated, "layer 1 must deactivate synchronously");
+    CHECK(chordis_engine_get_active_layer() == -1, "active layer must be -1");
+    CHECK(!chordis_host_sync_is_ime_on(), "ime_on cleared after AUTO_OFF");
+    expect_raw_keycode(LANG2, "LANG2");
+    TEST_END();
+}
+
 int main(int argc, char **argv) {
     if (argc > 1 && strcmp(argv[1], "-v") == 0) {
         mock_verbose = 1;
@@ -3855,6 +4120,18 @@ int main(int argc, char **argv) {
     test_host_sync_default_layer_auto_off_emits_lang2_only();
     test_host_sync_standalone_layerless_mode();
     test_host_sync_multi_host_preserves_suppress_per_slot();
+
+    /* Regression tests for B-1..B-7 */
+    test_prefix_thumb_char_wait_suppresses_hold_tap();
+    test_two_ht_combo_pending_one_promotes_to_hold();
+    test_plain_combo_pair_not_hijacked_by_sidecar_ht();
+    test_option_a_respects_remaining_ht_and_logical_order();
+    test_postfix_thumb_combo_split_commits_earlier_ht_standalone();
+    test_tapping_term_with_held_thumb_returns_to_thumb_held();
+    test_rapid_same_position_repress_no_duplicate_tracker();
+    test_combo_timeout_shorter_than_timeout_ms_commits_standalone();
+    test_host_sync_rejects_oversized_packet();
+    test_host_sync_auto_off_deactivates_layer_activated_before_release();
 
     fprintf(stderr, "\n%d run, %d failed\n", tests_run, tests_failed);
     return tests_failed == 0 ? 0 : 1;

@@ -207,7 +207,11 @@ static void on_local_mode_change(bool active) {
 void chordis_host_sync_init(int target_layer) {
     SYNC_LOCK();
     sync_target_layer = target_layer;
+#if defined(CONFIG_ZMK_BLE) && !defined(CONFIG_ZMK_USB)
+    sync_active_ep = chordis_sync_ep_ble(-1);
+#else
     sync_active_ep = chordis_sync_ep_usb();
+#endif
     memset(sync_slots, 0, sizeof(sync_slots));
     last_emitted_valid = true;
     last_emitted_ime_on = (chordis_engine_get_active_layer() >= 0);
@@ -271,7 +275,7 @@ void chordis_host_sync_handle_packet(
     const uint8_t *req, size_t req_len,
     struct chordis_sync_endpoint sender, int64_t timestamp,
     uint8_t rsp[CHORDIS_HOST_SYNC_REPORT_SIZE]) {
-    if (req == NULL || req_len < CHORDIS_HOST_SYNC_REPORT_SIZE ||
+    if (req == NULL || req_len != CHORDIS_HOST_SYNC_REPORT_SIZE ||
         req[0] != CHORDIS_HOST_SYNC_MAGIC_0 ||
         req[1] != CHORDIS_HOST_SYNC_MAGIC_1 ||
         req[2] != CHORDIS_HOST_SYNC_VERSION) {
