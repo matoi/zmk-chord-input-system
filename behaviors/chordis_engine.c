@@ -3037,10 +3037,13 @@ static void chordis_on_char_released_locked(struct zmk_behavior_binding_event ev
             chordis_engine_flush_locked(event.timestamp);
             return;
         }
+        uint32_t result = lookup_any_combo(t1->kana, t2->kana);
         if (released_t == t1 && !t2->awaiting_hold_commit &&
-            is_combo_crossing_rollover(t1->pressed_ts, t2->pressed_ts,
-                                       event.timestamp)) {
-            LOG_DBG("combo crossing rollover: pos=%d standalone, keep pos=%d",
+            (result == KANA_NONE ||
+             is_combo_crossing_rollover(t1->pressed_ts, t2->pressed_ts,
+                                        event.timestamp))) {
+            LOG_DBG("combo t1 release (%s): pos=%d standalone, keep pos=%d",
+                    result == KANA_NONE ? "potential chain" : "crossing rollover",
                     t1->position, t2->position);
             output_kana(t1->kana[0], t1->pressed_ts);
             tracker_free(t1);
@@ -3049,7 +3052,6 @@ static void chordis_on_char_released_locked(struct zmk_behavior_binding_event ev
             start_char_timeout();
             return;
         }
-        uint32_t result = lookup_any_combo(t1->kana, t2->kana);
         if (result != KANA_NONE) {
             output_kana(result, t1->pressed_ts);
         } else {

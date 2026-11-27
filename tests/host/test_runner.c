@@ -4446,6 +4446,31 @@ static void test_chain_failure_fallback_and_d1_d2_partition(void) {
     release_char(11, 980);
     release_char(10, 990);
     expect_romaji("hiryu");
+
+    /* Potential-chain t1 release preserves still-held t2 even when overlap >= gap:
+     * he_yu(0) -> daku(30) -> he_yu OFF(65, overlap=35 >= gap=30) -> KO(75) -> "hego". */
+    mock_reset();
+    press_kana(he_yu, 10, 1100);
+    press_kana(daku, 11, 1130);
+    release_char(10, 1165);
+    expect_romaji("he");
+    press_char(KANA_KO, 12, 1175);
+    release_char(12, 1195);
+    release_char(11, 1210);
+    expect_romaji("hego");
+
+    /* Chained 2-key rollover across consecutive combo pairs (HI+YU and YU+RI):
+     * HI(0) -> YU(60) -> HI OFF(70) -> RI(130) -> YU OFF(140) -> RI OFF(190) -> "hiyuri". */
+    mock_reset();
+    press_char(KANA_HI, 10, 1300);
+    press_char(KANA_YU, 11, 1360);
+    release_char(10, 1370);
+    expect_romaji("hi");
+    press_char(KANA_RI, 12, 1430);
+    release_char(11, 1440);
+    expect_romaji("hiyu");
+    release_char(12, 1490);
+    expect_romaji("hiyuri");
     TEST_END();
 }
 

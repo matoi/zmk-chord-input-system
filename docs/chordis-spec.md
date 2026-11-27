@@ -337,7 +337,7 @@ OFFより先に`combo-timeout-ms`が満了した場合は、押し続けてい�
   - `t2_overlap = t1のOFF時刻 - t2のON時刻`
   - `m_c = combo-sequential-min-overlap-ms`（既定20 ms、範囲0〜500 ms、0で無効）
   - `n_c = combo-sequential-ratio-threshold`（既定1、範囲0〜5、0で無効）
-  - `m_c > 0 && t2_overlap < m_c`、または `n_c > 0 && t1_gap > t2_overlap × n_c` なら逐次打鍵（ロールオーバー）と判定し、`t1`だけを単独面で確定・解放して`t2`を`CHAR_WAIT`に残す。それ以外は同時打鍵としてcomboを成立させる。
+  - `m_c > 0 && t2_overlap < m_c`、または `n_c > 0 && t1_gap > t2_overlap × n_c` なら逐次打鍵（ロールオーバー）と判定し、`t1`だけを単独面で確定・解放して`t2`を`CHAR_WAIT`に残す。また、`(t1, t2)`が直接comboを持たないpotential chain保留であり、`t2`がまだ押下中（hold-commit待ちでない）のときも、`t1`だけを単独面で確定・解放して`t2`を`CHAR_WAIT`に残す。それ以外は同時打鍵としてcomboを成立させる。
 
 hold-tap文字がcombo candidateでもある場合、`combo-timeout-ms`の満了はcombo相手の
 受付だけを終了する。文字のtap/holdは、そのキーのhold-tap規則によって引き続き
