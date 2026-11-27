@@ -35,7 +35,7 @@
  *   zmk_keymap_get_layer_binding_at_idx()  — used in hold_commit_handler (D-1.5) */
 #include <zmk/event_manager.h>
 #include <zmk/events/keycode_state_changed.h>
-#ifndef CHORDIS_HOST_TEST
+#if !defined(CHORDIS_HOST_TEST) || defined(CHORDIS_ADAPTER_HOST_TEST)
 #include <zephyr/init.h>
 #include <zmk/events/position_state_changed.h>
 #endif
@@ -77,7 +77,7 @@ static void record_last_key_release_ts_locked(int64_t ts) {
     }
 }
 
-#ifndef CHORDIS_HOST_TEST
+#if !defined(CHORDIS_HOST_TEST) || defined(CHORDIS_ADAPTER_HOST_TEST)
 static int chordis_position_listener(const zmk_event_t *eh) {
     const struct zmk_position_state_changed *ev = as_zmk_position_state_changed(eh);
     if (ev != NULL && !ev->state) {
@@ -2000,7 +2000,7 @@ void chordis_engine_init(void) {
     ENGINE_UNLOCK();
 }
 
-#ifndef CHORDIS_HOST_TEST
+#if !defined(CHORDIS_HOST_TEST) || defined(CHORDIS_ADAPTER_HOST_TEST)
 static int chordis_engine_sys_init(void) {
     chordis_engine_init();
     return 0;
@@ -4569,7 +4569,7 @@ void chordis_engine_reset_test_state(void) {
 }
 #endif
 
-#ifndef CHORDIS_HOST_TEST
+#if !defined(CHORDIS_HOST_TEST) || defined(CHORDIS_ADAPTER_HOST_TEST)
 
 static int chordis_keycode_listener_locked(const zmk_event_t *eh) {
     const struct zmk_keycode_state_changed *ev = as_zmk_keycode_state_changed(eh);
@@ -4595,7 +4595,7 @@ static int chordis_keycode_listener_locked(const zmk_event_t *eh) {
         return ZMK_EV_EVENT_BUBBLE;
     }
 
-    for (int i = 0; i < AUTO_OFF_PAIR_COUNT; i++) {
+    for (size_t i = 0; i < AUTO_OFF_PAIR_COUNT; i++) {
         uint32_t cfg_mod_mask = auto_off_keys[i * 2];
         uint32_t cfg_encoded = auto_off_keys[i * 2 + 1];
         uint16_t cfg_page = (cfg_encoded >> 16) & 0xFFFF;

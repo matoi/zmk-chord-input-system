@@ -24,22 +24,41 @@ SRCS := \
   mock_runtime.c \
   test_runner.c
 
+ADAPTER_SRCS := \
+  $(ROOT)/behaviors/behavior_cdis.c \
+  $(ROOT)/behaviors/behavior_cdis_kana.c \
+  $(ROOT)/behaviors/behavior_cdis_thumb.c \
+  $(ROOT)/behaviors/behavior_cdis_toggle.c \
+  $(ROOT)/behaviors/behavior_cdis_passthrough.c \
+  $(ROOT)/behaviors/behavior_cdis_passthrough_word.c \
+  $(ROOT)/behaviors/chordis_engine.c \
+  $(ROOT)/behaviors/chordis_host_sync.c \
+  $(ROOT)/behaviors/chordis_passthrough_state.c \
+  $(ROOT)/behaviors/chordis_release_retry.c \
+  mock_runtime.c \
+  test_adapters.c
+
 BIN := test_runner
+ADAPTER_BIN := test_adapters
 
 .PHONY: all build run isolated clean
 
 all: run
 
-build: $(BIN)
+build: $(BIN) $(ADAPTER_BIN)
 
 $(BIN): $(SRCS) mock_runtime.h stubs/zephyr/kernel.h
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $(SRCS)
 
-run: $(BIN)
+$(ADAPTER_BIN): $(ADAPTER_SRCS) mock_runtime.h adapter_stubs/chordis_adapter_dt.h
+	$(CC) $(CFLAGS) -DCHORDIS_ADAPTER_HOST_TEST -I adapter_stubs $(INCLUDES) -o $@ $(ADAPTER_SRCS)
+
+run: $(BIN) $(ADAPTER_BIN)
 	./$(BIN)
+	./$(ADAPTER_BIN)
 
 isolated:
 	sh ./run_isolated.sh
 
 clean:
-	rm -f $(BIN)
+	rm -f $(BIN) $(ADAPTER_BIN)

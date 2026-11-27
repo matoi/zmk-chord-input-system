@@ -13,10 +13,15 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <dt-bindings/zmk/keys.h>
 #include <zephyr/kernel.h>
 #include <zmk/behavior.h>
 #include <zmk/hid.h>
 #include <zmk/keymap.h>
+#ifdef CHORDIS_ADAPTER_HOST_TEST
+#include <zmk/events/keycode_state_changed.h>
+#include <zmk/events/position_state_changed.h>
+#endif
 
 extern struct k_mutex chordis_engine_mutex;
 
@@ -29,9 +34,12 @@ uint8_t                 mock_explicit_mods = 0;
 int64_t                 mock_now_ms = 0;
 int                     mock_binding_press_error = 0;
 int                     mock_binding_release_error = 0;
+int                     mock_layer_activate_error = 0;
+int                     mock_layer_deactivate_error = 0;
 uint32_t                mock_active_layers_mask = 1u; /* layer 0 default */
 int                     mock_layer_activate_count = 0;
 int                     mock_layer_deactivate_count = 0;
+bool                    mock_dispatch_emitted_keycodes = false;
 
 struct mock_timer_slot  mock_timers[MOCK_MAX_TIMERS];
 
@@ -48,9 +56,15 @@ void mock_reset(void) {
     mock_now_ms        = 0;
     mock_binding_press_error = 0;
     mock_binding_release_error = 0;
+    mock_layer_activate_error = 0;
+    mock_layer_deactivate_error = 0;
     mock_active_layers_mask = 1u;
     mock_layer_activate_count = 0;
     mock_layer_deactivate_count = 0;
+    mock_dispatch_emitted_keycodes = false;
+#ifdef CHORDIS_ADAPTER_HOST_TEST
+    mock_ext_pt_provider_state.active = false;
+#endif
     memset(mock_event_log, 0, sizeof(mock_event_log));
     memset(mock_keymap,    0, sizeof(mock_keymap));
     for (int i = 0; i < MOCK_MAX_TIMERS; i++) {
@@ -94,6 +108,9 @@ void mock_clear_keymap_bindings(void) {
 zmk_keymap_layer_id_t zmk_keymap_layer_default(void) { return 0; }
 
 int zmk_keymap_layer_activate(zmk_keymap_layer_id_t layer) {
+    if (mock_layer_activate_error < 0) {
+        return mock_layer_activate_error;
+    }
     if (layer < 32) {
         mock_active_layers_mask |= (1u << layer);
     }
@@ -102,6 +119,9 @@ int zmk_keymap_layer_activate(zmk_keymap_layer_id_t layer) {
 }
 
 int zmk_keymap_layer_deactivate(zmk_keymap_layer_id_t layer) {
+    if (mock_layer_deactivate_error < 0) {
+        return mock_layer_deactivate_error;
+    }
     if (layer > 0 && layer < 32) {
         mock_active_layers_mask &= ~(1u << layer);
     }
@@ -119,13 +139,18 @@ zmk_keymap_get_layer_binding_at_idx(zmk_keymap_layer_id_t layer, uint8_t binding
 
 /* ── Event capture helpers ───────────────────────────────── */
 
-static void capture_event(enum mock_event_kind k, uint32_t value, int64_t ts) {
+static void capture_event(enum mock_event_kind k, uint32_t value, int64_t ts,
+                          const char *behavior_dev, uint32_t layer) {
     if (mock_event_count >= MOCK_EVENT_LOG_SIZE) {
         fprintf(stderr, "mock_runtime: event log overflow\n");
         return;
     }
     mock_event_log[mock_event_count++] = (struct mock_event){
-        .kind = k, .value = value, .timestamp = ts,
+        .kind = k,
+        .value = value,
+        .timestamp = ts,
+        .behavior_dev = behavior_dev,
+        .layer = layer,
     };
 }
 
@@ -164,14 +189,21 @@ int raise_zmk_keycode_state_changed_from_encoded(uint32_t encoded, bool pressed,
         abort();
     }
     capture_event(pressed ? MOCK_EVT_KEYCODE_PRESS : MOCK_EVT_KEYCODE_RELEASE,
-                  encoded, timestamp);
+                  encoded, timestamp, NULL, 0);
+#ifdef CHORDIS_ADAPTER_HOST_TEST
+    if (mock_dispatch_emitted_keycodes) {
+        mock_dispatch_keycode_event((uint8_t)ZMK_HID_USAGE_PAGE(encoded),
+                                    ZMK_HID_USAGE_ID(encoded),
+                                    (uint8_t)SELECT_MODS(encoded),
+                                    pressed, timestamp);
+    }
+#endif
     return 0;
 }
 
 int zmk_behavior_invoke_binding(const struct zmk_behavior_binding *binding,
                                 struct zmk_behavior_binding_event event,
                                 bool pressed) {
-    (void)event;
     if (chordis_engine_mutex.lock_count != 0) {
         fprintf(stderr,
                 "mock_runtime: behavior invoked while chordis_engine_mutex is held (lock_count=%d)\n",
@@ -186,7 +218,9 @@ int zmk_behavior_invoke_binding(const struct zmk_behavior_binding *binding,
     }
     capture_event(pressed ? MOCK_EVT_BINDING_PRESS : MOCK_EVT_BINDING_RELEASE,
                   binding ? binding->param1 : 0,
-                  event.timestamp);
+                  event.timestamp,
+                  binding ? binding->behavior_dev : NULL,
+                  event.layer);
     return 0;
 }
 
@@ -282,3 +316,103 @@ bool mock_fire_timer_slot(int idx) {
     }
     return true;
 }
+
+#ifdef CHORDIS_ADAPTER_HOST_TEST
+
+#define MOCK_MAX_DEVICES   32
+#define MOCK_MAX_LISTENERS 16
+
+static const struct device *mock_devices[MOCK_MAX_DEVICES];
+static int mock_device_count = 0;
+
+static zmk_listener_cb_t mock_keycode_listeners[MOCK_MAX_LISTENERS];
+static int mock_keycode_listener_count = 0;
+
+static zmk_listener_cb_t mock_position_listeners[MOCK_MAX_LISTENERS];
+static int mock_position_listener_count = 0;
+
+struct mock_ext_pt_provider_data mock_ext_pt_provider_state = {
+    .active = false,
+};
+
+const struct device mock_ext_pt_provider = {
+    .name = "ext_pt_provider",
+    .config = NULL,
+    .data = &mock_ext_pt_provider_state,
+    .api = NULL,
+};
+
+void mock_register_device(const struct device *dev) {
+    if (dev == NULL || mock_device_count >= MOCK_MAX_DEVICES) {
+        return;
+    }
+    mock_devices[mock_device_count++] = dev;
+}
+
+const struct device *zmk_behavior_get_binding(const char *name) {
+    if (name == NULL) {
+        return NULL;
+    }
+    for (int i = 0; i < mock_device_count; i++) {
+        if (mock_devices[i] != NULL && mock_devices[i]->name != NULL &&
+            strcmp(mock_devices[i]->name, name) == 0) {
+            return mock_devices[i];
+        }
+    }
+    return NULL;
+}
+
+void mock_register_zmk_keycode_state_changed_listener(zmk_listener_cb_t cb) {
+    if (cb == NULL || mock_keycode_listener_count >= MOCK_MAX_LISTENERS) {
+        return;
+    }
+    mock_keycode_listeners[mock_keycode_listener_count++] = cb;
+}
+
+void mock_register_zmk_position_state_changed_listener(zmk_listener_cb_t cb) {
+    if (cb == NULL || mock_position_listener_count >= MOCK_MAX_LISTENERS) {
+        return;
+    }
+    mock_position_listeners[mock_position_listener_count++] = cb;
+}
+
+void mock_dispatch_keycode_event(uint8_t usage_page, uint32_t keycode,
+                                 uint8_t implicit_modifiers, bool state,
+                                 int64_t timestamp) {
+    struct zmk_keycode_state_changed ev = {
+        .usage_page = usage_page,
+        .keycode = keycode,
+        .implicit_modifiers = implicit_modifiers,
+        .state = state,
+        .timestamp = timestamp,
+    };
+    zmk_event_t holder = {
+        .kind = MOCK_ZMK_EVENT_KEYCODE,
+        .data = &ev,
+    };
+    for (int i = 0; i < mock_keycode_listener_count; i++) {
+        if (mock_keycode_listeners[i] != NULL) {
+            (void)mock_keycode_listeners[i](&holder);
+        }
+    }
+}
+
+void mock_dispatch_position_event(uint32_t position, bool state,
+                                  int64_t timestamp) {
+    struct zmk_position_state_changed ev = {
+        .position = position,
+        .state = state,
+        .timestamp = timestamp,
+    };
+    zmk_event_t holder = {
+        .kind = MOCK_ZMK_EVENT_POSITION,
+        .data = &ev,
+    };
+    for (int i = 0; i < mock_position_listener_count; i++) {
+        if (mock_position_listeners[i] != NULL) {
+            (void)mock_position_listeners[i](&holder);
+        }
+    }
+}
+
+#endif /* CHORDIS_ADAPTER_HOST_TEST */

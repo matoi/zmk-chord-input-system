@@ -26,6 +26,8 @@ struct mock_event {
     enum mock_event_kind kind;
     uint32_t             value;     /* encoded keycode, or binding param1 */
     int64_t              timestamp;
+    const char          *behavior_dev;
+    uint32_t             layer;
 };
 
 #define MOCK_EVENT_LOG_SIZE 64
@@ -37,9 +39,12 @@ extern uint8_t           mock_explicit_mods;
 extern int64_t           mock_now_ms;
 extern int               mock_binding_press_error;
 extern int               mock_binding_release_error;
+extern int               mock_layer_activate_error;
+extern int               mock_layer_deactivate_error;
 extern uint32_t          mock_active_layers_mask;
 extern int               mock_layer_activate_count;
 extern int               mock_layer_deactivate_count;
+extern bool              mock_dispatch_emitted_keycodes;
 
 void mock_reset(void);
 void mock_set_time(int64_t now_ms);
@@ -82,3 +87,24 @@ bool mock_fire_timer_slot(int idx);
 
 const char *mock_event_kind_name(enum mock_event_kind k);
 void        mock_dump_log(void);
+
+#ifdef CHORDIS_ADAPTER_HOST_TEST
+#include <zephyr/device.h>
+#include <zmk/event_manager.h>
+
+void mock_register_device(const struct device *dev);
+void mock_register_zmk_keycode_state_changed_listener(zmk_listener_cb_t cb);
+void mock_register_zmk_position_state_changed_listener(zmk_listener_cb_t cb);
+void mock_dispatch_keycode_event(uint8_t usage_page, uint32_t keycode,
+                                 uint8_t implicit_modifiers, bool state,
+                                 int64_t timestamp);
+void mock_dispatch_position_event(uint32_t position, bool state,
+                                  int64_t timestamp);
+
+struct mock_ext_pt_provider_data {
+    bool active;
+};
+
+extern struct mock_ext_pt_provider_data mock_ext_pt_provider_state;
+extern const struct device mock_ext_pt_provider;
+#endif

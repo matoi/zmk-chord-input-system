@@ -155,7 +155,7 @@ static bool key_list_modifiers_match(zmk_mod_flags_t required,
 static bool key_list_contains(const struct key_list *list, uint16_t usage_page,
                               uint32_t usage_id, zmk_mod_flags_t modifiers,
                               bool strict_modifiers) {
-    for (int i = 0; i < list->size; i++) {
+    for (size_t i = 0; i < list->size; i++) {
         const struct zmk_key_param *key = &list->keys[i];
         if (key->page == usage_page && key->id == usage_id &&
             key_list_modifiers_match(key->modifiers, modifiers,
@@ -197,7 +197,7 @@ static void deactivate_state_only(struct behavior_cdis_pt_word_data *data) {
 }
 
 static void pt_word_deactivate_all_silent(void) {
-    for (int i = 0; i < ARRAY_SIZE(devs); i++) {
+    for (size_t i = 0; i < ARRAY_SIZE(devs); i++) {
         struct behavior_cdis_pt_word_data *data =
             (struct behavior_cdis_pt_word_data *)devs[i]->data;
         if (data->active) {
@@ -245,7 +245,7 @@ static int pt_word_keycode_state_changed_listener(const zmk_event_t *eh) {
         return ZMK_EV_EVENT_BUBBLE;
     }
 
-    for (int i = 0; i < ARRAY_SIZE(devs); i++) {
+    for (size_t i = 0; i < ARRAY_SIZE(devs); i++) {
         struct behavior_cdis_pt_word_data *data =
             (struct behavior_cdis_pt_word_data *)devs[i]->data;
         if (!data->active) {
@@ -292,7 +292,7 @@ static int pt_word_binding_pressed(struct zmk_behavior_binding *binding,
         /* The host has one IME mode, so passthrough-word instances are
          * mutually exclusive. Retire any previous instance without sending
          * LANG1; the activation below keeps the host in alphabet mode. */
-        for (int i = 0; i < ARRAY_SIZE(devs); i++) {
+        for (size_t i = 0; i < ARRAY_SIZE(devs); i++) {
             if (devs[i] == dev) {
                 continue;
             }

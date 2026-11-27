@@ -9,6 +9,9 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stdint.h>
+
+#include <zmk/behavior.h>
 
 /*
  * Behaviors owned by this module acquire/release the shared passthrough state
@@ -19,6 +22,28 @@
 void chordis_passthrough_state_acquire(void);
 void chordis_passthrough_state_release(void);
 bool chordis_is_passthrough_behavior_active(void);
+
+/*
+ * Compact shared storage for active default-layer passthrough bindings.
+ * Keeps only currently held passthrough keys in RAM (sized by
+ * CONFIG_ZMK_CHORDIS_MAX_TRACKERS) instead of duplicating ZMK_KEYMAP_LEN-sized
+ * struct zmk_behavior_binding arrays in each behavior adapter.
+ */
+enum chordis_pt_binding_owner {
+    CHORDIS_PT_OWNER_CHAR = 1,
+    CHORDIS_PT_OWNER_THUMB = 2,
+    CHORDIS_PT_OWNER_PASSTHROUGH = 3,
+};
+
+bool chordis_pt_binding_store(enum chordis_pt_binding_owner owner,
+                              uint32_t position,
+                              const struct zmk_behavior_binding *binding);
+bool chordis_pt_binding_take(enum chordis_pt_binding_owner owner,
+                             uint32_t position,
+                             struct zmk_behavior_binding *out);
+#ifdef CHORDIS_HOST_TEST
+void chordis_pt_binding_clear_all(void);
+#endif
 
 /*
  * Passthrough-word coordination hooks.

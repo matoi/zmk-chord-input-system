@@ -11,12 +11,16 @@
 #pragma once
 
 #include <stdint.h>
+#include <dt-bindings/zmk/modifiers.h>
 
 #define HID_USAGE_KEY 0x07
 
 /* chordis_engine.c defines its own HID_KEY/HID_KEY_S in terms of these. */
 #define ZMK_HID_USAGE(page, code) (((uint32_t)(page) << 16) | ((uint32_t)(code) & 0xFFFF))
-#define LS(key)                   ((1u << 24) | (uint32_t)(key))
+#define LS(key)                   (((uint32_t)MOD_LSFT << 24) | (uint32_t)(key))
+#define SELECT_MODS(keycode)      (((uint32_t)(keycode) >> 24) & 0xFF)
+#define ZMK_HID_USAGE_PAGE(kc)    (((uint32_t)(kc) >> 16) & 0xFF)
+#define ZMK_HID_USAGE_ID(kc)      ((uint32_t)(kc) & 0xFFFF)
 
 /* USB HID Keyboard usage IDs (subset used by romaji output) */
 #define HID_USAGE_KEY_KEYBOARD_A 0x04
@@ -70,13 +74,29 @@
 #define HID_USAGE_KEY_KEYBOARD_PERIOD_AND_GREATER_THAN        0x37
 #define HID_USAGE_KEY_KEYBOARD_SLASH_AND_QUESTION_MARK        0x38
 
-/* Navigation / editing keys used by NC_KEY tests */
+/* Navigation / editing keys used by NC_KEY & adapter tests */
+#define HID_USAGE_KEY_KEYBOARD_RETURN_ENTER              0x28
 #define HID_USAGE_KEY_KEYBOARD_DELETE_BACKSPACE          0x2A
-#define HID_USAGE_KEY_KEYBOARD_LEFTARROW                 0x50
 #define HID_USAGE_KEY_KEYBOARD_RIGHTARROW                0x4F
+#define HID_USAGE_KEY_KEYBOARD_LEFTARROW                 0x50
+#define HID_USAGE_KEY_KEYPAD_1_AND_END                   0x59
+#define HID_USAGE_KEY_KEYPAD_0_AND_INSERT                0x62
+#define HID_USAGE_KEY_KEYPAD_00                          0xB0
+#define HID_USAGE_KEY_KEYPAD_000                         0xB1
+#define HID_USAGE_KEY_KEYBOARD_LEFTCONTROL               0xE0
+#define HID_USAGE_KEY_KEYBOARD_LEFTSHIFT                 0xE1
+#define HID_USAGE_KEY_KEYBOARD_RIGHT_GUI                 0xE7
 
-#define BACKSPACE (ZMK_HID_USAGE(HID_USAGE_KEY, HID_USAGE_KEY_KEYBOARD_DELETE_BACKSPACE))
-#define BSPC      (BACKSPACE)
+#define A          (ZMK_HID_USAGE(HID_USAGE_KEY, HID_USAGE_KEY_KEYBOARD_A))
+#define C          (ZMK_HID_USAGE(HID_USAGE_KEY, HID_USAGE_KEY_KEYBOARD_C))
+#define ENTER      (ZMK_HID_USAGE(HID_USAGE_KEY, HID_USAGE_KEY_KEYBOARD_RETURN_ENTER))
+#define BACKSPACE  (ZMK_HID_USAGE(HID_USAGE_KEY, HID_USAGE_KEY_KEYBOARD_DELETE_BACKSPACE))
+#define BSPC       (BACKSPACE)
+#define SPACE      (ZMK_HID_USAGE(HID_USAGE_KEY, HID_USAGE_KEY_KEYBOARD_SPACEBAR))
+#define MINUS      (ZMK_HID_USAGE(HID_USAGE_KEY, HID_USAGE_KEY_KEYBOARD_MINUS_AND_UNDERSCORE))
+#define UNDERSCORE (LS(MINUS))
+#define LCTRL      (ZMK_HID_USAGE(HID_USAGE_KEY, HID_USAGE_KEY_KEYBOARD_LEFTCONTROL))
+#define LSHFT      (ZMK_HID_USAGE(HID_USAGE_KEY, HID_USAGE_KEY_KEYBOARD_LEFTSHIFT))
 #define LEFT_ARROW (ZMK_HID_USAGE(HID_USAGE_KEY, HID_USAGE_KEY_KEYBOARD_LEFTARROW))
 #define LEFT       (LEFT_ARROW)
 #define RIGHT_ARROW (ZMK_HID_USAGE(HID_USAGE_KEY, HID_USAGE_KEY_KEYBOARD_RIGHTARROW))

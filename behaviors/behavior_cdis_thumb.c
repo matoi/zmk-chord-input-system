@@ -35,7 +35,6 @@ enum thumb_pt_mode {
 };
 
 static uint8_t thumb_pt_state[ZMK_KEYMAP_LEN];
-static struct zmk_behavior_binding thumb_pt_binding[ZMK_KEYMAP_LEN];
 
 struct behavior_cdis_thumb_config {
     enum chordis_thumb_side side;
@@ -68,11 +67,17 @@ static int cdis_thumb_binding_pressed(struct zmk_behavior_binding *binding,
             thumb_pt_state[pos] = THUMB_PT_SUPPRESSED;
             return ZMK_BEHAVIOR_OPAQUE;
         }
-        thumb_pt_binding[pos] = *base;
+        struct zmk_behavior_binding base_copy = *base;
+        if (!chordis_pt_binding_store(CHORDIS_PT_OWNER_THUMB, pos, &base_copy)) {
+            LOG_ERR("thumb passthrough: active binding table full at pos=%d", pos);
+            thumb_pt_state[pos] = THUMB_PT_SUPPRESSED;
+            return ZMK_BEHAVIOR_OPAQUE;
+        }
         struct zmk_behavior_binding_event base_event = event;
         base_event.layer = zmk_keymap_layer_default();
-        int ret = zmk_behavior_invoke_binding(&thumb_pt_binding[pos], base_event, true);
+        int ret = zmk_behavior_invoke_binding(&base_copy, base_event, true);
         if (ret < 0) {
+            chordis_pt_binding_take(CHORDIS_PT_OWNER_THUMB, pos, NULL);
             LOG_ERR("thumb passthrough: default-layer press failed pos=%d err=%d", pos, ret);
             thumb_pt_state[pos] = THUMB_PT_SUPPRESSED;
             return ret;
@@ -110,10 +115,13 @@ static int cdis_thumb_binding_released(struct zmk_behavior_binding *binding,
         enum thumb_pt_mode mode = thumb_pt_state[pos];
         thumb_pt_state[pos] = THUMB_PT_NONE;
         if (mode == THUMB_PT_BASE) {
-            struct zmk_behavior_binding base = thumb_pt_binding[pos];
+            struct zmk_behavior_binding base;
+            if (!chordis_pt_binding_take(CHORDIS_PT_OWNER_THUMB, pos, &base)) {
+                LOG_ERR("thumb passthrough: missing stored binding on release pos=%d", pos);
+                return ZMK_BEHAVIOR_OPAQUE;
+            }
             struct zmk_behavior_binding_event base_event = event;
             base_event.layer = zmk_keymap_layer_default();
-            thumb_pt_binding[pos].behavior_dev = NULL;
             int ret = chordis_binding_release_or_defer(&base, base_event);
             return ret < 0 ? ret : ZMK_BEHAVIOR_OPAQUE;
         }

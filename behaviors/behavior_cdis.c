@@ -45,7 +45,6 @@ enum passthrough_mode {
 #include <zmk/matrix.h>
 
 static uint8_t passthrough_state[ZMK_KEYMAP_LEN];
-static struct zmk_behavior_binding passthrough_binding[ZMK_KEYMAP_LEN];
 
 struct behavior_cdis_config {
     uint32_t kana[CHORDIS_KANA_SLOTS]; /* [unshifted, shift0, shift1, ...] */
@@ -94,14 +93,20 @@ static int cdis_binding_pressed(struct zmk_behavior_binding *binding,
             return ZMK_BEHAVIOR_OPAQUE;
         }
 
-        passthrough_binding[pos] = *base;
+        struct zmk_behavior_binding base_copy = *base;
+        if (!chordis_pt_binding_store(CHORDIS_PT_OWNER_CHAR, pos, &base_copy)) {
+            LOG_ERR("passthrough: active binding table full at pos=%d", pos);
+            passthrough_state[pos] = PT_SUPPRESSED;
+            return ZMK_BEHAVIOR_OPAQUE;
+        }
         struct zmk_behavior_binding_event base_event = event;
         base_event.layer = zmk_keymap_layer_default();
         LOG_DBG("passthrough: invoke default-layer binding %s pos=%d mods=0x%02x",
-                passthrough_binding[pos].behavior_dev, pos,
+                base_copy.behavior_dev, pos,
                 zmk_hid_get_explicit_mods());
-        int ret = zmk_behavior_invoke_binding(&passthrough_binding[pos], base_event, true);
+        int ret = zmk_behavior_invoke_binding(&base_copy, base_event, true);
         if (ret < 0) {
+            chordis_pt_binding_take(CHORDIS_PT_OWNER_CHAR, pos, NULL);
             LOG_ERR("passthrough: default-layer press failed pos=%d err=%d", pos, ret);
             passthrough_state[pos] = PT_SUPPRESSED;
             return ret;
@@ -145,10 +150,13 @@ static int cdis_binding_released(struct zmk_behavior_binding *binding,
 
     switch (mode) {
     case PT_BASE: {
-        struct zmk_behavior_binding base = passthrough_binding[pos];
+        struct zmk_behavior_binding base;
+        if (!chordis_pt_binding_take(CHORDIS_PT_OWNER_CHAR, pos, &base)) {
+            LOG_ERR("passthrough: missing stored binding on release pos=%d", pos);
+            return ZMK_BEHAVIOR_OPAQUE;
+        }
         struct zmk_behavior_binding_event base_event = event;
         base_event.layer = zmk_keymap_layer_default();
-        passthrough_binding[pos].behavior_dev = NULL;
         LOG_DBG("passthrough: release default-layer binding %s pos=%d",
                 base.behavior_dev, pos);
         int ret = chordis_binding_release_or_defer(&base, base_event);

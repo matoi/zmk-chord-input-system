@@ -31,7 +31,7 @@
 
 #define HID_PAGE_KEY 0x07
 #define ENC(code)    (((uint32_t)HID_PAGE_KEY << 16) | ((uint32_t)(code) & 0xFFFF))
-#define ENC_S(code)  ((1u << 24) | ENC(code))
+#define ENC_S(code)  LS(ENC(code))
 
 /* ASCII → USB HID usage. Only letters and space needed for these tests. */
 static uint32_t ascii_to_encoded(char c) {

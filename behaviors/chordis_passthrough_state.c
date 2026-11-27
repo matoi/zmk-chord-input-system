@@ -4,12 +4,31 @@
  * SPDX-License-Identifier: MIT
  */
 
+#include <stdint.h>
+#include <string.h>
+
+#include <zephyr/kernel.h>
 #include <zephyr/sys/atomic.h>
 
 #include <dt-bindings/zmk/modifiers.h>
+#include <zmk/behavior.h>
 #include <zmk/hid.h>
 #include <zmk-chordis/chordis_engine.h>
 #include <zmk-chordis/passthrough_state.h>
+
+#ifndef CONFIG_ZMK_CHORDIS_MAX_TRACKERS
+#define CONFIG_ZMK_CHORDIS_MAX_TRACKERS 10
+#endif
+
+struct chordis_pt_binding_slot {
+    bool in_use;
+    uint8_t owner;
+    uint32_t position;
+    struct zmk_behavior_binding binding;
+};
+
+static struct chordis_pt_binding_slot pt_binding_slots[CONFIG_ZMK_CHORDIS_MAX_TRACKERS];
+K_MUTEX_DEFINE(pt_binding_mutex);
 
 static atomic_t passthrough_active_count;
 static atomic_t pt_word_active_count;
@@ -18,9 +37,7 @@ static chordis_pt_word_silent_deactivate_fn_t pt_word_silent_deactivate_cb;
 #define CHORDIS_ANY_MODS (MOD_LCTL | MOD_RCTL | MOD_LSFT | MOD_RSFT | \
                           MOD_LALT | MOD_RALT | MOD_LGUI | MOD_RGUI)
 
-#ifndef CHORDIS_HOST_TEST
-
-#include <string.h>
+#if !defined(CHORDIS_HOST_TEST) || defined(CHORDIS_ADAPTER_HOST_TEST)
 
 #include <zephyr/device.h>
 #include <zephyr/devicetree.h>
@@ -139,6 +156,68 @@ void chordis_pt_word_deactivate_silent(void) {
         chordis_passthrough_state_release();
     }
 }
+
+bool chordis_pt_binding_store(enum chordis_pt_binding_owner owner,
+                              uint32_t position,
+                              const struct zmk_behavior_binding *binding) {
+    if (binding == NULL) {
+        return false;
+    }
+
+    k_mutex_lock(&pt_binding_mutex, K_FOREVER);
+    struct chordis_pt_binding_slot *free_slot = NULL;
+    for (int i = 0; i < CONFIG_ZMK_CHORDIS_MAX_TRACKERS; i++) {
+        if (pt_binding_slots[i].in_use) {
+            if (pt_binding_slots[i].owner == (uint8_t)owner &&
+                pt_binding_slots[i].position == position) {
+                pt_binding_slots[i].binding = *binding;
+                k_mutex_unlock(&pt_binding_mutex);
+                return true;
+            }
+        } else if (free_slot == NULL) {
+            free_slot = &pt_binding_slots[i];
+        }
+    }
+    if (free_slot == NULL) {
+        k_mutex_unlock(&pt_binding_mutex);
+        return false;
+    }
+    free_slot->in_use = true;
+    free_slot->owner = (uint8_t)owner;
+    free_slot->position = position;
+    free_slot->binding = *binding;
+    k_mutex_unlock(&pt_binding_mutex);
+    return true;
+}
+
+bool chordis_pt_binding_take(enum chordis_pt_binding_owner owner,
+                             uint32_t position,
+                             struct zmk_behavior_binding *out) {
+    k_mutex_lock(&pt_binding_mutex, K_FOREVER);
+    for (int i = 0; i < CONFIG_ZMK_CHORDIS_MAX_TRACKERS; i++) {
+        if (pt_binding_slots[i].in_use &&
+            pt_binding_slots[i].owner == (uint8_t)owner &&
+            pt_binding_slots[i].position == position) {
+            if (out != NULL) {
+                *out = pt_binding_slots[i].binding;
+            }
+            pt_binding_slots[i].in_use = false;
+            pt_binding_slots[i].binding.behavior_dev = NULL;
+            k_mutex_unlock(&pt_binding_mutex);
+            return true;
+        }
+    }
+    k_mutex_unlock(&pt_binding_mutex);
+    return false;
+}
+
+#ifdef CHORDIS_HOST_TEST
+void chordis_pt_binding_clear_all(void) {
+    k_mutex_lock(&pt_binding_mutex, K_FOREVER);
+    memset(pt_binding_slots, 0, sizeof(pt_binding_slots));
+    k_mutex_unlock(&pt_binding_mutex);
+}
+#endif
 
 bool chordis_should_passthrough(void) {
     return chordis_is_hold_active() ||

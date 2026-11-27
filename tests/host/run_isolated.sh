@@ -33,6 +33,30 @@ compile_runner "$test_tmp/test_tracker_overflow" \
     -DCONFIG_ZMK_CHORDIS_MAX_TRACKERS=2
 "$test_tmp/test_tracker_overflow" --tracker-overflow
 
+# Compile and run the behavior adapter + DT listener suite under the same
+# sanitizers. Uses adapter_stubs ahead of stubs so the real behavior_cdis*.c
+# files and engine listeners build unmodified against DT test fixtures.
+"$test_cc" -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter -g -O1 \
+    -fsanitize=address,undefined -fno-omit-frame-pointer \
+    -DCHORDIS_HOST_TEST -DCHORDIS_ADAPTER_HOST_TEST \
+    "-I$repo_root/tests/host/adapter_stubs" \
+    "-I$repo_root/tests/host/stubs" \
+    "-I$repo_root/include" \
+    -o "$test_tmp/test_adapters" \
+    "$repo_root/behaviors/behavior_cdis.c" \
+    "$repo_root/behaviors/behavior_cdis_kana.c" \
+    "$repo_root/behaviors/behavior_cdis_thumb.c" \
+    "$repo_root/behaviors/behavior_cdis_toggle.c" \
+    "$repo_root/behaviors/behavior_cdis_passthrough.c" \
+    "$repo_root/behaviors/behavior_cdis_passthrough_word.c" \
+    "$repo_root/behaviors/chordis_engine.c" \
+    "$repo_root/behaviors/chordis_host_sync.c" \
+    "$repo_root/behaviors/chordis_passthrough_state.c" \
+    "$repo_root/behaviors/chordis_release_retry.c" \
+    "$repo_root/tests/host/mock_runtime.c" \
+    "$repo_root/tests/host/test_adapters.c"
+"$test_tmp/test_adapters"
+
 combo_count=$(awk '
     /compatible = "zmk,chord-input-char-combo"/ { count++ }
     END { print count + 0 }
@@ -42,10 +66,9 @@ if [ "$combo_count" -ne 84 ]; then
     exit 1
 fi
 
-# The passthrough-word adapter is devicetree-instantiated and is therefore
-# covered by firmware compilation rather than the host executable. Pin its
-# critical ordering contract here: pending kana must commit before either the
-# IME key or passthrough provider is activated.
+# Static guard complementing test_adapters: pin the critical ordering contract
+# in behavior_cdis_passthrough_word.c so pending kana always commits before
+# either the IME key or passthrough provider is activated.
 awk '
     /static int pt_word_binding_pressed/ { in_binding = 1 }
     in_binding && /chordis_engine_commit_before_external_binding/ {
