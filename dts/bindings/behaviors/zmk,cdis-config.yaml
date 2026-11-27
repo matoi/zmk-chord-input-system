@@ -84,9 +84,16 @@ properties:
       Array of (modifier_mask, encoded_keycode) pairs. When a modifier
       key matching any pair is held and the corresponding character key
       is pressed while NICOLA is active, NICOLA is automatically
-      deactivated (flush + layer off + LANG2).
+      deactivated (flush + layer off + auto-off-ime-keycode).
       Example for Emacs C-x, C-s, M-x:
         auto-off-keys = <(MOD_LCTL|MOD_RCTL) X (MOD_LCTL|MOD_RCTL) S (MOD_LALT|MOD_RALT) X>;
+  auto-off-ime-keycode:
+    type: int
+    required: false
+    description: |
+      ZMK encoded keycode to tap when auto-off-keys completes (e.g. LANG2 on
+      macOS or INT5 on Windows/JIS). Omit to default to LANG2; set to 0 to
+      disable IME keycode emission on auto-off.
   passthrough-behaviors:
     type: phandles
     description: |

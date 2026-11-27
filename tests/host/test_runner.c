@@ -4020,6 +4020,111 @@ static void test_release_retry_supports_duplicate_position_slots(void) {
     TEST_END();
 }
 
+static void test_auto_off_custom_and_disabled_ime_keycode(void) {
+    TEST_BEGIN("S-5: auto-off-ime-keycode supports custom keycode and 0 (disabled)");
+    const uint32_t custom_ime_key = ZMK_HID_USAGE(HID_USAGE_KEY, 0x8B); /* INT5 */
+
+    chordis_set_active_layer(1);
+    chordis_engine_set_auto_off_ime_keycode_for_test(custom_ime_key);
+    mock_explicit_mods = MOD_LCTL;
+    chordis_engine_arm_auto_off_for_test(1, 10);
+    mock_explicit_mods = 0;
+    CHECK(chordis_engine_complete_pending_off_if_ready(20),
+          "layer 1 should deactivate on auto-off");
+    expect_raw_keycode(custom_ime_key, "custom auto-off IME key");
+
+    /* Setting 0 suppresses IME keycode emission while still deactivating layer. */
+    mock_reset();
+    chordis_set_active_layer(1);
+    chordis_engine_set_auto_off_ime_keycode_for_test(0);
+    mock_explicit_mods = MOD_LCTL;
+    chordis_engine_arm_auto_off_for_test(1, 30);
+    mock_explicit_mods = 0;
+    CHECK(chordis_engine_complete_pending_off_if_ready(40),
+          "layer 1 should deactivate when auto-off-ime-keycode is 0");
+    CHECK(mock_event_count == 0, "no IME keycode should be emitted when set to 0");
+    TEST_END();
+}
+
+static void test_release_retry_abandons_after_max_attempts(void) {
+    TEST_BEGIN("S-3: binding release retry abandons after 100 attempts and unblocks input");
+    struct zmk_behavior_binding stuck = { .behavior_dev = "stuck", .param1 = 0x999 };
+    struct zmk_behavior_binding_event ev = { .position = 7, .timestamp = 0 };
+
+    mock_binding_release_error = -EIO;
+    int ret = chordis_binding_release_or_defer(&stuck, ev);
+    CHECK(ret == -EIO, "initial release failure returns error");
+    CHECK(chordis_binding_release_pending(), "retry pending initially");
+
+    /* Advance 990ms (99 attempts): still pending. */
+    mock_advance_time(990);
+    CHECK(chordis_binding_release_pending(), "still retrying before 100th attempt");
+
+    /* 100th attempt at 1000ms abandons slot and unblocks the engine. */
+    mock_advance_time(1000);
+    CHECK(!chordis_binding_release_pending(), "retry abandoned after 100 attempts");
+
+    mock_binding_release_error = 0;
+    press_char(KANA_KA, 10, 1020);
+    release_char(10, 1040);
+    mock_advance_time(1130);
+    expect_romaji("ka");
+    TEST_END();
+}
+
+static void test_hold_release_retry_abandons_after_max_attempts(void) {
+    TEST_BEGIN("S-3: hold release retry abandons after 100 attempts and completes pending OFF");
+    chordis_host_sync_init(1);
+    chordis_host_sync_set_initial_endpoint(chordis_sync_ep_usb());
+    uint8_t req[8], rsp[8];
+    sync_make_ime_req(req, 1, 0);
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 0, rsp);
+    CHECK(chordis_engine_get_active_layer() == 1, "layer active");
+
+    press_char_ht(KANA_KA, 10, 10, &hold_lshft_200);
+    mock_advance_time(210);
+    CHECK(chordis_is_hold_active(), "hold active");
+
+    /* Host sends IME 0 while hold is active -> deferred HOST_SYNC OFF. */
+    sync_make_ime_req(req, 0, 0);
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 220, rsp);
+    CHECK(chordis_engine_is_pending_off(), "HOST_SYNC OFF deferred during hold");
+
+    /* Permanent failure on hold release. */
+    mock_binding_release_error = -EIO;
+    release_char(10, 230);
+    CHECK(chordis_is_hold_active(), "hold stays active while retrying");
+
+    mock_advance_time(1220); /* 99 retries (240..1220) */
+    CHECK(chordis_is_hold_active(), "still retrying before 100th attempt");
+
+    mock_advance_time(1230); /* 100th retry abandons hold & schedules pending OFF */
+    CHECK(!chordis_is_hold_active(), "hold abandoned after 100 attempts");
+    CHECK(chordis_engine_get_active_layer() == -1,
+          "deferred HOST_SYNC OFF completes after hold abandonment");
+    TEST_END();
+}
+
+static void test_char_thumb_wait_d1_gt_d2_buffers_combo_candidate(void) {
+    TEST_BEGIN("S-7: CHAR_THUMB_WAIT d1>d2 buffers combo candidate into THUMB_CHAR_WAIT");
+    /* KA (t=0) -> thumb (t=60, d1=60) -> HI (t=70, d2=10 < d1).
+     * KA emits unshifted; HI is a combo candidate so it enters THUMB_CHAR_WAIT.
+     * Pressing YU (t=80) resolves shifted combo HI+YU -> HYU. */
+    press_char(KANA_KA, 10, 0);
+    press_thumb(CHORDIS_SIDE_LEFT, 40, 60);
+    press_char_with_shift(KANA_HI, KANA_BI, 11, 70);
+    expect_romaji("ka"); /* HI is buffered in THUMB_CHAR_WAIT, not emitted yet */
+
+    press_char(KANA_YU, 12, 80);
+    expect_romaji("kahyu");
+
+    release_char(10, 100);
+    release_char(11, 105);
+    release_char(12, 110);
+    release_thumb(CHORDIS_SIDE_LEFT, 40, 120);
+    TEST_END();
+}
+
 int main(int argc, char **argv) {
     if (argc > 1 && strcmp(argv[1], "-v") == 0) {
         mock_verbose = 1;
@@ -4195,6 +4300,10 @@ int main(int argc, char **argv) {
     test_host_sync_auto_off_deactivates_layer_activated_before_release();
     test_potential_chain_index_both_directions();
     test_release_retry_supports_duplicate_position_slots();
+    test_auto_off_custom_and_disabled_ime_keycode();
+    test_release_retry_abandons_after_max_attempts();
+    test_hold_release_retry_abandons_after_max_attempts();
+    test_char_thumb_wait_d1_gt_d2_buffers_combo_candidate();
 
     fprintf(stderr, "\n%d run, %d failed\n", tests_run, tests_failed);
     return tests_failed == 0 ? 0 : 1;

@@ -103,6 +103,7 @@ enum chordis_pending_off_cause {
 static int chordis_active_layer = -1;
 static bool chordis_host_ime_on;
 static bool chordis_layer_suppressed;
+static uint32_t auto_off_ime_keycode = LANG2;
 
 /* Deferred mode-off dismissal:
  * Shared between auto-off-keys (flush + deactivate + LANG2) and external
@@ -259,6 +260,8 @@ enum tracker_resolution {
     TRK_HOLD,         /* hold confirmed, hold_binding active */
 };
 
+#define CHORDIS_HOLD_RELEASE_RETRY_MAX_ATTEMPTS 100
+
 struct key_tracker {
     bool     in_use;
     uint32_t position;
@@ -284,6 +287,7 @@ struct key_tracker {
     uint32_t                      hold_after_partner_release_ms;
     struct zmk_behavior_binding   hold_binding;
     bool                          hold_release_pending;
+    uint8_t                       hold_release_attempts;
     struct k_work_delayable       tapping_term_timer;
     bool                          tapping_term_timer_inited;
     int64_t                       tapping_term_deadline;
@@ -727,6 +731,7 @@ static struct key_tracker *tracker_alloc(void) {
             t->has_hold        = false;
             t->ht_configured   = false;
             t->hold_release_pending = false;
+            t->hold_release_attempts = 0;
             t->awaiting_hold_commit = false;
             t->hold_commit_delay_ms = 0;
             t->hold_commit_deadline = 0;
@@ -779,6 +784,7 @@ static void tracker_free(struct key_tracker *t) {
     t->in_use          = false;
     t->has_hold        = false;
     t->hold_release_pending = false;
+    t->hold_release_attempts = 0;
     t->awaiting_hold_commit = false;
     t->hold_commit_delay_ms = 0;
     t->hold_commit_deadline = 0;
@@ -921,6 +927,7 @@ static int release_held_trackers(int64_t timestamp) {
             LOG_ERR("hold release failed during flush: pos=%d err=%d; retrying",
                     t->position, ret);
             t->hold_release_pending = true;
+            t->hold_release_attempts = 0;
             k_work_reschedule(&t->tapping_term_timer, K_MSEC(10));
             if (first_error == 0) {
                 first_error = ret;
@@ -1966,6 +1973,8 @@ static void chordis_engine_init_locked(void) {
         DT_PROP(DT_INST(0, zmk_chord_input_config), default_require_prior_idle_ms);
     timing.hold_after_partner_release_ms =
         DT_PROP(DT_INST(0, zmk_chord_input_config), hold_after_partner_release_ms);
+    auto_off_ime_keycode =
+        DT_PROP_OR(DT_INST(0, zmk_chord_input_config), auto_off_ime_keycode, LANG2);
 #endif
 
     k_work_init_delayable(&sm.timeout_work, timeout_handler);
@@ -2184,9 +2193,10 @@ static struct key_tracker *tracker_alloc_for_key_or_recover(
     return NULL;
 }
 
-static void handle_char_with_held_thumb(
+static void handle_char_with_held_thumb_side(
     const uint32_t kana[CHORDIS_KANA_SLOTS],
-    struct zmk_behavior_binding_event event) {
+    struct zmk_behavior_binding_event event,
+    enum chordis_thumb_side side) {
     if (combo_count > 0 && is_any_combo_candidate(kana)) {
         LOG_DBG("THUMB_HELD: buffering combo candidate");
         /* A character pressed during prefix thumb hold is committed to its
@@ -2201,16 +2211,22 @@ static void handle_char_with_held_thumb(
         }
         sm.thumb_used = true;
         cancel_watchdog();
-        buffered_interaction_set(buffered, sm.active_thumb);
+        buffered_interaction_set(buffered, side);
         start_char_timeout();
         sm.state = CHORDIS_THUMB_CHAR_WAIT;
         return;
     }
 
-    output_shifted_kana(kana, sm.active_thumb, event.timestamp);
+    output_shifted_kana(kana, side, event.timestamp);
     sm.thumb_used = true;
     sm.state = CHORDIS_THUMB_HELD;
     start_watchdog();
+}
+
+static void handle_char_with_held_thumb(
+    const uint32_t kana[CHORDIS_KANA_SLOTS],
+    struct zmk_behavior_binding_event event) {
+    handle_char_with_held_thumb_side(kana, event, sm.active_thumb);
 }
 
 static void chordis_on_char_pressed_locked(const uint32_t kana[CHORDIS_KANA_SLOTS],
@@ -2492,14 +2508,13 @@ static void chordis_on_char_pressed_locked(const uint32_t kana[CHORDIS_KANA_SLOT
                 buffered_interaction_clear();
                 sm.state = CHORDIS_CHAR_WAIT;
             } else {
-                /* char1 = unshifted, char2 + thumb = shifted */
+                /* char1 = unshifted, char2 + thumb = shifted (spec 5.3 / 5.5).
+                 * Follow prefix-thumb rules so combo candidates enter
+                 * THUMB_CHAR_WAIT while ordinary characters emit immediately. */
                 output_kana(t1->kana[0], t1->pressed_ts);
                 tracker_free(t1);
-                output_shifted_kana(kana, bside, event.timestamp);
-                sm.thumb_used = true;
                 buffered_interaction_clear();
-                sm.state = CHORDIS_THUMB_HELD;
-                start_watchdog();
+                handle_char_with_held_thumb_side(kana, event, bside);
             }
         }
         break;
@@ -2605,6 +2620,7 @@ static void chordis_on_char_released_locked(struct zmk_behavior_binding_event ev
                 LOG_ERR("hold release failed: pos=%d err=%d; retrying",
                         event.position, ret);
                 th->hold_release_pending = true;
+                th->hold_release_attempts = 0;
                 k_work_reschedule(&th->tapping_term_timer, K_MSEC(10));
                 return;
             }
@@ -3819,9 +3835,22 @@ static void tapping_term_handler_locked(struct k_work *work) {
             return;
         }
         if (ret < 0) {
-            LOG_ERR("hold release retry failed: pos=%d err=%d",
-                    t->position, ret);
-            k_work_reschedule(&t->tapping_term_timer, K_MSEC(10));
+            t->hold_release_attempts++;
+            if (t->hold_release_attempts >= CHORDIS_HOLD_RELEASE_RETRY_MAX_ATTEMPTS) {
+                LOG_ERR("hold release retry abandoned after %u attempts: pos=%d err=%d",
+                        t->hold_release_attempts, t->position, ret);
+                tracker_free(t);
+                transition_after_char_resolution_locked();
+                if (chordis_pending_off_cause != CHORDIS_PENDING_OFF_NONE) {
+                    schedule_pending_off_locked(ev.timestamp);
+                }
+                recover_deferred_release_overflow_locked(ev.timestamp);
+            } else {
+                LOG_ERR("hold release retry failed: pos=%d err=%d (%u/%u)",
+                        t->position, ret, t->hold_release_attempts,
+                        CHORDIS_HOLD_RELEASE_RETRY_MAX_ATTEMPTS);
+                k_work_reschedule(&t->tapping_term_timer, K_MSEC(10));
+            }
         } else {
             LOG_DBG("hold release retry succeeded: pos=%d", t->position);
             tracker_free(t);
@@ -4386,7 +4415,7 @@ static bool try_complete_pending_off_locked(int64_t timestamp,
             if (zmk_keymap_layer_deactivate((zmk_keymap_layer_id_t)off_layer) >= 0) {
                 chordis_active_layer = -1;
                 chordis_host_ime_on = false;
-                enqueue_raw_keycode_tap_locked(LANG2, timestamp);
+                enqueue_raw_keycode_tap_locked(auto_off_ime_keycode, timestamp);
                 if (notify_auto_off_out != NULL) {
                     *notify_auto_off_out = true;
                 }
@@ -4396,10 +4425,11 @@ static bool try_complete_pending_off_locked(int64_t timestamp,
         }
 
         /* Default-layer IME-only auto-off (off_layer == 0): no Chord Input
-         * layer to deactivate; emit LANG2 and clear logical IME state. */
+         * layer to deactivate; emit configured IME keycode and clear logical
+         * IME state. */
         clear_pending_off_locked();
         chordis_host_ime_on = false;
-        enqueue_raw_keycode_tap_locked(LANG2, timestamp);
+        enqueue_raw_keycode_tap_locked(auto_off_ime_keycode, timestamp);
         if (notify_auto_off_out != NULL) {
             *notify_auto_off_out = true;
         }
@@ -4521,12 +4551,19 @@ void chordis_engine_set_combo_timeout_for_test(uint32_t combo_timeout_ms) {
     ENGINE_UNLOCK();
 }
 
+void chordis_engine_set_auto_off_ime_keycode_for_test(uint32_t keycode) {
+    ENGINE_LOCK();
+    auto_off_ime_keycode = keycode;
+    ENGINE_UNLOCK();
+}
+
 void chordis_engine_reset_test_state(void) {
     ENGINE_LOCK();
     last_key_release_ts = -1;
     memset(quick_tap_valid, 0, sizeof(quick_tap_valid));
     memset(quick_tap_release_ts, 0, sizeof(quick_tap_release_ts));
     timing.combo_timeout_ms = 300;
+    auto_off_ime_keycode = LANG2;
     ENGINE_UNLOCK();
 }
 #endif

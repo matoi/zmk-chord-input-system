@@ -244,6 +244,8 @@ Chord Input layer 側の独自配置同士で modifier を重ね押し（modifie
         (MOD_LCTL|MOD_RCTL) S
         (MOD_LALT|MOD_RALT) X
     >;
+    /* 省略時は LANG2、0 で IME keycode 非送信 */
+    auto-off-ime-keycode = <LANG2>;
 
     /* ホスト IME 同期（CONFIG_ZMK_CHORDIS_HOST_SYNC=y）かつ
      * Chordis 文字キー有効（CONFIG_ZMK_BEHAVIOR_CHORDIS=y）の場合に必須。
@@ -265,6 +267,8 @@ Chord Input layer 側の独自配置同士で modifier を重ね押し（modifie
 | `hold-after-partner-release-ms` | 30 | 0–60000 |
 
 `auto-off-keys` は `(modifier mask, encoded keycode)` の組を並べる。
+`auto-off-ime-keycode` は `auto-off-keys` 完了時に送る IME 英数 keycode で、
+省略時は `LANG2`、`0` で送信を無効にする。
 `sequential-ratio-threshold`はms値ではなく、逐次判定でoverlap時間へ掛ける
 無次元の倍率である。
 property 間の意味的な関係は [Chordis 入力仕様](chordis-spec.md)を参照すること。

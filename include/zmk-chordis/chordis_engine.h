@@ -251,6 +251,11 @@ void chordis_engine_arm_auto_off_for_test(int layer, int64_t timestamp);
 void chordis_engine_set_combo_timeout_for_test(uint32_t combo_timeout_ms);
 
 /**
+ * Override auto-off-ime-keycode for host unit tests.
+ */
+void chordis_engine_set_auto_off_ime_keycode_for_test(uint32_t keycode);
+
+/**
  * Reset per-test release/quick-tap history and timing overrides.
  */
 void chordis_engine_reset_test_state(void);

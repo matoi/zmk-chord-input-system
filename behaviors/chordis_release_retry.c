@@ -19,6 +19,7 @@
 LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 
 #define CHORDIS_RELEASE_RETRY_MS 10
+#define CHORDIS_RELEASE_RETRY_MAX_ATTEMPTS 100
 
 #ifndef CONFIG_ZMK_CHORDIS_MAX_TRACKERS
 #define CONFIG_ZMK_CHORDIS_MAX_TRACKERS 10
@@ -28,6 +29,7 @@ LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 struct chordis_release_retry_slot {
     bool pending;
     bool retrying;
+    uint8_t attempts;
     struct zmk_behavior_binding binding;
     struct zmk_behavior_binding_event event;
 };
@@ -77,11 +79,24 @@ static void retry_handler(struct k_work *work) {
         k_mutex_lock(&retry_mutex, K_FOREVER);
         if (ret >= 0) {
             retry_slots[i].pending = false;
+            retry_slots[i].attempts = 0;
             retry_slots[i].binding.behavior_dev = NULL;
             LOG_DBG("deferred binding release succeeded: pos=%d", event.position);
         } else {
-            LOG_ERR("deferred binding release failed: pos=%d err=%d; retrying",
-                    event.position, ret);
+            retry_slots[i].attempts++;
+            if (retry_slots[i].attempts >= CHORDIS_RELEASE_RETRY_MAX_ATTEMPTS) {
+                LOG_ERR("deferred binding release abandoned after %u attempts: "
+                        "pos=%d err=%d",
+                        retry_slots[i].attempts, event.position, ret);
+                retry_slots[i].pending = false;
+                retry_slots[i].attempts = 0;
+                retry_slots[i].binding.behavior_dev = NULL;
+            } else {
+                LOG_ERR("deferred binding release failed: pos=%d err=%d; "
+                        "retrying (%u/%u)",
+                        event.position, ret, retry_slots[i].attempts,
+                        CHORDIS_RELEASE_RETRY_MAX_ATTEMPTS);
+            }
         }
         retry_slots[i].retrying = false;
         k_mutex_unlock(&retry_mutex);
@@ -124,6 +139,7 @@ int chordis_binding_release_or_defer(
     }
     slot->pending = true;
     slot->retrying = false;
+    slot->attempts = 0;
     slot->binding = *binding;
     slot->event = event;
     k_work_reschedule(&retry_work, K_MSEC(CHORDIS_RELEASE_RETRY_MS));

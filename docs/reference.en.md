@@ -250,6 +250,8 @@ providers directly.
         (MOD_LCTL|MOD_RCTL) S
         (MOD_LALT|MOD_RALT) X
     >;
+    /* Defaults to LANG2 when omitted; set to 0 to disable emission */
+    auto-off-ime-keycode = <LANG2>;
 
     /* Required when both CONFIG_ZMK_CHORDIS_HOST_SYNC=y and
      * CONFIG_ZMK_BEHAVIOR_CHORDIS=y; optional for standalone normal-layout
@@ -271,6 +273,8 @@ providers directly.
 | `hold-after-partner-release-ms` | 30 | 0–60000 |
 
 `auto-off-keys` is a sequence of `(modifier mask, encoded keycode)` pairs.
+`auto-off-ime-keycode` configures the IME alphanumeric keycode tapped when
+auto-off completes (defaults to `LANG2` when omitted; `0` disables emission).
 `sequential-ratio-threshold` is a dimensionless multiplier applied to the
 overlap duration; it is not a millisecond value.
 Semantic relationships among these properties are defined in the

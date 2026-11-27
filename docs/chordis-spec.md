@@ -340,8 +340,8 @@ hold-tap文字がholdへ確定せずOFFになった場合、tapとして単独�
 
 文字comboが優先して成立しない場合、次のように割り当てる。
 
-- `d1 <= d2`: 文字aと親指sを組にし、文字bを次の判定へ残す
-- `d1 > d2`: 文字aを単独とし、親指sと文字bを組にする
+- `d1 <= d2`: 文字aと親指sを組にし、文字bを次の判定（`CHAR_WAIT`）へ残す。文字bの解決時点でも親指sが物理的に押され続けていれば、`THUMB_HELD`へ戻って後続文字のシフトとして継続する
+- `d1 > d2`: 文字aを単独とし、親指sと文字bを組にする。文字bが通常文字ならシフト面を即時出力して`THUMB_HELD`へ移り、combo candidateなら5.5の親指先行規則と同じく`THUMB_CHAR_WAIT`へ入って後続のcombo相手を待つ
 
 同距離では先行文字を優先する。
 
@@ -519,12 +519,15 @@ effective deadlineの最大値を使う。
 
 - hold bindingのpressが失敗した場合、そのhold-tapキーを抑止し、残るplain文字を
   かなとして回収する
-- hold bindingのreleaseが失敗した場合、hold状態を失わず10 ms後にreleaseを再試行
+- hold bindingのreleaseが失敗した場合、hold状態を失わず10 ms間隔で最大100回
+  （約1000 ms）までreleaseを再試行する。上限に達しても成功しない場合は、永久ロック
+  アウトを防ぐためエラーを記録してそのhold trackerを放棄し、待機中の遷移を再評価
   する
 - 親指tap、default-layer replay、passthrough bindingのreleaseが失敗した場合、
-  bindingとeventを保持して10 ms間隔で成功まで再試行する。その間は、新しい
-  Chordis pressとengine flushを抑止し、解放できていないmodifierやlayerの影響下へ
-  かなを出力しない
+  bindingとeventを保持して10 ms間隔で最大100回（約1000 ms）まで再試行する。再試行
+  中は新しいChordis pressとengine flushを抑止し、解放できていないmodifierやlayerの
+  影響下へかなを出力しない。上限に達しても成功しない場合は、永久ロックアウトを防ぐ
+  ためエラーを記録して該当スロットを放棄し、通常処理へ復帰する
 
 > **NICOLAとの差分:** 文字キーのmodifier-on-hold、rolling保護、partner制約、
 > quick tapおよびbase-layer replayはChordis固有の拡張である。
@@ -919,13 +922,13 @@ active時にdefault-layer bindingへ分岐する通常のconditional passthrough
 
 `auto-off-keys`はmodifier maskとencoded keycodeの組を保持する。Chord Input mode
 中に一致するshortcutが押されたら、bufferをflushし、active Chord Input layerを
-OFFにし、IME英数keycodeを送る。
+OFFにし、`auto-off-ime-keycode`（既定`LANG2`、`0`で非送信）を送る。
 
 また、外部ホスト同期によりアクティブホストの `ime_on == true` が判明している場合
 （`suppress_layer == true` による通常配列モード中や、`chord-input-layer` を持たない
 単体利用構成を含む）、Chord Input layer が非アクティブ（default layer 上）であっても
 一致する shortcut で遅延 `AUTO_OFF` を武装し、修飾キー解放後にレイヤー変更なしで
-IME 英数 keycode（`LANG2`）を送信する（`ime_on == false` のときは発火しない）。
+`auto-off-ime-keycode`を送信する（`ime_on == false` のときは発火しない）。
 
 これはmulti-step shortcutとIME driftを緩和するが、OS側状態を自動検出するもの
 ではない。外部ホスト同期を有効にした場合でも`auto-off-keys`は独立して機能し、
