@@ -1649,9 +1649,10 @@ static struct key_tracker *tracker_newest_matching(
  * dakuten face of し + YO from center-shift face of る).
  *
  * Priority:
- *   1. shifted_a + any face of b  (e.g. じ + よ → じょ)
- *   2. any face of a + shifted_b
- *   3. any remaining combination   (fallback via lookup_any_combo)
+ *   1. shifted_a + shifted_b      (both current shift faces, order-independent)
+ *   2. shifted_a + any face of b  (e.g. じ + よ → じょ)
+ *   3. any face of a + shifted_b
+ *   4. any remaining combination  (fallback via lookup_any_combo)
  */
 static uint32_t lookup_shifted_combo(const uint32_t kana_a[CHORDIS_KANA_SLOTS],
                                      const uint32_t kana_b[CHORDIS_KANA_SLOTS],
@@ -1661,7 +1662,13 @@ static uint32_t lookup_shifted_combo(const uint32_t kana_a[CHORDIS_KANA_SLOTS],
     uint32_t sb = kana_b[idx];
     uint32_t result;
 
-    /* Priority 1: shifted_a + any face of b */
+    /* Priority 1: shifted_a + shifted_b (commutative) */
+    if (sa != KANA_NONE && sb != KANA_NONE) {
+        result = lookup_char_combo(sa, sb);
+        if (result != KANA_NONE) return result;
+    }
+
+    /* Priority 2: shifted_a + any face of b */
     if (sa != KANA_NONE) {
         for (int j = 0; j < CHORDIS_KANA_SLOTS; j++) {
             if (kana_b[j] != KANA_NONE) {
@@ -1671,7 +1678,7 @@ static uint32_t lookup_shifted_combo(const uint32_t kana_a[CHORDIS_KANA_SLOTS],
         }
     }
 
-    /* Priority 2: any face of a + shifted_b */
+    /* Priority 3: any face of a + shifted_b */
     if (sb != KANA_NONE) {
         for (int i = 0; i < CHORDIS_KANA_SLOTS; i++) {
             if (kana_a[i] != KANA_NONE) {
@@ -1681,7 +1688,7 @@ static uint32_t lookup_shifted_combo(const uint32_t kana_a[CHORDIS_KANA_SLOTS],
         }
     }
 
-    /* Priority 3: any combination */
+    /* Priority 4: any combination */
     return lookup_any_combo(kana_a, kana_b);
 }
 

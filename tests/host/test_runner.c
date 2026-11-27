@@ -4188,6 +4188,43 @@ static void test_cross_hand_dakuten_markers(void) {
     TEST_END();
 }
 
+static void test_shifted_combo_prefers_both_shifted_faces(void) {
+    TEST_BEGIN("S-2.2: shifted combo prioritizes both current shift faces symmetrically");
+    /* HI+YU -> HYU is already registered; also register HI+YO -> HYO.
+     * Key A = [KANA_YU, KANA_HI], Key B = [KANA_YU, KANA_YO].
+     * Under SHIFT_0:
+     *   - both shifted = HI + YO -> HYO (Priority 1, order-independent!)
+     *   - shifted_A + unshifted_B = HI + YU -> HYU (old Priority 1 would beat HYO) */
+    chordis_register_char_combo(KANA_HI, KANA_YO, KANA_HYO);
+
+    uint32_t key_a[CHORDIS_KANA_SLOTS] = {
+        KANA_YU, KANA_HI, KANA_NONE, KANA_NONE, KANA_NONE
+    };
+    uint32_t key_b[CHORDIS_KANA_SLOTS] = {
+        KANA_YU, KANA_YO, KANA_NONE, KANA_NONE, KANA_NONE
+    };
+
+    /* Order A -> B under SHIFT_0 -> HYO */
+    press_thumb(CHORDIS_SIDE_LEFT, 40, 0);
+    press_kana(key_a, 10, 10);
+    press_kana(key_b, 11, 20);
+    release_char(11, 40);
+    release_char(10, 50);
+    release_thumb(CHORDIS_SIDE_LEFT, 40, 60);
+    expect_romaji("hyo");
+
+    /* Reverse order B -> A under SHIFT_0 -> also HYO */
+    mock_reset();
+    press_thumb(CHORDIS_SIDE_LEFT, 40, 100);
+    press_kana(key_b, 11, 110);
+    press_kana(key_a, 10, 120);
+    release_char(10, 140);
+    release_char(11, 150);
+    release_thumb(CHORDIS_SIDE_LEFT, 40, 160);
+    expect_romaji("hyo");
+    TEST_END();
+}
+
 int main(int argc, char **argv) {
     if (argc > 1 && strcmp(argv[1], "-v") == 0) {
         mock_verbose = 1;
@@ -4369,6 +4406,7 @@ int main(int argc, char **argv) {
     test_char_thumb_wait_d1_gt_d2_buffers_combo_candidate();
     test_extended_kana_portable_romaji_and_silent_markers();
     test_cross_hand_dakuten_markers();
+    test_shifted_combo_prefers_both_shifted_faces();
 
     fprintf(stderr, "\n%d run, %d failed\n", tests_run, tests_failed);
     return tests_failed == 0 ? 0 : 1;
