@@ -259,12 +259,42 @@ chordis-bridge/
 
 ---
 
-## 5. 関連する既存ドキュメント・コード
+## 5. 運用メモ・将来の改善検討
 
-- 規範仕様: [docs/chordis-spec.md](chordis-spec.md)（特に [§7 LayerとIME](chordis-spec.md#L786-L808), [§10 Passthrough Word](chordis-spec.md#L840-L865), [§12 Auto-Off](chordis-spec.md#L894-L902)）
+### 5.1 BLE 接続時の IME 切替直後レイテンシ調査（様子見中）
+
+- **観測状況（2026-11-27）**:
+  - BLE 接続時（`LiNEA40`・`disable_chord_layer = true`・`LANG1`/`LANG2` 切替）に、IME 切替直後の 1 打目が普段の倍くらい少し引っかかる実感があった。
+  - メニューバーの `chordis-bridge` で Sync ON / Pause Sync を切り替えて比較したところ、その場ではどちらも顕著な遅延は再現しなかった。常時発生するボトルネックではなく、タイミング依存の揺らぎと見て現状のまま様子見としている。
+- **考えられるタイミング要因**:
+  1. **BLE 接続間隔・TX バッファの瞬間的な重なり**: `LANG1`/`LANG2` 直後に `Host→KB Write` と `KB→Host ACK Notify` が走る。`CONFIG_BT_BUF_ACL_TX_COUNT=3` / `CONFIG_BT_L2CAP_TX_BUF_COUNT=5` をキーボード入力・ポインティング（125 Hz トラックボール等）・スプリット通信・Host Sync ACK で共有しているため、1 打目と ACK 送信が同じ接続間隔（7.5〜15 ms）に重なると 1〜2 間隔（+15〜30 ms）ズレ得る。
+  2. **返信送信がシステムワークキュー上で実行されている**: [behaviors/chordis_host_sync_hid.c](../behaviors/chordis_host_sync_hid.c) の `answer_requests()` は Zephyr システムワークキュー（優先度 `-1`、協調スレッド）上で直接 `ble_reply()`（`bt_gatt_notify()` → 内部で `bt_att_chan_create_pdu(..., K_FOREVER)`）および `usb_reply()`（`k_sem_take(..., K_MSEC(50))`）を呼んでいる。TX バッファ枯渇時にブロックすると、同じシステムワークキュー上の入力処理（特にスプリット子機からの `peripheral_event_work`）と干渉し得る。
+  3. **Host Sync 無関係の要因**: ホスト向け BLE のスレーブレイテンシ（ZMK 既定 `CONFIG_BT_PERIPHERAL_PREF_LATENCY=30`）や、macOS 標準 IME（Kotoeri）自体の切替直後コスト。
+  - ※BLE Output Report 特性の `BT_GATT_CHRC_WRITE` は HOGP 仕様上の必須プロパティのため、削除は行わない。
+- **再発時の切り分け手順**:
+  1. 遅延を感じたタイミングで `chordis-bridge` を **Pause Sync** にし、直ちに解消するか A/B 確認する。
+  2. スプリットキーボードの peripheral 側と central 側で体感差があるか確認する。
+  3. `chordis-bridge --debug` を一時起動し、`IME changed → tx → rx ACK` の実測ミリ秒を確認する。
+- **将来の予防的改善案（返信送信のワークキュー分離）**:
+  - **方針**: 状態更新・レイヤー切替・`zmk_chordis_ime_state_changed` 発行（`chordis_host_sync_handle_packet()`）は 0 ms 反映・イベント順序・スタック余裕（2048 B）を維持するためシステムワークキューに残し、ブロックし得る **返信送信（`ble_reply` / `usb_reply`）のみ** を別ワークキューへ逃がす（ZMK 本体 `app/src/hog.c` の `hog_work_q` と同じ設計方針）。プロトコルおよびホスト側変更は不要。
+  - **逃がし先の選択肢**:
+    - **案 A: `zmk_workqueue_lowprio_work_q()` 流用**（優先度 10, スタック 768 B）— バッテリー報告や RGB が有効な構成では RAM 増がほぼゼロ（返信 `k_msgq` 数十バイトのみ）。バッテリー取得等と重なった瞬間だけ ACK 返信が数十 ms 遅れ得るが、レイヤー切替は先に完了済みで bridge 側 ACK timeout も 1500 ms のため実用影響は極小。低優先度キュー未使用構成では `select ZMK_LOW_PRIORITY_WORK_QUEUE` により約 900 B 増。
+    - **案 B: 専用ワークキュー追加**（優先度 5〜6, スタック 768 B）— 他機能の影響を受けない代わり、スレッド＋スタックで約 900〜1024 B の RAM を消費。
+  - **共通の副作用・限界**:
+    - システムワークキューが詰まる最悪ケースは防げるが、BLE 接続上の TX バッファ競合（`CONFIG_BT_BUF_ACL_TX_COUNT`）自体は変わらないため、+15 ms 程度の軽い揺らぎを完全にゼロにするものではない。
+    - 返信 `k_msgq`（例：深さ 4）満杯時は ACK を破棄する扱いとなる（1 in-flight 運用のため通常は最大 1 件）。
+    - BLE 返信キュー経由時に `bt_conn_ref` / `bt_conn_unref` の所有権引き継ぎ（送信後・キュー満杯時の解放漏れ防止）を厳密に管理する必要がある。
+
+---
+
+## 6. 関連する既存ドキュメント・コード
+
+- 規範仕様: [docs/chordis-spec.md](chordis-spec.md)（特に [§7 LayerとIME](chordis-spec.md#L786-L822), [§10 Passthrough Word](chordis-spec.md#L854-L884), [§12 Auto-Off](chordis-spec.md#L913-L930)）
 - 設計文書: [docs/design.md](design.md)
 - リファレンス: [docs/reference.md](reference.md)
 - 関連実装:
+  - [behaviors/chordis_host_sync.c](../behaviors/chordis_host_sync.c)
+  - [behaviors/chordis_host_sync_hid.c](../behaviors/chordis_host_sync_hid.c)
   - [behaviors/behavior_cdis_toggle.c](../behaviors/behavior_cdis_toggle.c)
   - [behaviors/behavior_cdis_passthrough_word.c](../behaviors/behavior_cdis_passthrough_word.c)
   - [behaviors/chordis_engine.c](../behaviors/chordis_engine.c)
