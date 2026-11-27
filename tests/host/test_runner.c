@@ -4125,6 +4125,20 @@ static void test_char_thumb_wait_d1_gt_d2_buffers_combo_candidate(void) {
     TEST_END();
 }
 
+static void test_extended_kana_portable_romaji_and_silent_markers(void) {
+    TEST_BEGIN("S-6: extended kana use portable romaji and standalone markers are silent");
+    chordis_output_kana(KANA_WI, 10);
+    chordis_output_kana(KANA_WE, 20);
+    chordis_output_kana(KANA_WO2, 30);
+    chordis_output_kana(KANA_TU2, 40);
+    chordis_output_kana(KANA_DU2, 50);
+    chordis_output_kana(KANA_DAKUTEN, 60);
+    chordis_output_kana(KANA_HANDAKUTEN, 70);
+    chordis_output_kana(KANA_KOGAKI, 80);
+    expect_romaji("uxiuxeuxotoxudoxu");
+    TEST_END();
+}
+
 int main(int argc, char **argv) {
     if (argc > 1 && strcmp(argv[1], "-v") == 0) {
         mock_verbose = 1;
@@ -4304,6 +4318,7 @@ int main(int argc, char **argv) {
     test_release_retry_abandons_after_max_attempts();
     test_hold_release_retry_abandons_after_max_attempts();
     test_char_thumb_wait_d1_gt_d2_buffers_combo_candidate();
+    test_extended_kana_portable_romaji_and_silent_markers();
 
     fprintf(stderr, "\n%d run, %d failed\n", tests_run, tests_failed);
     return tests_failed == 0 ? 0 : 1;

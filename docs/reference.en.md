@@ -215,6 +215,10 @@ layer).
 ### Stateful behaviors
 
 ```dts
+#include <zmk-chordis/helpers.h>
+
+ZMK_CDIS_BOUNDARY(cdis_caps_word, bindings = <&caps_word>;)
+
 &cdis_config {
     passthrough-behaviors = <&caps_word &shift_word>;
 };
@@ -224,11 +228,12 @@ Each target must implement the provider ABI: its device data begins with
 `bool active`. See the [Chordis Input Specification](chordis-spec.md) for the
 external-provider ABI, pre-activation commit requirement, and explicit C API.
 
-The current release does not provide a pre-activation adapter for external
-providers. Invoking `&shift_word` or `&caps_word` directly from the Chord Input
-layer can therefore emit previously pending input after the provider becomes
-active. Keymaps that cannot accept this ordering must not activate those
-providers directly.
+To activate or toggle `&caps_word` or `&shift_word` from the Chord Input layer,
+wrap it with `ZMK_CDIS_BOUNDARY` (a `zmk,behavior-chord-input-passthrough`
+instance with `boundary-only;` set) and place the generated binding (e.g.
+`&cdis_caps_word`) in the keymap. A `boundary-only` wrapper never falls through
+to the default layer while passthrough is active; it always commits pending
+kana and invokes its inner binding.
 
 ## Global Configuration
 

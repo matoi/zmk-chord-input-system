@@ -4139,11 +4139,12 @@ static void watchdog_handler_locked(struct k_work *work) {
 /* ── Romaji output table ──────────────────────────────────── */
 
 /*
- * Each kana ID maps to a romaji string (up to 3 characters).
+ * Each kana ID maps to a romaji string (up to 4 characters).
  * The OS IME in romaji input mode converts these to kana.
  *
  * Convention: nihon-shiki (si, ti, tu, hu) which all major Japanese
- * IMEs accept. x-prefix for small kana (xa, xtu).
+ * IMEs accept. x-prefix for small kana (xa, xtu) and portable
+ * decomposed spellings (uxi/uxe/uxo, toxu/doxu) for extended kana.
  */
 static const char * const romaji_table[KANA_COUNT] = {
     [KANA_NONE] = "",
@@ -4231,8 +4232,8 @@ static const char * const romaji_table[KANA_COUNT] = {
     [KANA_FA]  = "fa",  [KANA_FI]  = "fi",  [KANA_FE]  = "fe",
     [KANA_FO]  = "fo",
     [KANA_TI2] = "thi", [KANA_DI2] = "dhi",
-    [KANA_TU2] = "twu", [KANA_DU2] = "dwu",
-    [KANA_WI]  = "whi", [KANA_WE]  = "whe", [KANA_WO2] = "who",
+    [KANA_TU2] = "toxu", [KANA_DU2] = "doxu",
+    [KANA_WI]  = "uxi",  [KANA_WE]  = "uxe",  [KANA_WO2] = "uxo",
     [KANA_SYE] = "sye", [KANA_ZYE] = "zye", [KANA_TYE] = "tye",
     [KANA_SMALL_WA] = "xwa",
 };

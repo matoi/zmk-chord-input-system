@@ -211,6 +211,10 @@ Chord Input layer 側の独自配置同士で modifier を重ね押し（modifie
 ### 状態を持つ Behavior
 
 ```dts
+#include <zmk-chordis/helpers.h>
+
+ZMK_CDIS_BOUNDARY(cdis_caps_word, bindings = <&caps_word>;)
+
 &cdis_config {
     passthrough-behaviors = <&caps_word &shift_word>;
 };
@@ -220,9 +224,11 @@ Chord Input layer 側の独自配置同士で modifier を重ね押し（modifie
 外部 behavior の ABI と pre-activation commit の要件、および明示的 C API は
 [Chordis 入力仕様](chordis-spec.md)を参照すること。
 
-現行releaseには外部provider用のpre-activation adapterがない。Chord Input layerから
-`&shift_word`や`&caps_word`を直接起動すると、起動前の保留入力がproviderのactive化後に
-出力される場合がある。この順序を許容できないkeymapでは直接起動しないこと。
+Chord Input layer から `&caps_word` や `&shift_word` を起動・トグルする場合は、直接
+配置せず `ZMK_CDIS_BOUNDARY`（`boundary-only;` を有効にした
+`zmk,behavior-chord-input-passthrough`）で包んだ binding（例: `&cdis_caps_word`）を
+配置する。`boundary-only` wrapper は provider が active の間も default layer へ分岐
+せず、常に保留中のかなを commit してから内側の binding を invoke する。
 
 ## Global Config
 

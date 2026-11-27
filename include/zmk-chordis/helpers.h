@@ -35,4 +35,24 @@
         }; \
     };
 
+/*
+ * ZMK_CDIS_BOUNDARY: create a boundary-only wrapper for stateful toggle
+ * providers (e.g. &caps_word, &shift_word) on the Chord Input layer.
+ * Always commits pending kana before invoking the inner binding, even while
+ * passthrough is active, so re-invoking can toggle the provider off cleanly.
+ *
+ * Usage:
+ *   ZMK_CDIS_BOUNDARY(cdis_caps_word, bindings = <&caps_word>;)
+ */
+#define ZMK_CDIS_BOUNDARY(name, ...) \
+    / { \
+        behaviors { \
+            name: name { \
+                ZMK_BEHAVIOR_CORE_cdis_passthrough; \
+                boundary-only; \
+                __VA_ARGS__ \
+            }; \
+        }; \
+    };
+
 #endif /* ZMK_CHORDIS_HELPERS_H */

@@ -18,3 +18,10 @@ properties:
     description: |
       The inner binding to invoke when no modifier is active.
       Example: bindings = <&kp LCTRL>;
+  boundary-only:
+    type: boolean
+    description: |
+      Always commit pending chord-input characters and invoke the inner
+      binding without falling through to the default layer when passthrough
+      is active. Use this to wrap stateful toggle providers such as
+      &caps_word or &shift_word on the chord-input layer.

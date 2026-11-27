@@ -49,6 +49,7 @@ LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 
 struct behavior_cdis_passthrough_config {
     struct zmk_behavior_binding binding;
+    bool boundary_only;
 };
 
 /* Per-position state to track how press was handled */
@@ -75,10 +76,14 @@ static int cdis_pt_binding_pressed(struct zmk_behavior_binding *binding,
         return ZMK_BEHAVIOR_OPAQUE;
     }
 
+    const struct device *dev = zmk_behavior_get_binding(binding->behavior_dev);
+    const struct behavior_cdis_passthrough_config *cfg = dev->config;
+
     bool sync_off_completed =
         chordis_engine_complete_pending_off_if_ready(event.timestamp);
 
-    if (sync_off_completed || chordis_should_passthrough()) {
+    if (sync_off_completed ||
+        (!cfg->boundary_only && chordis_should_passthrough())) {
         const struct zmk_behavior_binding *base =
             zmk_keymap_get_layer_binding_at_idx(zmk_keymap_layer_default(), pos);
         if (base == NULL || base->behavior_dev == NULL ||
@@ -103,9 +108,6 @@ static int cdis_pt_binding_pressed(struct zmk_behavior_binding *binding,
         pt_state[pos] = PT_BASE;
         return ZMK_BEHAVIOR_OPAQUE;
     }
-
-    const struct device *dev = zmk_behavior_get_binding(binding->behavior_dev);
-    const struct behavior_cdis_passthrough_config *cfg = dev->config;
 
     LOG_DBG("passthrough: invoking inner binding %s pos=%d",
             cfg->binding.behavior_dev, pos);
@@ -174,6 +176,7 @@ static const struct behavior_driver_api behavior_cdis_passthrough_driver_api = {
     static const struct behavior_cdis_passthrough_config                                         \
         behavior_cdis_passthrough_config_##n = {                                                 \
             .binding = ZMK_KEYMAP_EXTRACT_BINDING(0, DT_DRV_INST(n)),                             \
+            .boundary_only = DT_INST_PROP(n, boundary_only),                                      \
         };                                                                                        \
     BEHAVIOR_DT_INST_DEFINE(n, NULL, NULL, NULL,                                                  \
                             &behavior_cdis_passthrough_config_##n, POST_KERNEL,                  \

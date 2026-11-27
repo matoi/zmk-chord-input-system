@@ -147,7 +147,7 @@ Chord Input layerは最下位のnon-default layer、すなわちdefault layerの
 
 - B01単独はピリオド
 - B10単独は中点
-- D12は単独が濁点、シフトが半濁点
+- D12は論理配置として単独が濁点（`KANA_DAKUTEN`）、シフトが半濁点（`KANA_HANDAKUTEN`）を持つ。ただし、ローマ字出力バックエンドでは直前のかなへ単独の濁点／半濁点を後付け合成する汎用ASCII綴りが存在しないため、現行実装ではD12単独／シフトともに無出力とする
 
 NICOLAプリセットの`shift 0`は左親指、`shift 1`は右親指とする。shift 2および
 shift 3は使用しない。
@@ -220,6 +220,12 @@ comboおよび非かなkeycode面を提供する。
 - `KANA_KA` → `k`, `a`
 - `KANA_SI` → `s`, `i`
 - `KANA_KYA` → `k`, `y`, `a`
+- `KANA_WI` → `u`, `x`, `i`（主要IME間で共通に変換される分解綴りを採用。同様に `KANA_WE`→`uxe`、`KANA_WO2`→`uxo`、`KANA_TU2`→`toxu`、`KANA_DU2`→`doxu`）
+
+句読点のうち `KANA_KUTEN` と `KANA_PERIOD` はともに `.`、`KANA_TOUTEN` と `KANA_COMMA` は
+ともに `,` として送出し、実際に確定する全角記号はOS側IMEの句読点設定に従う。
+`KANA_DAKUTEN`、`KANA_HANDAKUTEN` および `KANA_KOGAKI` は文字コンボ専用のマーカーID
+であり、単独で出力対象になっても何も送信しない。
 
 ChordisはOSのIMEがこれらをかなへ変換することを前提とする。
 
@@ -905,18 +911,17 @@ ZMKまたはproviderのrevision更新時はABIを再検証する。Chordis所有
 adapterまたはprovider自身の明示的C API連携を使い、providerがactiveになる前に
 保留入力をcommitする。active化後のpollだけに依存してはならない。
 
-現行releaseは、外部providerを起動するためのChordis-aware activation adapterを
-提供しない。したがってChord Input layerから`&shift_word`や`&caps_word`を直接
-invokeすると、起動前に保留されていた入力がproviderのactive化後に出力されることが
-ある。たとえば、かな入力をbufferした後で`&shift_word`をactive化すると、その
-bufferはshift-wordが有効な状態でflushされ得る。この順序を許容できないkeymapは、
-providerを直接起動してはならない。
+Chord Input layerから`&shift_word`や`&caps_word`など外部providerを起動・トグルする
+場合は、`boundary-only`を有効にした`zmk,behavior-chord-input-passthrough`
+（`ZMK_CDIS_BOUNDARY`マクロ）で包んで配置する。`boundary-only`を設定したwrapperは、
+providerがactiveの間でもdefault-layer bindingへ分岐せず、常に保留入力をcommitして
+からinner bindingをinvokeする（ただし遅延OFFの同期完了でChord Input layerが閉じた
+直後のpressは通常どおりdefault layerへフォールバックする）。
 
-active時にdefault-layer bindingへ分岐する通常のconditional passthrough wrapperは、
-このactivation adapterの代替にはならない。`&shift_word`のように再invokeでOFFへ
-切り替えるproviderでは、active時にもinner bindingをinvokeする必要があるためである。
-将来adapterを追加する場合は、providerの状態にかかわらず、保留入力をcommitしてから
-常にinner bindingをinvokeする境界専用wrapperとする。
+wrapperを介さずChord Input layerから`&shift_word`や`&caps_word`を直接invokeすると、
+起動前に保留されていた入力がproviderのactive化後に出力されることがある。また、
+`boundary-only`を指定しない通常のconditional passthrough wrapperは、active時の
+再invokeがdefault layerへ分岐するためトグル型providerの代替にはならない。
 
 ## 12. Auto-Off
 

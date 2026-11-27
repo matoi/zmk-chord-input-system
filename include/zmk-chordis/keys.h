@@ -239,11 +239,11 @@
 #define KANA_FO  170  /* ふぉ → fo  */
 #define KANA_TI2 171  /* てぃ → thi */
 #define KANA_DI2 172  /* でぃ → dhi */
-#define KANA_TU2 173  /* とぅ → twu */
-#define KANA_DU2 174  /* どぅ → dwu */
-#define KANA_WI  175  /* うぃ → whi */
-#define KANA_WE  176  /* うぇ → whe */
-#define KANA_WO2 177  /* うぉ → who */
+#define KANA_TU2 173  /* とぅ → toxu */
+#define KANA_DU2 174  /* どぅ → doxu */
+#define KANA_WI  175  /* うぃ → uxi  */
+#define KANA_WE  176  /* うぇ → uxe  */
+#define KANA_WO2 177  /* うぉ → uxo  */
 #define KANA_SYE 178  /* しぇ → sye */
 #define KANA_ZYE 179  /* じぇ → zye */
 #define KANA_TYE 180  /* ちぇ → tye */
