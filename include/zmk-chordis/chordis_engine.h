@@ -224,6 +224,14 @@ int chordis_engine_sync_activate(int layer);
 int chordis_engine_sync_deactivate(int layer, int64_t timestamp);
 
 /**
+ * Mirror the active host IME state and layer-suppression flag into the engine
+ * so auto-off-keys and &cdis_on can consult them without acquiring host_sync_mutex.
+ */
+void chordis_engine_set_sync_state(bool host_ime_on, bool layer_suppressed);
+bool chordis_engine_is_host_ime_on(void);
+bool chordis_engine_is_layer_suppressed(void);
+
+/**
  * Optional callback invoked (outside ENGINE_LOCK) when a local mode change
  * (&cdis_on, &cdis_off, or auto-off) changes the Chord Input active state.
  */

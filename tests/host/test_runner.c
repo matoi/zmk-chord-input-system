@@ -3515,6 +3515,185 @@ static void test_host_sync_local_toggle_updates_slot_and_clears_pending_off(void
     TEST_END();
 }
 
+static int test_ime_event_count;
+static bool test_ime_event_last_on;
+static bool test_ime_event_last_suppressed;
+
+static void test_ime_event_recorder(bool ime_on, bool layer_suppressed) {
+    test_ime_event_count++;
+    test_ime_event_last_on = ime_on;
+    test_ime_event_last_suppressed = layer_suppressed;
+}
+
+static void sync_make_ime_req(uint8_t out[8], uint8_t state, uint8_t flags) {
+    memset(out, 0, 8);
+    out[0] = CHORDIS_HOST_SYNC_MAGIC_0;
+    out[1] = CHORDIS_HOST_SYNC_MAGIC_1;
+    out[2] = CHORDIS_HOST_SYNC_VERSION;
+    out[3] = CHORDIS_SYNC_CMD_IME;
+    out[4] = state;
+    out[5] = flags;
+}
+
+static void test_host_sync_suppress_layer_separates_ime_and_layer(void) {
+    TEST_BEGIN("host-sync: SUPPRESS_LAYER syncs true ime_on without activating Chord Input layer");
+    chordis_host_sync_init(1);
+    chordis_host_sync_set_initial_endpoint(chordis_sync_ep_usb());
+    test_ime_event_count = 0;
+    chordis_host_sync_register_ime_event_cb_for_test(test_ime_event_recorder);
+
+    uint8_t req[8], rsp[8];
+    /* IME ON + SUPPRESS_LAYER: layer stays OFF, but ime_on=true & layer_suppressed=true */
+    sync_make_ime_req(req, 1, CHORDIS_SYNC_REQ_FLAG_SUPPRESS_LAYER);
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 10, rsp);
+    CHECK(rsp[3] == CHORDIS_SYNC_RSP_ACK, "ACK returned");
+    CHECK(rsp[4] == 0, "Chord Input layer stays OFF");
+    CHECK((rsp[5] & CHORDIS_SYNC_FLAG_IME_ON) != 0, "ACK reports true ime_on=1");
+    CHECK((rsp[5] & CHORDIS_SYNC_FLAG_LAYER_SUPPRESSED) != 0, "ACK reports layer_suppressed=1");
+    CHECK(chordis_engine_get_active_layer() == -1, "engine layer inactive");
+    CHECK(chordis_host_sync_is_ime_on(), "public API reports ime_on=true");
+    CHECK(chordis_host_sync_is_layer_suppressed(), "public API reports layer_suppressed=true");
+    CHECK(chordis_engine_is_host_ime_on(), "engine mirrors host_ime_on=true");
+    CHECK(chordis_engine_is_layer_suppressed(), "engine mirrors layer_suppressed=true");
+    CHECK(test_ime_event_count == 1 && test_ime_event_last_on && test_ime_event_last_suppressed,
+          "ime_state_changed raised (true, true)");
+    CHECK(mock_event_count == 0, "no LANG1/LANG2 emitted");
+
+    /* Idempotent repeat must not re-fire ime_state_changed */
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 20, rsp);
+    CHECK(test_ime_event_count == 1, "idempotent repeat does not re-emit event");
+
+    /* Unchecking suppress_layer while IME is ON immediately activates layer (no LANG1) */
+    sync_make_ime_req(req, 1, 0);
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 30, rsp);
+    CHECK(rsp[4] == 1, "Chord Input layer activated");
+    CHECK((rsp[5] & CHORDIS_SYNC_FLAG_IME_ON) != 0, "ACK still reports ime_on=1");
+    CHECK((rsp[5] & CHORDIS_SYNC_FLAG_LAYER_SUPPRESSED) == 0, "ACK reports layer_suppressed=0");
+    CHECK(chordis_engine_get_active_layer() == 1, "engine layer=1");
+    CHECK(test_ime_event_count == 2 && test_ime_event_last_on && !test_ime_event_last_suppressed,
+          "ime_state_changed raised (true, false)");
+    CHECK(mock_event_count == 0, "no LANG1 emitted on unsuppress");
+
+    /* Re-enabling suppress_layer while IME is ON closes layer without LANG2, keeping ime_on=true */
+    sync_make_ime_req(req, 1, CHORDIS_SYNC_REQ_FLAG_SUPPRESS_LAYER);
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 40, rsp);
+    CHECK(rsp[4] == 0, "Chord Input layer closed");
+    CHECK((rsp[5] & CHORDIS_SYNC_FLAG_IME_ON) != 0, "true ime_on remains 1");
+    CHECK((rsp[5] & CHORDIS_SYNC_FLAG_LAYER_SUPPRESSED) != 0, "layer_suppressed=1");
+    CHECK(chordis_engine_get_active_layer() == -1, "engine layer inactive");
+    CHECK(mock_event_count == 0, "no LANG2 emitted on suppress");
+
+    chordis_host_sync_register_ime_event_cb_for_test(NULL);
+    TEST_END();
+}
+
+static void test_host_sync_default_layer_auto_off_emits_lang2_only(void) {
+    TEST_BEGIN("host-sync: default-layer AUTO_OFF (layer 0) taps LANG2 and updates ime_on");
+    chordis_host_sync_init(1);
+    chordis_host_sync_set_initial_endpoint(chordis_sync_ep_usb());
+    test_ime_event_count = 0;
+    chordis_host_sync_register_ime_event_cb_for_test(test_ime_event_recorder);
+
+    uint8_t req[8], rsp[8];
+    sync_make_ime_req(req, 1, CHORDIS_SYNC_REQ_FLAG_SUPPRESS_LAYER);
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 10, rsp);
+    CHECK(chordis_engine_get_active_layer() == -1, "on default layer");
+    CHECK(chordis_host_sync_is_ime_on(), "host IME is ON");
+
+    /* Simulate Ctrl+X auto-off armed on default layer (layer=0) while Ctrl held */
+    mock_explicit_mods = MOD_LCTL;
+    chordis_engine_arm_auto_off_for_test(0, 20);
+    CHECK(chordis_engine_is_pending_off(), "default-layer AUTO_OFF armed");
+    mock_advance_time(5);
+    CHECK(mock_event_count == 0, "LANG2 deferred while modifier held");
+
+    /* Release modifier -> workqueue completes default-layer AUTO_OFF */
+    mock_explicit_mods = 0;
+    chordis_engine_arm_auto_off_for_test(0, 30);
+    mock_advance_time(5);
+    CHECK(!chordis_engine_is_pending_off(), "pending_off cleared");
+    CHECK(!chordis_host_sync_is_ime_on(), "logical ime_on cleared to false");
+    CHECK(!chordis_engine_is_host_ime_on(), "engine host_ime_on cleared");
+    CHECK(mock_layer_deactivate_count == 0, "default layer 0 is never deactivated");
+    CHECK(mock_event_count == 2 &&
+          mock_event_log[0].kind == MOCK_EVT_KEYCODE_PRESS &&
+          mock_event_log[0].value == LANG2 &&
+          mock_event_log[1].kind == MOCK_EVT_KEYCODE_RELEASE &&
+          mock_event_log[1].value == LANG2,
+          "LANG2 tapped once on default-layer AUTO_OFF");
+    CHECK(test_ime_event_count == 2 && !test_ime_event_last_on && test_ime_event_last_suppressed,
+          "ime_state_changed raised (false, true)");
+
+    chordis_host_sync_register_ime_event_cb_for_test(NULL);
+    TEST_END();
+}
+
+static void test_host_sync_standalone_layerless_mode(void) {
+    TEST_BEGIN("host-sync: standalone layer-less mode (target_layer=-1) syncs ime_on & events");
+    chordis_host_sync_init(-1);
+    chordis_host_sync_set_initial_endpoint(chordis_sync_ep_usb());
+    test_ime_event_count = 0;
+    chordis_host_sync_register_ime_event_cb_for_test(test_ime_event_recorder);
+
+    CHECK(!chordis_host_sync_is_ime_on(), "initially ime_on=false");
+    CHECK(chordis_host_sync_is_layer_suppressed(), "layer-less build reports layer_suppressed=true");
+
+    uint8_t req[8], rsp[8];
+    /* Even with flags=0, layer-less mode does not activate any layer */
+    sync_make_ime_req(req, 1, 0);
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 10, rsp);
+    CHECK(rsp[3] == CHORDIS_SYNC_RSP_ACK, "ACK returned");
+    CHECK(rsp[4] == 0, "no Chord Input layer activated");
+    CHECK((rsp[5] & CHORDIS_SYNC_FLAG_IME_ON) != 0, "ime_on=1 in ACK");
+    CHECK((rsp[5] & CHORDIS_SYNC_FLAG_LAYER_SUPPRESSED) != 0, "layer_suppressed=1 in ACK");
+    CHECK(chordis_engine_get_active_layer() == -1, "engine active layer remains -1");
+    CHECK(chordis_host_sync_is_ime_on(), "ime_on=true");
+    CHECK(test_ime_event_count == 1 && test_ime_event_last_on && test_ime_event_last_suppressed,
+          "ime_state_changed raised (true, true)");
+
+    /* IME OFF clears ime_on */
+    sync_make_ime_req(req, 0, 0);
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 20, rsp);
+    CHECK(!chordis_host_sync_is_ime_on(), "ime_on=false");
+    CHECK(test_ime_event_count == 2 && !test_ime_event_last_on && test_ime_event_last_suppressed,
+          "ime_state_changed raised (false, true)");
+
+    chordis_host_sync_register_ime_event_cb_for_test(NULL);
+    TEST_END();
+}
+
+static void test_host_sync_multi_host_preserves_suppress_per_slot(void) {
+    TEST_BEGIN("host-sync: multi-host slots remember ime_on and suppress_layer independently");
+    chordis_host_sync_init(1);
+    chordis_host_sync_set_initial_endpoint(chordis_sync_ep_usb());
+
+    uint8_t req[8], rsp[8];
+    /* USB: IME ON + suppressed (normal layout) */
+    sync_make_ime_req(req, 1, CHORDIS_SYNC_REQ_FLAG_SUPPRESS_LAYER);
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 10, rsp);
+    CHECK(chordis_engine_get_active_layer() == -1 && chordis_host_sync_is_ime_on(),
+          "USB: layer OFF, ime_on=true");
+
+    /* BLE 0 (background): IME ON + unsuppressed (Chordis layout) */
+    sync_make_ime_req(req, 1, 0);
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_ble(0), 20, rsp);
+    CHECK(chordis_engine_get_active_layer() == -1, "background BLE 0 does not change USB layer");
+
+    /* Switch active to BLE 0 -> Chord Input layer immediately activates */
+    chordis_host_sync_set_active_endpoint(chordis_sync_ep_ble(0), 30);
+    CHECK(chordis_engine_get_active_layer() == 1, "BLE 0 activates Chord Input layer");
+    CHECK(chordis_host_sync_is_ime_on() && !chordis_host_sync_is_layer_suppressed(),
+          "BLE 0: ime_on=true, suppressed=false");
+
+    /* Switch back to USB -> layer deactivates (no LANG2), ime_on stays true, suppressed=true */
+    chordis_host_sync_set_active_endpoint(chordis_sync_ep_usb(), 40);
+    CHECK(chordis_engine_get_active_layer() == -1, "USB deactivates Chord Input layer");
+    CHECK(chordis_host_sync_is_ime_on() && chordis_host_sync_is_layer_suppressed(),
+          "USB restored: ime_on=true, suppressed=true");
+    CHECK(mock_event_count == 0, "zero LANG1/LANG2 emitted across endpoint switches");
+    TEST_END();
+}
+
 int main(int argc, char **argv) {
     if (argc > 1 && strcmp(argv[1], "-v") == 0) {
         mock_verbose = 1;
@@ -3672,6 +3851,10 @@ int main(int argc, char **argv) {
     test_host_sync_multi_host_and_disconnect();
     test_host_sync_unknown_sender_ignored();
     test_host_sync_local_toggle_updates_slot_and_clears_pending_off();
+    test_host_sync_suppress_layer_separates_ime_and_layer();
+    test_host_sync_default_layer_auto_off_emits_lang2_only();
+    test_host_sync_standalone_layerless_mode();
+    test_host_sync_multi_host_preserves_suppress_per_slot();
 
     fprintf(stderr, "\n%d run, %d failed\n", tests_run, tests_failed);
     return tests_failed == 0 ? 0 : 1;

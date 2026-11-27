@@ -289,10 +289,18 @@ property 間の意味的な関係は [Chordis 入力仕様](chordis-spec.md)を�
 ## ホスト IME 同期（オプトイン）
 
 `build.yaml` の central ターゲットに `snippet: chordis-host-sync-hid` を追加し、
-`&cdis_config` に同期対象の non-default layer を `chord-input-layer = <1>;` のように
-指定する。ホスト OS に `chordis-bridge` を入れていない端末では、従来どおり手動の
-`&cdis_on` / `&cdis_off` で動作する。
+Chordis 文字キーを使う構成（`CONFIG_ZMK_BEHAVIOR_CHORDIS=y`）では `&cdis_config` に
+同期対象の non-default layer を `chord-input-layer = <1>;` のように指定する。
+ホスト OS に `chordis-bridge` を入れていない端末では、従来どおり手動の `&cdis_on` /
+`&cdis_off` で動作する。
 
+- **通常配列（Chordis 未使用）での単体利用**: `CONFIG_ZMK_BEHAVIOR_CHORDIS=n` の
+  キーボードでも `CONFIG_ZMK_CHORDIS_HOST_SYNC=y`（または snippet）を有効化できる。
+  この場合 `chord-input-layer` は省略でき、真の IME 状態同期・default layer 上での
+  `auto-off-keys`・ZMK イベント通知が動作する。
+- **公開 C API / ZMK イベント**:
+  - `chordis_host_sync_is_ime_on()` / `chordis_host_sync_is_layer_suppressed()`（`<zmk-chordis/host_sync.h>`）
+  - `zmk_chordis_ime_state_changed` イベント（`<zmk-chordis/events/ime_state_changed.h>`、`bool ime_on` / `bool layer_suppressed`）
 - BLE 専用ボード（`CONFIG_ZMK_USB=n`）では、snippet を使わず `.conf` に
   `CONFIG_ZMK_CHORDIS_HOST_SYNC=y` を直接指定する。
 - `zmk-raw-hid` や `zmk-gaze-switch` など `HID_1` を使う別モジュールと併用する

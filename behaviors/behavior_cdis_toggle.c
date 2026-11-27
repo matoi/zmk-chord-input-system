@@ -62,10 +62,17 @@ static int cdis_toggle_binding_pressed(struct zmk_behavior_binding *binding,
 
     int ret;
     if (cfg->action == NICOLA_TOGGLE_ON) {
-        ret = zmk_keymap_layer_activate(layer);
-        if (ret >= 0) {
-            chordis_set_active_layer(layer);
+        if (chordis_engine_is_layer_suppressed()) {
+            /* Layer activation is suppressed (normal-layout mode): keep default
+             * layer active and only notify logical IME ON + tap LANG1. */
+            ret = 0;
             chordis_notify_local_mode_change(true);
+        } else {
+            ret = zmk_keymap_layer_activate(layer);
+            if (ret >= 0) {
+                chordis_set_active_layer(layer);
+                chordis_notify_local_mode_change(true);
+            }
         }
     } else {
         ret = zmk_keymap_layer_deactivate(layer);

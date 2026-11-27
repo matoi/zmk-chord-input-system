@@ -96,6 +96,8 @@ enum chordis_pending_off_cause {
 };
 
 static int chordis_active_layer = -1;
+static bool chordis_host_ime_on;
+static bool chordis_layer_suppressed;
 
 /* Deferred mode-off dismissal:
  * Shared between auto-off-keys (flush + deactivate + LANG2) and external
@@ -155,9 +157,30 @@ int chordis_engine_get_active_layer(void) {
 
 bool chordis_engine_is_pending_off(void) {
     ENGINE_LOCK();
-    bool pending = chordis_pending_off_layer >= 0;
+    bool pending = chordis_pending_off_cause != CHORDIS_PENDING_OFF_NONE;
     ENGINE_UNLOCK();
     return pending;
+}
+
+void chordis_engine_set_sync_state(bool host_ime_on, bool layer_suppressed) {
+    ENGINE_LOCK();
+    chordis_host_ime_on = host_ime_on;
+    chordis_layer_suppressed = layer_suppressed;
+    ENGINE_UNLOCK();
+}
+
+bool chordis_engine_is_host_ime_on(void) {
+    ENGINE_LOCK();
+    bool on = chordis_host_ime_on;
+    ENGINE_UNLOCK();
+    return on;
+}
+
+bool chordis_engine_is_layer_suppressed(void) {
+    ENGINE_LOCK();
+    bool suppressed = chordis_layer_suppressed;
+    ENGINE_UNLOCK();
+    return suppressed;
 }
 
 void chordis_clear_pending_off(void) {
@@ -3846,7 +3869,7 @@ static bool try_complete_pending_off_locked(int64_t timestamp,
     if (notify_auto_off_out != NULL) {
         *notify_auto_off_out = false;
     }
-    if (chordis_pending_off_layer < 0 ||
+    if (chordis_pending_off_cause == CHORDIS_PENDING_OFF_NONE ||
         zmk_hid_get_explicit_mods() != 0 ||
         is_hold_active_locked() ||
         chordis_binding_release_pending()) {
@@ -3866,7 +3889,8 @@ static bool try_complete_pending_off_locked(int64_t timestamp,
             return false;
         }
         clear_pending_off_locked();
-        if (zmk_keymap_layer_deactivate((zmk_keymap_layer_id_t)layer) >= 0) {
+        if (layer > 0 &&
+            zmk_keymap_layer_deactivate((zmk_keymap_layer_id_t)layer) >= 0) {
             chordis_active_layer = -1;
             return true;
         }
@@ -3876,21 +3900,35 @@ static bool try_complete_pending_off_locked(int64_t timestamp,
     if (cause == CHORDIS_PENDING_OFF_AUTO_OFF) {
         LOG_DBG("deferred auto-off: deactivate layer=%d + LANG2", layer);
         chordis_pt_word_deactivate_silent();
-        if (chordis_engine_flush_locked(timestamp) < 0) {
-            LOG_ERR("deferred auto-off postponed while hold release is pending");
+        if (layer > 0) {
+            if (chordis_engine_flush_locked(timestamp) < 0) {
+                LOG_ERR("deferred auto-off postponed while hold release is pending");
+                return false;
+            }
+            clear_pending_off_locked();
+            if (zmk_keymap_layer_deactivate((zmk_keymap_layer_id_t)layer) >= 0) {
+                chordis_active_layer = -1;
+                chordis_host_ime_on = false;
+                raise_zmk_keycode_state_changed_from_encoded(
+                    LANG2, true, timestamp);
+                raise_zmk_keycode_state_changed_from_encoded(
+                    LANG2, false, timestamp);
+                if (notify_auto_off_out != NULL) {
+                    *notify_auto_off_out = true;
+                }
+                return true;
+            }
             return false;
         }
+
+        /* Default-layer IME-only auto-off (layer == 0): no Chord Input layer
+         * to deactivate; emit LANG2 and clear logical IME state. */
         clear_pending_off_locked();
-        if (zmk_keymap_layer_deactivate((zmk_keymap_layer_id_t)layer) >= 0) {
-            chordis_active_layer = -1;
-            raise_zmk_keycode_state_changed_from_encoded(
-                LANG2, true, timestamp);
-            raise_zmk_keycode_state_changed_from_encoded(
-                LANG2, false, timestamp);
-            if (notify_auto_off_out != NULL) {
-                *notify_auto_off_out = true;
-            }
-            return true;
+        chordis_host_ime_on = false;
+        raise_zmk_keycode_state_changed_from_encoded(LANG2, true, timestamp);
+        raise_zmk_keycode_state_changed_from_encoded(LANG2, false, timestamp);
+        if (notify_auto_off_out != NULL) {
+            *notify_auto_off_out = true;
         }
         return false;
     }
@@ -3952,7 +3990,8 @@ int chordis_engine_sync_deactivate(int layer, int64_t timestamp) {
 
     int off_layer = chordis_active_layer >= 0 ? chordis_active_layer : layer;
     if (off_layer <= 0 ||
-        (chordis_active_layer < 0 && chordis_pending_off_layer < 0)) {
+        (chordis_active_layer < 0 &&
+         chordis_pending_off_cause != CHORDIS_PENDING_OFF_HOST_SYNC)) {
         ENGINE_UNLOCK();
         return 0;
     }
@@ -4013,13 +4052,13 @@ static int chordis_keycode_listener_locked(const zmk_event_t *eh) {
     /* Run dismissal after the current keycode event has finished bubbling.
      * zmk_hid_get_explicit_mods() is updated by ZMK's HID listener, whose
      * relative linker-section order is not part of the event API contract. */
-    if (!ev->state && chordis_pending_off_layer >= 0) {
+    if (!ev->state && chordis_pending_off_cause != CHORDIS_PENDING_OFF_NONE) {
         schedule_pending_off_locked(ev->timestamp);
         return ZMK_EV_EVENT_BUBBLE;
     }
 
 #ifdef CHORDIS_AUTO_OFF_ENABLED
-    if (chordis_active_layer < 0 || !ev->state) {
+    if ((chordis_active_layer < 0 && !chordis_host_ime_on) || !ev->state) {
         return ZMK_EV_EVENT_BUBBLE;
     }
 
@@ -4037,10 +4076,11 @@ static int chordis_keycode_listener_locked(const zmk_event_t *eh) {
         if ((mods & cfg_mod_mask) &&
             ev->usage_page == cfg_page &&
             ev->keycode == cfg_keycode) {
+            int armed_layer = chordis_active_layer >= 0 ? chordis_active_layer : 0;
             LOG_DBG("auto-off armed: mods=0x%02x key=0x%04x layer=%d (deferred)",
-                    mods, ev->keycode, chordis_active_layer);
+                    mods, ev->keycode, armed_layer);
 
-            chordis_pending_off_layer = chordis_active_layer;
+            chordis_pending_off_layer = armed_layer;
             chordis_pending_off_cause = CHORDIS_PENDING_OFF_AUTO_OFF;
             return ZMK_EV_EVENT_BUBBLE;
         }

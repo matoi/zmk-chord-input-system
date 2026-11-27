@@ -1,7 +1,7 @@
 # ホスト IME 同期（Host IME Sync）設計仕様書
 
 > [!NOTE]
-> この文書は、`zmk-chord-input-system`（Chordis）にホスト OS 側の IME 状態を受信してキーボード内の入力ソース（Chord Input layer）を自動切替する拡張機能の **設計仕様書** です（ファームウェア側 Phase 1–2 実装済み、ホスト側 `chordis-bridge` Phase 3 未実装）。
+> この文書は、`zmk-chord-input-system`（Chordis）にホスト OS 側の IME 状態を受信してキーボード内の入力ソース（Chord Input layer）および IME 連動機能（`auto-off-keys`・ZMK イベント等）を自動同期する拡張機能の **設計仕様書** です（Phase 1–3 実装済み）。
 >
 > 入力エンジン上の規範動作は [docs/chordis-spec.md](chordis-spec.md)（§7.3, §10, §12）に定義されており、この文書は通信プロトコル（8 byte Raw HID）およびホスト側 `chordis-bridge` の仕様を定める。
 
@@ -129,9 +129,10 @@ flowchart LR
 | :-: | --- | --- |
 | 0–1 | `magic` | `0x43, 0x53`（`"CS"`） |
 | 2 | `version` | `0x01` |
-| 3 | `type` | `0x01`=`QUERY`（ハンドシェイク・読み取り専用照会）、`0x02`=`IME`（IME 状態通知）、`0x03`=`BYE`（ヘルパー終了／一時停止通知） |
-| 4 | `state` | `0x00`=OFF（英数）、`0x01`=ON（かな） ※`IME` 時のみ有効、それ以外は `0` |
-| 5–7 | `reserved` | `0x00`（将来の拡張用予約） |
+| 3 | `type` | `0x01`=`QUERY`（ハンドシェイク・読み取り専用照会）、`0x02`=`IME`（IME 状態およびフラグ通知）、`0x03`=`BYE`（ヘルパー終了／一時停止通知） |
+| 4 | `state` | **真のホスト OS IME 状態**（`0x00`=OFF（英数）、`0x01`=ON（かな））※`IME` 時のみ有効、それ以外は `0` |
+| 5 | `flags` | `IME` 時のみ有効（それ以外は `0`）：bit0=`SUPPRESS_LAYER`（`0`=レイヤー自動連動、`1`=`ime_on` のみ同期し Chord Input layer を有効化しない）、bit1–7=`0`（予約） |
+| 6–7 | `reserved` | `0x00`（将来の拡張用予約） |
 
 #### Keyboard → Host（Input Report, 8 byte）
 
@@ -140,8 +141,8 @@ flowchart LR
 | 0–1 | `magic` | `0x43, 0x53`（`"CS"`） |
 | 2 | `version` | `0x01` |
 | 3 | `type` | `0x01`=`ACK`（正常応答）、`0xFF`=`ERR`（エラー） |
-| 4 | `state` | 現在のキーボード Chord Input 論理状態（`0x00`=OFF, `0x01`=ON） |
-| 5 | `flags` / `err` | `ACK` 時：ビットフラグ（bit0=`me`, bit1=`pt_word`, bit2=`pending_off`）<br/>`ERR` 時：`0x01`=bad header/ver, `0x02`=bad cmd, `0x03`=busy |
+| 4 | `state` | 現在のキーボード Chord Input レイヤー状態（`0x00`=OFF, `0x01`=ON） |
+| 5 | `flags` / `err` | `ACK` 時：ビットフラグ（bit0=`me`, bit1=`pt_word`, bit2=`pending_off`, bit3=`ime_on`（キーボードが認識しているアクティブ IME 状態）, bit4=`layer_suppressed`（レイヤー抑止またはレイヤーレス構成））<br/>`ERR` 時：`0x01`=bad header/ver, `0x02`=bad cmd, `0x03`=busy |
 | 6 | `sender` | `0x00`=USB、`0x10..0x1F`=BLE プロファイル `0..15`、`0xFF`=不明 |
 | 7 | `reserved` | `0x00` |
 
@@ -149,9 +150,12 @@ flowchart LR
 
 - **完全 1 req = 1 resp**: `QUERY` / `IME` / `BYE` の全コマンドに対してキーボードは 1 件の `ACK`（または `ERR`）を返す（`pt_word` 中に `IME 0` のレイヤー解除を無視したときも必ず `ACK` を返す。アプリ終了時の `BYE` はホストが `ACK` を待たず閉じてよい）。キーボードからの自発送信は行わない。
 - **ハンドシェイク・`helper_known` 遷移・初回リトライ**:
-  - `QUERY` は副作用なしの純粋な状態照会とし、`helper_known` を変更しない。有効な **`IME` コマンドを受信した時点で `helper_known = true` かつ `ime_on` 有効** とする（`helper_known == true` なら常に `ime_on` がホスト由来の有効値である不変条件を保つ）。
-  - ホスト接続時は `QUERY` → `ACK`（`"CS"` + ver `1`）で対象キーボードを検証し、直ちに現在の実測 IME を `IME <actual>` で送る。BLE 接続直後は CCCD（Notify 購読）完了前に初回 `QUERY` が失敗し得るため、応答がないデバイスを即座に永久除外せず数秒おいてリトライする。
-- **ホスト側畳み込み（coalescing）**: `ACK` 待ち中に連続して IME 状態が変わった場合は、最新の `IME <state>` 1 件だけに畳み込んで `ACK` 受信後に送信する。
+  - `QUERY` は副作用なしの純粋な状態照会とし、`helper_known` を変更しない。有効な **`IME` コマンドを受信した時点で `helper_known = true` かつ `{ ime_on, suppress_layer }` 有効** とする（`helper_known == true` なら常にホスト由来の有効値である不変条件を保つ）。
+  - ホスト接続時は `QUERY` → `ACK`（`"CS"` + ver `1`）で対象キーボードを検証し、直ちに現在の実測 IME と `flags` を `IME(actual, flags)` で送る（1 往復で `ime_on` と `suppress_layer` をアトミックに確定）。BLE 接続直後は CCCD（Notify 購読）完了前に初回 `QUERY` が失敗し得るため、応答がないデバイスを即座に永久除外せず数秒おいてリトライする。
+- **`suppress_layer` の同期トリガーとフェイルセーフ**:
+  - **必須送信**: キーボード接続時（`QUERY` 成功直後および `Resume` 時）・ホスト側設定変更時（チェックボックス切替／`Reload Config`）・復帰再同期時（アプリ切替／スリープ復帰／画面ロック解除／手動 `Sync Now`）に必ず `IME(actual, flags)` を送信する。
+  - **フェイルセーフ**: 通常の OS IME 変化時に送る `IME` パケットの byte 5 にも常に現在の `flags` を同梱する（8 byte 固定枠内で追加コストなしに自動自己修復を実現）。
+- **ホスト側畳み込み（coalescing）**: `ACK` 待ち中に連続して IME 状態または `suppress_layer` が変わった場合は、最新の `(ime_on, suppress_layer)` 1 件だけに畳み込んで `ACK` 受信後に送信する。
 - **一時停止（Pause）とバージョン不一致**: メニューバーで一時停止した際は全セッションへ `BYE` を送ってキーボードを手動モード（`helper_known = false`）へ退避させ、再開時に `QUERY` → `IME` からやり直す。`ERR(bad header/ver)` を受けたデバイスはバージョン不一致として UI 通知し、無限リトライしない。
 
 ### 3.3 複数キーボード同時接続の仕様
@@ -162,10 +166,12 @@ flowchart LR
 
 ### 3.4 Chordis エンジン・既存機能との連携仕様
 
-#### 1. 対象レイヤーと `LANG1` / `LANG2` 非送信原則
+#### 1. 対象レイヤー・通常配列単体利用・状態公開・`LANG1` / `LANG2` 非送信原則
 
-- `&cdis_config` に単一の同期対象レイヤー（例: `chord-input-layer = <1>;`）を定義する。`CONFIG_ZMK_CHORDIS_HOST_SYNC=y` 有効時に `chord-input-layer` が未指定、または `<= 0`（default layer）やレイヤー数超過の場合は **ビルドエラー** にする（[chordis-spec.md §3.9](chordis-spec.md#L633) の原則に準拠）。
-- ホスト同期由来の ON/OFF では **`ime-keycode`（`LANG1`/`LANG2`）を絶対に送り返さない**。レイヤーと `chordis_active_layer` のみ更新する。
+- `CONFIG_ZMK_BEHAVIOR_CHORDIS=y`（Chordis 文字キー使用構成）で `CONFIG_ZMK_CHORDIS_HOST_SYNC=y` を有効にする場合、`&cdis_config` に単一の同期対象レイヤー（例: `chord-input-layer = <1>;`）を定義することが必須であり、未指定または `<= 0`・レイヤー数超過の場合は **ビルドエラー** にする（[chordis-spec.md §3.9](chordis-spec.md#L633) の原則に準拠）。
+- `CONFIG_ZMK_BEHAVIOR_CHORDIS=n`（通常配列のみ・Chordis 未使用構成）でも `CONFIG_ZMK_CHORDIS_HOST_SYNC=y` を単体で有効化できる。この場合 `chord-input-layer` は省略可能（未指定時はレイヤー切替を行わず、真の `ime_on` 同期・`auto-off-keys`・ZMK イベント通知のみ機能する）。
+- ホスト同期由来の ON/OFF および `suppress_layer` 切替では **`ime-keycode`（`LANG1`/`LANG2`）を絶対に送り返さない**。
+- アクティブホストの真の IME 状態とレイヤー抑止状態は `chordis_host_sync_is_ime_on()` / `chordis_host_sync_is_layer_suppressed()` および ZMK イベント `zmk_chordis_ime_state_changed`（`<zmk-chordis/events/ime_state_changed.h>`）として公開し、LED・OLED 等の他モジュールから購読できるようにする。
 - 同期コアは HID/BLE から分離し、`tests/host/run_isolated.sh` で単体テスト可能にする。
 
 #### 2. ローカル切替（`&cdis_on` / `&cdis_off`）とホスト通知の関係

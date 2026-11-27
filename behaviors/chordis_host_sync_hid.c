@@ -46,23 +46,34 @@ LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 
 /* ── Devicetree configuration validation ─────────────────── */
 
+#if IS_ENABLED(CONFIG_ZMK_BEHAVIOR_CHORDIS)
 #if !DT_HAS_COMPAT_STATUS_OKAY(zmk_chord_input_config)
-#error "CONFIG_ZMK_CHORDIS_HOST_SYNC requires an okay zmk,chord-input-config node"
+#error "CONFIG_ZMK_CHORDIS_HOST_SYNC requires an okay zmk,chord-input-config node when ZMK_BEHAVIOR_CHORDIS=y"
 #endif
 
 #define CDIS_SYNC_CFG_NODE DT_INST(0, zmk_chord_input_config)
 
 #if !DT_NODE_HAS_PROP(CDIS_SYNC_CFG_NODE, chord_input_layer)
-#error "CONFIG_ZMK_CHORDIS_HOST_SYNC requires chord-input-layer on &cdis_config"
+#error "CONFIG_ZMK_CHORDIS_HOST_SYNC requires chord-input-layer on &cdis_config when ZMK_BEHAVIOR_CHORDIS=y"
 #endif
 
 #define CDIS_SYNC_TARGET_LAYER DT_PROP(CDIS_SYNC_CFG_NODE, chord_input_layer)
+#else /* Standalone normal-layout build (ZMK_BEHAVIOR_CHORDIS=n) */
+#if DT_HAS_COMPAT_STATUS_OKAY(zmk_chord_input_config) && \
+    DT_NODE_HAS_PROP(DT_INST(0, zmk_chord_input_config), chord_input_layer)
+#define CDIS_SYNC_TARGET_LAYER DT_PROP(DT_INST(0, zmk_chord_input_config), chord_input_layer)
+#else
+#define CDIS_SYNC_TARGET_LAYER -1
+#endif
+#endif /* IS_ENABLED(CONFIG_ZMK_BEHAVIOR_CHORDIS) */
 
+#if CDIS_SYNC_TARGET_LAYER != -1
 BUILD_ASSERT(CDIS_SYNC_TARGET_LAYER > 0,
              "chord-input-layer must reference a non-default layer (> 0)");
 #ifdef ZMK_KEYMAP_LAYERS_LEN
 BUILD_ASSERT(CDIS_SYNC_TARGET_LAYER < ZMK_KEYMAP_LAYERS_LEN,
              "chord-input-layer must be smaller than ZMK_KEYMAP_LAYERS_LEN");
+#endif
 #endif
 
 /* ── HID report descriptor (8-byte IN/OUT, no report ID) ─── */

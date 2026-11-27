@@ -30,14 +30,19 @@
 #define CHORDIS_SYNC_CMD_IME   0x02
 #define CHORDIS_SYNC_CMD_BYE   0x03
 
+/* Host -> Keyboard IME request flags (byte 5) */
+#define CHORDIS_SYNC_REQ_FLAG_SUPPRESS_LAYER (1u << 0)
+
 /* Keyboard -> Host response types (byte 3) */
 #define CHORDIS_SYNC_RSP_ACK 0x01
 #define CHORDIS_SYNC_RSP_ERR 0xFF
 
 /* ACK flags (byte 5) */
-#define CHORDIS_SYNC_FLAG_ME          (1u << 0)
-#define CHORDIS_SYNC_FLAG_PT_WORD     (1u << 1)
-#define CHORDIS_SYNC_FLAG_PENDING_OFF (1u << 2)
+#define CHORDIS_SYNC_FLAG_ME               (1u << 0)
+#define CHORDIS_SYNC_FLAG_PT_WORD          (1u << 1)
+#define CHORDIS_SYNC_FLAG_PENDING_OFF      (1u << 2)
+#define CHORDIS_SYNC_FLAG_IME_ON           (1u << 3)
+#define CHORDIS_SYNC_FLAG_LAYER_SUPPRESSED (1u << 4)
 
 /* ERR codes (byte 5) */
 #define CHORDIS_SYNC_ERR_BAD_HEADER 0x01
@@ -112,3 +117,22 @@ void chordis_host_sync_format_err(
  * Query whether a helper is currently known on the given endpoint slot.
  */
 bool chordis_host_sync_is_helper_known(struct chordis_sync_endpoint ep);
+
+/**
+ * Query the keyboard's active logical IME state (true = kana/ON, false = ASCII/OFF).
+ * Reflects the true host IME state even when Chord Input layer activation is suppressed
+ * or when running without a Chord Input layer.
+ */
+bool chordis_host_sync_is_ime_on(void);
+
+/**
+ * Query whether Chord Input layer activation is currently suppressed on the active
+ * endpoint (either via host SUPPRESS_LAYER flag or standalone layer-less build).
+ */
+bool chordis_host_sync_is_layer_suppressed(void);
+
+#ifdef CHORDIS_HOST_TEST
+typedef void (*chordis_ime_state_event_cb_t)(bool ime_on, bool layer_suppressed);
+void chordis_host_sync_register_ime_event_cb_for_test(
+    chordis_ime_state_event_cb_t cb);
+#endif

@@ -297,10 +297,18 @@ sizes the logical-character, physical-character, and physical-thumb tables.
 ## Host IME Sync (Opt-In)
 
 Add `snippet: chordis-host-sync-hid` to your central build target in
-`build.yaml`, and set `chord-input-layer = <1>;` (the target non-default layer)
-on `&cdis_config`. Hosts without `chordis-bridge` installed continue to work
-manually via `&cdis_on` / `&cdis_off`.
+`build.yaml`. When Chordis character keys are enabled
+(`CONFIG_ZMK_BEHAVIOR_CHORDIS=y`), set `chord-input-layer = <1>;` (the target
+non-default layer) on `&cdis_config`. Hosts without `chordis-bridge` installed
+continue to work manually via `&cdis_on` / `&cdis_off`.
 
+- **Standalone normal-layout use (`CONFIG_ZMK_BEHAVIOR_CHORDIS=n`)**:
+  `CONFIG_ZMK_CHORDIS_HOST_SYNC=y` can also be enabled on non-Chordis keyboards
+  without specifying `chord-input-layer`; true IME state sync, default-layer
+  `auto-off-keys`, and ZMK IME state events still operate.
+- **Public C API & ZMK Event**:
+  - `chordis_host_sync_is_ime_on()` / `chordis_host_sync_is_layer_suppressed()` (`<zmk-chordis/host_sync.h>`)
+  - `zmk_chordis_ime_state_changed` event (`<zmk-chordis/events/ime_state_changed.h>`, fields `bool ime_on`, `bool layer_suppressed`)
 - On BLE-only boards (`CONFIG_ZMK_USB=n`), set `CONFIG_ZMK_CHORDIS_HOST_SYNC=y`
   directly in your `.conf` instead of using the USB-counting snippet.
 - When combining with another module that claims `HID_1` (such as `zmk-raw-hid`
