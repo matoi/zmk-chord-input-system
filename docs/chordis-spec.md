@@ -224,8 +224,11 @@ comboおよび非かなkeycode面を提供する。
 
 句読点のうち `KANA_KUTEN` と `KANA_PERIOD` はともに `.`、`KANA_TOUTEN` と `KANA_COMMA` は
 ともに `,` として送出し、実際に確定する全角記号はOS側IMEの句読点設定に従う。
-`KANA_DAKUTEN`、`KANA_HANDAKUTEN` および `KANA_KOGAKI` は文字コンボ専用のマーカーID
-であり、単独で出力対象になっても何も送信しない。
+`KANA_DAKUTEN`、`KANA_DAKUTEN_L`、`KANA_DAKUTEN_R`、`KANA_HANDAKUTEN`、
+`KANA_HANDAKUTEN_L`、`KANA_HANDAKUTEN_R` および `KANA_KOGAKI` は文字コンボ専用の
+マーカーIDであり、単独で出力対象になっても何も送信しない。左右別の
+`_L`/`_R` マーカーを使うことで、薙刀式の異手同時押し（クロスハンド）制約を
+コンボ登録側で表現できる。
 
 ChordisはOSのIMEがこれらをかなへ変換することを前提とする。
 

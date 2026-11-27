@@ -4133,9 +4133,58 @@ static void test_extended_kana_portable_romaji_and_silent_markers(void) {
     chordis_output_kana(KANA_TU2, 40);
     chordis_output_kana(KANA_DU2, 50);
     chordis_output_kana(KANA_DAKUTEN, 60);
+    chordis_output_kana(KANA_DAKUTEN_L, 61);
+    chordis_output_kana(KANA_DAKUTEN_R, 62);
     chordis_output_kana(KANA_HANDAKUTEN, 70);
+    chordis_output_kana(KANA_HANDAKUTEN_L, 71);
+    chordis_output_kana(KANA_HANDAKUTEN_R, 72);
     chordis_output_kana(KANA_KOGAKI, 80);
     expect_romaji("uxiuxeuxotoxudoxu");
+    TEST_END();
+}
+
+static void test_cross_hand_dakuten_markers(void) {
+    TEST_BEGIN("S-2.1: cross-hand dakuten markers prevent same-hand misfire");
+    chordis_register_char_combo(KANA_DAKUTEN_L, KANA_TA, KANA_DA);
+    chordis_register_char_combo(KANA_DAKUTEN_R, KANA_TO, KANA_DO);
+
+    uint32_t key_f[CHORDIS_KANA_SLOTS] = {
+        KANA_KA, KANA_MA, KANA_NONE, KANA_DAKUTEN_L, KANA_NONE
+    };
+    uint32_t key_j[CHORDIS_KANA_SLOTS] = {
+        KANA_A, KANA_NO, KANA_NONE, KANA_DAKUTEN_R, KANA_NONE
+    };
+
+    /* Same-hand F(left) + D(left: TO) must NOT fire DO — emits "ka" + "to". */
+    press_kana(key_f, 10, 0);
+    press_char(KANA_TO, 11, 20);
+    release_char(10, 40);
+    release_char(11, 50);
+    expect_romaji("kato");
+
+    /* Cross-hand F(left) + N(right: TA) fires DA. */
+    mock_reset();
+    press_kana(key_f, 10, 100);
+    press_char(KANA_TA, 12, 120);
+    release_char(12, 150);
+    release_char(10, 170);
+    expect_romaji("da");
+
+    /* Cross-hand J(right) + D(left: TO) fires DO. */
+    mock_reset();
+    press_kana(key_j, 13, 200);
+    press_char(KANA_TO, 11, 220);
+    release_char(11, 250);
+    release_char(13, 270);
+    expect_romaji("do");
+
+    /* Same-hand J(right) + N(right: TA) must NOT fire DA — emits "a" + "ta". */
+    mock_reset();
+    press_kana(key_j, 13, 300);
+    press_char(KANA_TA, 12, 320);
+    release_char(13, 340);
+    release_char(12, 350);
+    expect_romaji("ata");
     TEST_END();
 }
 
@@ -4319,6 +4368,7 @@ int main(int argc, char **argv) {
     test_hold_release_retry_abandons_after_max_attempts();
     test_char_thumb_wait_d1_gt_d2_buffers_combo_candidate();
     test_extended_kana_portable_romaji_and_silent_markers();
+    test_cross_hand_dakuten_markers();
 
     fprintf(stderr, "\n%d run, %d failed\n", tests_run, tests_failed);
     return tests_failed == 0 ? 0 : 1;

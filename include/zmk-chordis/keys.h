@@ -250,11 +250,15 @@
 #define KANA_SMALL_WA 181  /* ゎ → xwa */
 
 /* === Combo markers (not output directly; used for combo matching) === */
-#define KANA_DAKUTEN    182  /* 濁音マーカー (F/J keys in naginata) */
-#define KANA_HANDAKUTEN 183  /* 半濁音マーカー (B/M keys in naginata) */
-#define KANA_KOGAKI     184  /* 小書きマーカー (Q key in naginata) */
+#define KANA_DAKUTEN      182  /* 濁音マーカー (generic / legacy) */
+#define KANA_HANDAKUTEN   183  /* 半濁音マーカー (generic / legacy) */
+#define KANA_KOGAKI       184  /* 小書きマーカー (Q key in naginata) */
+#define KANA_DAKUTEN_L    185  /* 左手濁音マーカー (F key in naginata; right-hand kana) */
+#define KANA_DAKUTEN_R    186  /* 右手濁音マーカー (J key in naginata; left-hand kana) */
+#define KANA_HANDAKUTEN_L 187  /* 左手半濁音マーカー (B key in naginata; right-hand kana) */
+#define KANA_HANDAKUTEN_R 188  /* 右手半濁音マーカー (M key in naginata; left-hand kana) */
 
-#define KANA_COUNT 185
+#define KANA_COUNT 189
 
 /*
  * CDIS_KEY — embed a raw ZMK keycode in a kana face slot.
