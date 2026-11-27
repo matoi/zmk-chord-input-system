@@ -13,10 +13,14 @@ ZMK で日本語の同時打鍵や親指シフト入力を実現するための�
 - コンボと連携する組み込みの hold-tap
 - ショートカット、Passthrough Word、状態を持つ behavior のパススルー
 - 分割型・一体型の ZMK キーボードに対応
+- オプトインのホスト OS IME 自動同期（ベンダー Raw HID / USB・BLE 両対応、[chordis-bridge](https://github.com/matoi/chordis-bridge) と連携）
 
 利用するには、ホスト側の日本語 IME をローマ字入力モードに設定してください。
-かな漢字変換は IME に委ねており、Chordis 自体は変換を行いません。また、OS や
-アプリケーションによって別途変更された IME の状態を検出することもできません。
+かな漢字変換は IME に委ねており、Chordis 自体は変換を行いません。標準の HID 経路だけでは
+OS やアプリケーション側の IME 変化を検出できませんが、オプトインのホスト IME 同期
+（`chordis-host-sync-hid` snippet ＋ `chordis-bridge`）を有効にすると、Chord Input layer・
+`auto-off-keys`・IME 状態イベントをホスト OS の IME に自動追従させられます（ヘルパー未導入
+端末ではそのまま手動切替で動作します）。
 
 詳しい動作と NICOLA 原規格との相違点については、
 [Chordis 入力仕様](docs/chordis-spec.md)を参照してください。
@@ -76,6 +80,7 @@ manifest:
 ## ドキュメント
 
 - [Chordis 入力仕様](docs/chordis-spec.md): 動作を定める唯一の規範仕様
+- [ホスト IME 同期 設計仕様書](docs/host-ime-sync-spec.md): ベンダー Raw HID プロトコルとホスト連携仕様
 - [導入ガイド](docs/getting-started.md): プリセットの導入方法
 - [リファレンス](docs/reference.md): behavior、マクロ、プロパティの一覧
 - [設計とアーキテクチャ](docs/design.md): 実装の構造と設計上の判断

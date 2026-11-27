@@ -13,10 +13,14 @@ Japanese version: [README.md](README.md)
 - Combo-aware built-in hold-tap
 - Passthrough for shortcuts, words, and stateful behaviors
 - Split and unibody ZMK keyboards
+- Optional host OS IME synchronization over vendor Raw HID (USB + BLE, paired with [chordis-bridge](https://github.com/matoi/chordis-bridge))
 
 The host Japanese IME must use romaji input mode. Chordis does not perform
-kana-to-kanji conversion or observe IME state changes made independently by
-the OS or an application.
+kana-to-kanji conversion. Standard HID keyboard reports cannot detect OS-side
+IME changes on their own, but enabling opt-in Host IME Sync
+(`chordis-host-sync-hid` snippet + `chordis-bridge`) keeps the Chord Input
+layer, `auto-off-keys`, and ZMK IME state events synchronized automatically
+while preserving full manual operation on hosts without the helper.
 
 Exact behavior and deliberate differences from the original NICOLA standard
 are defined in the Japanese
@@ -78,6 +82,8 @@ the NICOLA preset.
 
 - [Chordis Input Specification](docs/chordis-spec.md) (Japanese): sole
   normative behavior specification
+- [Host IME Sync Specification](docs/host-ime-sync-spec.md) (Japanese): vendor
+  Raw HID protocol and host helper architecture
 - [Getting Started](docs/getting-started.en.md): preset setup
 - [Reference](docs/reference.en.md): behaviors, macros, and properties
 - [Design and Architecture](docs/design.md) (Japanese): implementation
