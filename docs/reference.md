@@ -264,6 +264,9 @@ Chord Input layer から `&caps_word` や `&shift_word` を起動・トグルす
 | --- | ---: | ---: |
 | `timeout-ms` | 100 | 1–300 |
 | `combo-timeout-ms` | 300 | 1–1000 |
+| `combo-max-gap-ms` | 0 | 0–1000 |
+| `combo-sequential-ratio-threshold` | 1 | 0–5 |
+| `combo-sequential-min-overlap-ms` | 20 | 0–500 |
 | `default-combo-match-mode` | `"any-face"` | `"any-face"` / `"unshifted-only"` / `"active-face-only"` / `"shifted-only"` |
 | `sequential-ratio-threshold` | 2 | 1–5 |
 | `sequential-min-overlap-ms` | 20 | 0–500 |
@@ -276,8 +279,11 @@ Chord Input layer から `&caps_word` や `&shift_word` を起動・トグルす
 `auto-off-keys` は `(modifier mask, encoded keycode)` の組を並べる。
 `auto-off-ime-keycode` は `auto-off-keys` 完了時に送る IME 英数 keycode で、
 省略時は `LANG2`、`0` で送信を無効にする。
-`sequential-ratio-threshold`はms値ではなく、逐次判定でoverlap時間へ掛ける
+`sequential-ratio-threshold`はms値ではなく、親指シフトの逐次判定でoverlap時間へ掛ける
 無次元の倍率である。
+文字コンボ用のロールオーバー抑止パラメータは次の通り：
+- `combo-max-gap-ms`: 2キーの押下差の上限（ms）。`0` のときは `combo-timeout-ms` を使う。
+- `combo-sequential-min-overlap-ms` / `combo-sequential-ratio-threshold`: 交差解放（`key1 ON → key2 ON → key1 OFF`）時に `overlap < min-overlap` または `押下差 > overlap × ratio` ならロールオーバー（逐次打鍵）として `key1` を単独確定し `key2` を残す。既定の `ratio = 1` は薙刀式相当（`overlap >= 押下差` で同時打鍵）、`0` で各判定を無効化。入れ子解放（`key2` を先に離す）は常にコンボ成立。
 property 間の意味的な関係は [Chordis 入力仕様](chordis-spec.md)を参照すること。
 
 ## 文字コンボ

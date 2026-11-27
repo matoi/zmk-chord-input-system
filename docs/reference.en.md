@@ -269,6 +269,9 @@ kana and invokes its inner binding.
 | --- | ---: | ---: |
 | `timeout-ms` | 100 | 1–300 |
 | `combo-timeout-ms` | 300 | 1–1000 |
+| `combo-max-gap-ms` | 0 | 0–1000 |
+| `combo-sequential-ratio-threshold` | 1 | 0–5 |
+| `combo-sequential-min-overlap-ms` | 20 | 0–500 |
 | `default-combo-match-mode` | `"any-face"` | `"any-face"` / `"unshifted-only"` / `"active-face-only"` / `"shifted-only"` |
 | `sequential-ratio-threshold` | 2 | 1–5 |
 | `sequential-min-overlap-ms` | 20 | 0–500 |
@@ -282,7 +285,10 @@ kana and invokes its inner binding.
 `auto-off-ime-keycode` configures the IME alphanumeric keycode tapped when
 auto-off completes (defaults to `LANG2` when omitted; `0` disables emission).
 `sequential-ratio-threshold` is a dimensionless multiplier applied to the
-overlap duration; it is not a millisecond value.
+overlap duration in thumb-shift sequential detection; it is not a millisecond value.
+Character-combo rollover controls:
+- `combo-max-gap-ms`: optional press-to-press gap upper bound (ms); `0` uses `combo-timeout-ms`.
+- `combo-sequential-min-overlap-ms` / `combo-sequential-ratio-threshold`: on a crossing release (`key1 ON → key2 ON → key1 OFF`), if `overlap < min-overlap` or `gap > overlap × ratio`, the engine treats it as sequential rollover (commits `key1` standalone and keeps `key2` in `CHAR_WAIT`). The default `ratio = 1` matches Naginata-style (`overlap >= gap`); `0` disables each check. Nested releases (`key2` released before `key1`) always resolve as a combo.
 Semantic relationships among these properties are defined in the
 [Chordis Input Specification](chordis-spec.md).
 

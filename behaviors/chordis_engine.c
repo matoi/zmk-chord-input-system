@@ -56,6 +56,9 @@ K_MUTEX_DEFINE(chordis_engine_mutex);
 static struct chordis_timing_config timing = {
     .timeout_ms = 100,
     .combo_timeout_ms = 300,
+    .combo_max_gap_ms = 0,
+    .combo_sequential_ratio_threshold = 1,
+    .combo_sequential_min_overlap_ms = 20,
     .sequential_ratio_threshold = 2,
     .sequential_min_overlap_ms = 20,
     .thumb_watchdog_ms = 5000,
@@ -216,8 +219,16 @@ BUILD_ASSERT(DT_NUM_INST_STATUS_OKAY(zmk_chord_input_config) <= 1,
                      DT_PROP(NC_CFG_NODE, prop) <= (max_value),                                  \
                  #prop " is outside its supported range")
 
+#define CHORDIS_ASSERT_CFG_RANGE_OR(prop, def, min_value, max_value)                              \
+    BUILD_ASSERT(DT_PROP_OR(NC_CFG_NODE, prop, def) >= (min_value) &&                             \
+                     DT_PROP_OR(NC_CFG_NODE, prop, def) <= (max_value),                           \
+                 #prop " is outside its supported range")
+
 CHORDIS_ASSERT_CFG_RANGE(timeout_ms, 1, 300);
 CHORDIS_ASSERT_CFG_RANGE(combo_timeout_ms, 1, 1000);
+CHORDIS_ASSERT_CFG_RANGE_OR(combo_max_gap_ms, 0, 0, 1000);
+CHORDIS_ASSERT_CFG_RANGE_OR(combo_sequential_ratio_threshold, 1, 0, 5);
+CHORDIS_ASSERT_CFG_RANGE_OR(combo_sequential_min_overlap_ms, 20, 0, 500);
 CHORDIS_ASSERT_CFG_RANGE(sequential_ratio_threshold, 1, 5);
 CHORDIS_ASSERT_CFG_RANGE(sequential_min_overlap_ms, 0, 500);
 CHORDIS_ASSERT_CFG_RANGE(thumb_watchdog_ms, 1000, 60000);
@@ -1734,6 +1745,34 @@ static uint32_t lookup_any_combo(const uint32_t kana_a[CHORDIS_KANA_SLOTS],
     return KANA_NONE;
 }
 
+static bool combo_gap_within_limit(int64_t earlier_ts, int64_t later_ts) {
+    if (timing.combo_max_gap_ms == 0) {
+        return true;
+    }
+    return (later_ts - earlier_ts) <= (int64_t)timing.combo_max_gap_ms;
+}
+
+static bool is_combo_crossing_rollover(int64_t t1_pressed, int64_t t2_pressed,
+                                       int64_t t1_released) {
+    int64_t t1_gap = t2_pressed - t1_pressed;
+    int64_t t2_overlap = t1_released - t2_pressed;
+    if (t1_gap < 0) {
+        t1_gap = 0;
+    }
+    if (t2_overlap < 0) {
+        t2_overlap = 0;
+    }
+    if (timing.combo_sequential_min_overlap_ms > 0 &&
+        t2_overlap < (int64_t)timing.combo_sequential_min_overlap_ms) {
+        return true;
+    }
+    if (timing.combo_sequential_ratio_threshold > 0 &&
+        t1_gap > t2_overlap * (int64_t)timing.combo_sequential_ratio_threshold) {
+        return true;
+    }
+    return false;
+}
+
 /* Find the temporally closest active tracker that can pair with the incoming
  * key. This is deliberately not tracker_first(): multi-HT rolls may leave
  * several independent undecided trackers in the table. */
@@ -1747,7 +1786,8 @@ static struct key_tracker *tracker_newest_matching(
         struct key_tracker *candidate = &sm.chars[i];
         if (!candidate->in_use || candidate->resolution == TRK_HOLD ||
             !candidate->combo_eligible ||
-            incoming_timestamp >= candidate->combo_deadline) {
+            incoming_timestamp >= candidate->combo_deadline ||
+            !combo_gap_within_limit(candidate->pressed_ts, incoming_timestamp)) {
             continue;
         }
         uint32_t result = lookup_any_combo(candidate->kana, incoming);
@@ -2102,6 +2142,14 @@ static void chordis_engine_init_locked(void) {
         DT_PROP(DT_INST(0, zmk_chord_input_config), timeout_ms);
     timing.combo_timeout_ms =
         DT_PROP(DT_INST(0, zmk_chord_input_config), combo_timeout_ms);
+    timing.combo_max_gap_ms =
+        DT_PROP_OR(DT_INST(0, zmk_chord_input_config), combo_max_gap_ms, 0);
+    timing.combo_sequential_ratio_threshold =
+        DT_PROP_OR(DT_INST(0, zmk_chord_input_config),
+                   combo_sequential_ratio_threshold, 1);
+    timing.combo_sequential_min_overlap_ms =
+        DT_PROP_OR(DT_INST(0, zmk_chord_input_config),
+                   combo_sequential_min_overlap_ms, 20);
     timing.sequential_ratio_threshold =
         DT_PROP(DT_INST(0, zmk_chord_input_config), sequential_ratio_threshold);
     timing.sequential_min_overlap_ms =
@@ -2479,25 +2527,27 @@ static void chordis_on_char_pressed_locked(const uint32_t kana[CHORDIS_KANA_SLOT
              * We try all pairings: (1,2)+3, (1,3)+2, (2,3)+1 */
             uint32_t chain_result = KANA_NONE;
 
-            /* Try combo(1,2) → intermediate → combo(intermediate, 3) */
-            uint32_t inter12 = lookup_any_combo(t1->kana, t2->kana);
-            if (inter12 != KANA_NONE) {
-                chain_result = lookup_chain_stage2_unshifted(inter12, kana);
-            }
-
-            /* Try combo(1,3) → intermediate → combo(intermediate, 2) */
-            if (chain_result == KANA_NONE) {
-                uint32_t inter13 = lookup_any_combo(t1->kana, kana);
-                if (inter13 != KANA_NONE) {
-                    chain_result = lookup_chain_stage2_unshifted(inter13, t2->kana);
+            if (combo_gap_within_limit(t2->pressed_ts, event.timestamp)) {
+                /* Try combo(1,2) → intermediate → combo(intermediate, 3) */
+                uint32_t inter12 = lookup_any_combo(t1->kana, t2->kana);
+                if (inter12 != KANA_NONE) {
+                    chain_result = lookup_chain_stage2_unshifted(inter12, kana);
                 }
-            }
 
-            /* Try combo(2,3) → intermediate → combo(intermediate, 1) */
-            if (chain_result == KANA_NONE) {
-                uint32_t inter23 = lookup_any_combo(t2->kana, kana);
-                if (inter23 != KANA_NONE) {
-                    chain_result = lookup_chain_stage2_unshifted(inter23, t1->kana);
+                /* Try combo(1,3) → intermediate → combo(intermediate, 2) */
+                if (chain_result == KANA_NONE) {
+                    uint32_t inter13 = lookup_any_combo(t1->kana, kana);
+                    if (inter13 != KANA_NONE) {
+                        chain_result = lookup_chain_stage2_unshifted(inter13, t2->kana);
+                    }
+                }
+
+                /* Try combo(2,3) → intermediate → combo(intermediate, 1) */
+                if (chain_result == KANA_NONE) {
+                    uint32_t inter23 = lookup_any_combo(t2->kana, kana);
+                    if (inter23 != KANA_NONE) {
+                        chain_result = lookup_chain_stage2_unshifted(inter23, t1->kana);
+                    }
                 }
             }
 
@@ -2618,7 +2668,8 @@ static void chordis_on_char_pressed_locked(const uint32_t kana[CHORDIS_KANA_SLOT
         }
 
         uint32_t combo_result = KANA_NONE;
-        if (combo_count > 0) {
+        if (combo_count > 0 &&
+            combo_gap_within_limit(t1->pressed_ts, event.timestamp)) {
             combo_result = lookup_shifted_combo(t1->kana, kana, bside);
         }
 
@@ -2680,7 +2731,10 @@ static void chordis_on_char_pressed_locked(const uint32_t kana[CHORDIS_KANA_SLOT
             output_kana(kana[0], event.timestamp);
             return;
         }
-        uint32_t combo_result = lookup_shifted_combo(t1->kana, kana, bside);
+        uint32_t combo_result = KANA_NONE;
+        if (combo_gap_within_limit(t1->pressed_ts, event.timestamp)) {
+            combo_result = lookup_shifted_combo(t1->kana, kana, bside);
+        }
 
         if (combo_result != KANA_NONE) {
             LOG_DBG("shifted combo: → %d", combo_result);
@@ -2851,6 +2905,18 @@ static void chordis_on_char_released_locked(struct zmk_behavior_binding_event ev
          * still win even though the earlier key was released first. */
         if (released_t != NULL && !released_t->has_hold &&
             pair_has_undecided_ht && tracker_precedes(released_t, other)) {
+            if (is_combo_crossing_rollover(released_t->pressed_ts,
+                                           other->pressed_ts,
+                                           event.timestamp)) {
+                LOG_DBG("combo crossing rollover (plain before HT): pos=%d standalone",
+                        released_t->position);
+                output_kana(released_t->kana[0], released_t->pressed_ts);
+                tracker_free(released_t);
+                combo_pending_clear();
+                sm.state = CHORDIS_CHAR_WAIT;
+                start_char_timeout();
+                return;
+            }
             int other_index = (int)(other - sm.chars);
             int64_t tapping_deadline =
                 other->pressed_ts + (int64_t)other->tapping_term_ms;
@@ -2926,6 +2992,18 @@ static void chordis_on_char_released_locked(struct zmk_behavior_binding_event ev
             LOG_ERR("invalid combo tracker state on release; recovering");
             combo_pending_clear();
             chordis_engine_flush_locked(event.timestamp);
+            return;
+        }
+        if (released_t == t1 && !t2->awaiting_hold_commit &&
+            is_combo_crossing_rollover(t1->pressed_ts, t2->pressed_ts,
+                                       event.timestamp)) {
+            LOG_DBG("combo crossing rollover: pos=%d standalone, keep pos=%d",
+                    t1->position, t2->position);
+            output_kana(t1->kana[0], t1->pressed_ts);
+            tracker_free(t1);
+            combo_pending_clear();
+            sm.state = CHORDIS_CHAR_WAIT;
+            start_char_timeout();
             return;
         }
         uint32_t result = lookup_any_combo(t1->kana, t2->kana);
@@ -4695,6 +4773,17 @@ void chordis_engine_set_combo_timeout_for_test(uint32_t combo_timeout_ms) {
     ENGINE_UNLOCK();
 }
 
+void chordis_engine_set_combo_rollover_for_test(
+    uint32_t combo_max_gap_ms,
+    uint32_t combo_sequential_ratio_threshold,
+    uint32_t combo_sequential_min_overlap_ms) {
+    ENGINE_LOCK();
+    timing.combo_max_gap_ms = combo_max_gap_ms;
+    timing.combo_sequential_ratio_threshold = combo_sequential_ratio_threshold;
+    timing.combo_sequential_min_overlap_ms = combo_sequential_min_overlap_ms;
+    ENGINE_UNLOCK();
+}
+
 void chordis_engine_set_auto_off_ime_keycode_for_test(uint32_t keycode) {
     ENGINE_LOCK();
     auto_off_ime_keycode = keycode;
@@ -4715,6 +4804,9 @@ void chordis_engine_reset_test_state(void) {
     memset(quick_tap_valid, 0, sizeof(quick_tap_valid));
     memset(quick_tap_release_ts, 0, sizeof(quick_tap_release_ts));
     timing.combo_timeout_ms = 300;
+    timing.combo_max_gap_ms = 0;
+    timing.combo_sequential_ratio_threshold = 1;
+    timing.combo_sequential_min_overlap_ms = 20;
     auto_off_ime_keycode = LANG2;
     default_combo_match_mode = CHORDIS_COMBO_MATCH_ANY_FACE;
     combo_index_dirty = true;

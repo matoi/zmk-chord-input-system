@@ -64,6 +64,9 @@ extern const struct device __test_dev_zmk_behavior_chord_input_passthrough_word_
 #define TEST_DT_NODE_zmk_chord_input_config_0 cfg_0
 #define TEST_DT_PROP_cfg_0_timeout_ms                    100
 #define TEST_DT_PROP_cfg_0_combo_timeout_ms              300
+#define TEST_DT_HAS_cfg_0_combo_max_gap_ms               0
+#define TEST_DT_HAS_cfg_0_combo_sequential_ratio_threshold 0
+#define TEST_DT_HAS_cfg_0_combo_sequential_min_overlap_ms 0
 #define TEST_DT_HAS_cfg_0_default_combo_match_mode       0
 #define TEST_DT_PROP_cfg_0_sequential_ratio_threshold    2
 #define TEST_DT_PROP_cfg_0_sequential_min_overlap_ms     20

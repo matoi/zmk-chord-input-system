@@ -1211,10 +1211,10 @@ static void test_holdtap_combo_partner_ht_first(void) {
     TEST_BEGIN("D-1: HT released first → combo immediate");
     press_char_ht(KANA_HI, 10, 0, &hold_lshft_200);
     press_char(KANA_YU, 11, 30);
-    release_char(10, 50);  /* HT released first → combo resolve immediately */
+    release_char(10, 70);  /* gap=30 <= overlap=40 → simultaneous combo immediate */
     expect_romaji("hyu");
     CHECK(!chordis_is_hold_active(), "no hold activated");
-    release_char(11, 80);  /* clean-up release on plain (already freed) */
+    release_char(11, 90);  /* clean-up release on plain (already freed) */
     TEST_END();
 }
 
@@ -4307,6 +4307,78 @@ static void test_combo_match_modes(void) {
     TEST_END();
 }
 
+static void test_combo_crossing_rollover_and_max_gap(void) {
+    TEST_BEGIN("S-2.4: crossing-release rollover detection and combo-max-gap-ms");
+
+    /* 1. Crossing release with short overlap (gap=60, overlap=10 < 20):
+     *    HI commits standalone ("hi"), YU remains in CHAR_WAIT and commits on release ("yu"). */
+    press_char(KANA_HI, 10, 0);
+    press_char(KANA_YU, 11, 60);
+    release_char(10, 70);
+    expect_romaji("hi");
+    release_char(11, 110);
+    expect_romaji("hiyu");
+
+    /* 2. Crossing release with overlap >= min(20) but gap > overlap * 1 (gap=40, overlap=25):
+     *    Default ratio=1 (Naginata-style) treats this as rollover ("hi" then "yu"). */
+    mock_reset();
+    press_char(KANA_HI, 10, 200);
+    press_char(KANA_YU, 11, 240);
+    release_char(10, 265);
+    expect_romaji("hi");
+    release_char(11, 300);
+    expect_romaji("hiyu");
+
+    /* 3. Same timing with ratio=2 (40 <= 25*2): resolves as simultaneous combo ("hyu"). */
+    mock_reset();
+    chordis_engine_set_combo_rollover_for_test(0, 2, 20);
+    press_char(KANA_HI, 10, 400);
+    press_char(KANA_YU, 11, 440);
+    release_char(10, 465);
+    expect_romaji("hyu");
+    release_char(11, 500);
+
+    /* 4. Nested release (key2 released before key1) ALWAYS resolves as combo even
+     *    when press gap is large (150ms) and combo-max-gap-ms == 0. */
+    mock_reset();
+    chordis_engine_set_combo_rollover_for_test(0, 1, 20);
+    press_char(KANA_HI, 10, 600);
+    press_char(KANA_YU, 11, 750);
+    release_char(11, 760);
+    expect_romaji("hyu");
+    release_char(10, 800);
+
+    /* 5. combo-max-gap-ms = 50 rejects a 60ms press gap even on nested release. */
+    mock_reset();
+    chordis_engine_set_combo_rollover_for_test(50, 1, 20);
+    press_char(KANA_HI, 10, 900);
+    press_char(KANA_YU, 11, 960);
+    release_char(11, 980);
+    release_char(10, 1000);
+    expect_romaji("hiyu");
+
+    /* 6. combo-max-gap-ms = 50 still allows a 40ms gap on nested release. */
+    mock_reset();
+    press_char(KANA_HI, 10, 1100);
+    press_char(KANA_YU, 11, 1140);
+    release_char(11, 1160);
+    expect_romaji("hyu");
+    release_char(10, 1180);
+
+    /* 7. After crossing rollover frees t1, t2 can still pair with a 3rd key or thumb! */
+    mock_reset();
+    chordis_engine_set_combo_rollover_for_test(0, 1, 20);
+    press_char(KANA_HI, 10, 1300);
+    press_char(KANA_YU, 11, 1360);
+    release_char(10, 1370); /* HI commits standalone, YU stays in CHAR_WAIT */
+    expect_romaji("hi");
+    press_char(KANA_HI, 12, 1380); /* YU + new HI -> HYU */
+    release_char(12, 1410);
+    expect_romaji("hihyu");
+    release_char(11, 1430);
+    TEST_END();
+}
+
 int main(int argc, char **argv) {
     if (argc > 1 && strcmp(argv[1], "-v") == 0) {
         mock_verbose = 1;
@@ -4490,6 +4562,7 @@ int main(int argc, char **argv) {
     test_cross_hand_dakuten_markers();
     test_shifted_combo_prefers_both_shifted_faces();
     test_combo_match_modes();
+    test_combo_crossing_rollover_and_max_gap();
 
     fprintf(stderr, "\n%d run, %d failed\n", tests_run, tests_failed);
     return tests_failed == 0 ? 0 : 1;

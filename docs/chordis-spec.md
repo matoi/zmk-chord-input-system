@@ -309,11 +309,25 @@ ChordisはOSのIMEがこれらをかなへ変換することを前提とする�
 #### 5.2.2 combo candidate
 
 combo candidateは、押下から`combo-timeout-ms`が満了するまで文字comboの相手を
-受け付ける。既定値は300 ms、設定範囲は1〜1000 msである。
+受け付ける。既定値は300 ms、設定範囲は1〜1000 msである。`combo-max-gap-ms`が
+0より大きい場合、2キーの押下時刻差（3キーchainでは直前キーとの押下時刻差）が
+`combo-max-gap-ms`を超える組はcomboとして受け付けない（既定値0＝`combo-timeout-ms`
+をそのまま使用、設定範囲0〜1000 ms）。
 
 combo candidateが相手なしでOFFになった場合、そのreleaseで単独面を確定する。
 OFFより先に`combo-timeout-ms`が満了した場合は、押し続けていても単独面を確定する。
 いずれの場合も、確定後に親指やcombo相手が到着しても遡及しない。
+
+2キーのcombo candidate `(t1, t2)`（`t1`が先行、`t2`が後続）が`combo_pending`の
+状態で解放されたときの同時／逐次判定は次のとおりとする。
+
+- **入れ子解放（後続`t2`を先に離す: `t1 ON → t2 ON → t2 OFF`）**: 常に同時打鍵としてcomboを成立させる。
+- **交差解放（先行`t1`を先に離す: `t1 ON → t2 ON → t1 OFF`）**:
+  - `t1_gap = t2のON時刻 - t1のON時刻`
+  - `t2_overlap = t1のOFF時刻 - t2のON時刻`
+  - `m_c = combo-sequential-min-overlap-ms`（既定20 ms、範囲0〜500 ms、0で無効）
+  - `n_c = combo-sequential-ratio-threshold`（既定1、範囲0〜5、0で無効）
+  - `m_c > 0 && t2_overlap < m_c`、または `n_c > 0 && t1_gap > t2_overlap × n_c` なら逐次打鍵（ロールオーバー）と判定し、`t1`だけを単独面で確定・解放して`t2`を`CHAR_WAIT`に残す。それ以外は同時打鍵としてcomboを成立させる。
 
 hold-tap文字がcombo candidateでもある場合、`combo-timeout-ms`の満了はcombo相手の
 受付だけを終了する。文字のtap/holdは、そのキーのhold-tap規則によって引き続き

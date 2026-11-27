@@ -18,7 +18,35 @@ properties:
     default: 300
     description: |
       Maximum time in milliseconds that a character-combo candidate accepts
-      another character as its combo partner. Valid range: 1-1000.
+      another character as its combo partner (and the standalone timeout when
+      held without release). Valid range: 1-1000.
+  combo-max-gap-ms:
+    type: int
+    default: 0
+    description: |
+      Optional upper bound (ms) on the press-to-press gap between two keys
+      forming a character combo (0 = use combo-timeout-ms). Applies to both
+      nested and crossing releases. Valid range: 0-1000.
+  combo-sequential-ratio-threshold:
+    type: int
+    default: 1
+    description: |
+      Rollover guard ratio n for character combos on crossing release
+      (key1 ON -> key2 ON -> key1 OFF). With press gap t1 = t(key2 ON) - t(key1 ON)
+      and overlap t2 = t(key1 OFF) - t(key2 ON), if t1 > t2 * n the pair is
+      treated as sequential rollover (key1 emits standalone and key2 remains in
+      CHAR_WAIT) rather than a simultaneous combo. 1 matches Naginata-style
+      (overlap >= gap), 2 is more permissive, 0 disables the ratio check.
+      Nested releases (key2 OFF before key1 OFF) always resolve as a combo.
+      Valid range: 0-5.
+  combo-sequential-min-overlap-ms:
+    type: int
+    default: 20
+    description: |
+      Minimum overlap duration t2 (ms) required on a crossing release
+      (key1 ON -> key2 ON -> key1 OFF) for a character combo to fire. If
+      t2 < this value, key1 is committed standalone as sequential rollover and
+      key2 stays in CHAR_WAIT. Set to 0 to disable. Valid range: 0-500.
   default-combo-match-mode:
     type: string
     default: "any-face"

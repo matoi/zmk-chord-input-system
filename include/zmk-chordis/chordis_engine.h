@@ -48,6 +48,9 @@ enum chordis_thumb_side {
 struct chordis_timing_config {
     uint32_t timeout_ms;
     uint32_t combo_timeout_ms;
+    uint32_t combo_max_gap_ms;
+    uint32_t combo_sequential_ratio_threshold;
+    uint32_t combo_sequential_min_overlap_ms;
     uint32_t sequential_ratio_threshold;
     uint32_t sequential_min_overlap_ms;
     uint32_t thumb_watchdog_ms;
@@ -257,6 +260,14 @@ void chordis_engine_arm_auto_off_for_test(int layer, int64_t timestamp);
  * Override combo-timeout-ms for host unit tests.
  */
 void chordis_engine_set_combo_timeout_for_test(uint32_t combo_timeout_ms);
+
+/**
+ * Override char-combo rollover / max-gap parameters for host unit tests.
+ */
+void chordis_engine_set_combo_rollover_for_test(
+    uint32_t combo_max_gap_ms,
+    uint32_t combo_sequential_ratio_threshold,
+    uint32_t combo_sequential_min_overlap_ms);
 
 /**
  * Override auto-off-ime-keycode for host unit tests.
