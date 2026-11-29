@@ -3,9 +3,9 @@
  *
  * SPDX-License-Identifier: MIT
  *
- * Host IME Sync core (S2 unidirectional 8-byte binary protocol).
+ * Host Input Source Sync core (protocol v2, S2 unidirectional 8-byte binary protocol).
  * Transport-agnostic: shared between the ZMK USB/BLE vendor HID transport
- * and host unit tests.
+ * and host unit tests. Uses the unified input source registry (<zmk-chordis/sources.h>).
  */
 
 #pragma once
@@ -14,7 +14,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* ── 8-byte fixed binary protocol constants ──────────────── */
+#include <zmk-chordis/sources.h>
+
+/* ── 8-byte fixed binary protocol constants (v2) ─────────── */
 
 #define CHORDIS_HOST_SYNC_REPORT_SIZE 8
 
@@ -23,14 +25,17 @@
 
 #define CHORDIS_HOST_SYNC_MAGIC_0 0x43 /* 'C' */
 #define CHORDIS_HOST_SYNC_MAGIC_1 0x53 /* 'S' */
-#define CHORDIS_HOST_SYNC_VERSION 0x01
+#define CHORDIS_HOST_SYNC_VERSION 0x02
+
+/* Reserved source_id indicating an unmapped OS input source */
+#define CHORDIS_SYNC_SOURCE_UNMAPPED CHORDIS_SOURCE_UNMAPPED
 
 /* Host -> Keyboard command types (byte 3) */
-#define CHORDIS_SYNC_CMD_QUERY 0x01
-#define CHORDIS_SYNC_CMD_IME   0x02
-#define CHORDIS_SYNC_CMD_BYE   0x03
+#define CHORDIS_SYNC_CMD_QUERY  0x01
+#define CHORDIS_SYNC_CMD_SOURCE 0x02
+#define CHORDIS_SYNC_CMD_BYE    0x03
 
-/* Host -> Keyboard IME request flags (byte 5) */
+/* Host -> Keyboard SOURCE request flags (byte 5) */
 #define CHORDIS_SYNC_REQ_FLAG_SUPPRESS_LAYER (1u << 0)
 
 /* Keyboard -> Host response types (byte 3) */
@@ -38,11 +43,12 @@
 #define CHORDIS_SYNC_RSP_ERR 0xFF
 
 /* ACK flags (byte 5) */
-#define CHORDIS_SYNC_FLAG_ME               (1u << 0)
-#define CHORDIS_SYNC_FLAG_PT_WORD          (1u << 1)
-#define CHORDIS_SYNC_FLAG_PENDING_OFF      (1u << 2)
-#define CHORDIS_SYNC_FLAG_IME_ON           (1u << 3)
-#define CHORDIS_SYNC_FLAG_LAYER_SUPPRESSED (1u << 4)
+#define CHORDIS_SYNC_FLAG_ME                (1u << 0)
+#define CHORDIS_SYNC_FLAG_PT_WORD           (1u << 1)
+#define CHORDIS_SYNC_FLAG_PENDING_OFF       (1u << 2)
+#define CHORDIS_SYNC_FLAG_LAYER_SUPPRESSED  (1u << 3)
+#define CHORDIS_SYNC_FLAG_SOURCE_REGISTERED (1u << 4)
+#define CHORDIS_SYNC_FLAG_NO_SOURCE_LAYERS  (1u << 5)
 
 /* ERR codes (byte 5) */
 #define CHORDIS_SYNC_ERR_BAD_HEADER 0x01
@@ -74,10 +80,11 @@ static inline struct chordis_sync_endpoint chordis_sync_ep_ble(int profile) {
 /* ── Public API ───────────────────────────────────────────── */
 
 /**
- * Initialise the host sync core for the given non-default Chord Input layer.
- * Also registers the local mode-change callback with chordis_engine.
+ * Initialise the host sync core using the unified input source registry
+ * (<zmk-chordis/sources.h>). Registers the local source-change callback with
+ * chordis_engine.
  */
-void chordis_host_sync_init(int target_layer);
+void chordis_host_sync_init(void);
 
 /**
  * Set the initial active endpoint at boot without triggering a layer reset.
@@ -87,7 +94,8 @@ void chordis_host_sync_set_initial_endpoint(struct chordis_sync_endpoint ep);
 /**
  * Handle an active output endpoint change (zmk_endpoint_changed).
  * Clears pending_off, silently deactivates &cdis_pt_word, and either applies
- * the target host's remembered IME state (if helper_known) or resets OFF.
+ * the target host's remembered source_id & suppress_layer (if helper_known)
+ * or resets to source_id 0 (default layer).
  */
 void chordis_host_sync_set_active_endpoint(struct chordis_sync_endpoint ep,
                                            int64_t timestamp);
@@ -119,20 +127,26 @@ void chordis_host_sync_format_err(
 bool chordis_host_sync_is_helper_known(struct chordis_sync_endpoint ep);
 
 /**
- * Query the keyboard's active logical IME state (true = kana/ON, false = ASCII/OFF).
- * Reflects the true host IME state even when Chord Input layer activation is suppressed
- * or when running without a Chord Input layer.
+ * Query the keyboard's active logical input source ID
+ * (`0..=254`, or `CHORDIS_SYNC_SOURCE_UNMAPPED`).
+ */
+uint8_t chordis_host_sync_get_source_id(void);
+
+/**
+ * Query whether the active logical input source is a non-default mapped source
+ * (`source_id != 0 && source_id != CHORDIS_SYNC_SOURCE_UNMAPPED`).
  */
 bool chordis_host_sync_is_ime_on(void);
 
 /**
- * Query whether Chord Input layer activation is currently suppressed on the active
- * endpoint (either via host SUPPRESS_LAYER flag or standalone layer-less build).
+ * Query whether layer activation is currently suppressed on the active
+ * endpoint (either via host SUPPRESS_LAYER flag or a build with no mapped layers).
  */
 bool chordis_host_sync_is_layer_suppressed(void);
 
 #ifdef CHORDIS_HOST_TEST
-typedef void (*chordis_ime_state_event_cb_t)(bool ime_on, bool layer_suppressed);
+typedef void (*chordis_ime_state_event_cb_t)(uint8_t source_id, bool ime_on,
+                                             bool layer_suppressed);
 void chordis_host_sync_register_ime_event_cb_for_test(
     chordis_ime_state_event_cb_t cb);
 #endif

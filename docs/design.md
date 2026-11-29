@@ -27,7 +27,8 @@ chordis は、ZMK 上で親指シフト系・同時打鍵系の日本語入力�
 | `behaviors/behavior_cdis.c` | 文字 behavior と engine の接続 |
 | `behaviors/behavior_cdis_thumb.c` | 親指 behavior と engine の接続 |
 | `behaviors/chordis_char_combo.c` | Devicetree の文字コンボ登録 |
-| `behaviors/behavior_cdis_toggle.c` | layer と IME の明示的な ON/OFF |
+| `behaviors/chordis_sources.c` | 統一入力ソース定義（`zmk,chord-input-source`）の登録と参照 |
+| `behaviors/behavior_cdis_source.c` | 入力ソース（layer と OS 切替キー）の切替（`&cdis_src`） |
 | `behaviors/behavior_cdis_passthrough.c` | modifier 等を包む passthrough adapter |
 | `behaviors/behavior_cdis_passthrough_word.c` | 一時的な ASCII passthrough |
 | `behaviors/chordis_passthrough_state.c` | passthrough / passthrough-word の共有状態 |
@@ -55,7 +56,9 @@ position で保持される。
 かな ID と hold 設定を keymap binding の parameter だけでは表せないためである。
 
 親指 behavior は `#binding-cells = <1>` とし、単独 tap 時に呼ぶ基底 behavior の
-parameter を keymap から受け取る。ON/OFF behavior も layer 番号を 1 cell で受け取る。
+parameter を keymap から受け取る。入力ソース切替 behavior（`&cdis_src`）も
+`source-id` を 1 cell で受け取り、`zmk,chord-input-source` レジストリから対応する
+layer と OS 切替 keycode を引く。
 
 プリセットはこの instance 群、layout macro、必要な文字コンボをまとめた DTSI
 である。プリセットの include 後に node property を上書きできるため、配列全体を

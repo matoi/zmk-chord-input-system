@@ -21,6 +21,7 @@ SRCS := \
   $(ROOT)/behaviors/chordis_host_sync.c \
   $(ROOT)/behaviors/chordis_passthrough_state.c \
   $(ROOT)/behaviors/chordis_release_retry.c \
+  $(ROOT)/behaviors/chordis_sources.c \
   mock_runtime.c \
   test_runner.c
 
@@ -28,13 +29,14 @@ ADAPTER_SRCS := \
   $(ROOT)/behaviors/behavior_cdis.c \
   $(ROOT)/behaviors/behavior_cdis_kana.c \
   $(ROOT)/behaviors/behavior_cdis_thumb.c \
-  $(ROOT)/behaviors/behavior_cdis_toggle.c \
+  $(ROOT)/behaviors/behavior_cdis_source.c \
   $(ROOT)/behaviors/behavior_cdis_passthrough.c \
   $(ROOT)/behaviors/behavior_cdis_passthrough_word.c \
   $(ROOT)/behaviors/chordis_engine.c \
   $(ROOT)/behaviors/chordis_host_sync.c \
   $(ROOT)/behaviors/chordis_passthrough_state.c \
   $(ROOT)/behaviors/chordis_release_retry.c \
+  $(ROOT)/behaviors/chordis_sources.c \
   mock_runtime.c \
   test_adapters.c
 

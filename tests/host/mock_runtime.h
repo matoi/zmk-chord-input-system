@@ -53,12 +53,15 @@ void mock_advance_time(int64_t now_ms);
 /* ── Mock keymap (D-1.5: base-layer binding lookup) ───────── */
 
 #define MOCK_KEYMAP_SIZE 64
+#define MOCK_KEYMAP_LAYERS 8
 
 /* Register a base-layer binding for a given position. The hold_commit_handler
  * looks this up via zmk_keymap_get_layer_binding_at_idx() to emit the
  * passthrough press+release for the plain combo partner B. */
 void mock_set_keymap_binding(uint8_t position, const char *behavior_dev,
                              uint32_t param1);
+void mock_set_layer_keymap_binding(uint8_t layer, uint8_t position,
+                                   const char *behavior_dev, uint32_t param1);
 void mock_clear_keymap_bindings(void);
 
 /* ── Timer control ────────────────────────────────────────── *

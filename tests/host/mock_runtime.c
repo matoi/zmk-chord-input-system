@@ -43,10 +43,11 @@ bool                    mock_dispatch_emitted_keycodes = false;
 
 struct mock_timer_slot  mock_timers[MOCK_MAX_TIMERS];
 
-/* Mock keymap: per-position base-layer binding (D-1.5). Tests populate
- * this via mock_set_keymap_binding(). entries with NULL behavior_dev
- * indicate "no binding registered". */
-static struct zmk_behavior_binding mock_keymap[MOCK_KEYMAP_SIZE];
+/* Mock keymap: per-layer/per-position bindings. Tests populate layer 0 via
+ * mock_set_keymap_binding() or a specific layer via
+ * mock_set_layer_keymap_binding(). Entries with NULL behavior_dev indicate
+ * "no binding registered". */
+static struct zmk_behavior_binding mock_keymap[MOCK_KEYMAP_LAYERS][MOCK_KEYMAP_SIZE];
 
 /* ── Reset ────────────────────────────────────────────────── */
 
@@ -93,12 +94,17 @@ void mock_advance_time(int64_t now_ms) {
     mock_now_ms = now_ms;
 }
 
+void mock_set_layer_keymap_binding(uint8_t layer, uint8_t position,
+                                   const char *behavior_dev, uint32_t param1) {
+    if (layer >= MOCK_KEYMAP_LAYERS || position >= MOCK_KEYMAP_SIZE) return;
+    mock_keymap[layer][position].behavior_dev = behavior_dev;
+    mock_keymap[layer][position].param1       = param1;
+    mock_keymap[layer][position].param2       = 0;
+}
+
 void mock_set_keymap_binding(uint8_t position, const char *behavior_dev,
                              uint32_t param1) {
-    if (position >= MOCK_KEYMAP_SIZE) return;
-    mock_keymap[position].behavior_dev = behavior_dev;
-    mock_keymap[position].param1       = param1;
-    mock_keymap[position].param2       = 0;
+    mock_set_layer_keymap_binding(0, position, behavior_dev, param1);
 }
 
 void mock_clear_keymap_bindings(void) {
@@ -131,10 +137,9 @@ int zmk_keymap_layer_deactivate(zmk_keymap_layer_id_t layer) {
 
 const struct zmk_behavior_binding *
 zmk_keymap_get_layer_binding_at_idx(zmk_keymap_layer_id_t layer, uint8_t binding_idx) {
-    (void)layer;
-    if (binding_idx >= MOCK_KEYMAP_SIZE) return NULL;
-    if (mock_keymap[binding_idx].behavior_dev == NULL) return NULL;
-    return &mock_keymap[binding_idx];
+    if (layer >= MOCK_KEYMAP_LAYERS || binding_idx >= MOCK_KEYMAP_SIZE) return NULL;
+    if (mock_keymap[layer][binding_idx].behavior_dev == NULL) return NULL;
+    return &mock_keymap[layer][binding_idx];
 }
 
 /* ── Event capture helpers ───────────────────────────────── */

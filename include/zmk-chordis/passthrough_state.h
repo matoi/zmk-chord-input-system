@@ -37,10 +37,12 @@ enum chordis_pt_binding_owner {
 
 bool chordis_pt_binding_store(enum chordis_pt_binding_owner owner,
                               uint32_t position,
-                              const struct zmk_behavior_binding *binding);
+                              const struct zmk_behavior_binding *binding,
+                              uint8_t layer);
 bool chordis_pt_binding_take(enum chordis_pt_binding_owner owner,
                              uint32_t position,
-                             struct zmk_behavior_binding *out);
+                             struct zmk_behavior_binding *out,
+                             uint8_t *layer_out);
 #ifdef CHORDIS_HOST_TEST
 void chordis_pt_binding_clear_all(void);
 #endif

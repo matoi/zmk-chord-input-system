@@ -17,6 +17,7 @@
 
 /* chordis_engine.c defines its own HID_KEY/HID_KEY_S in terms of these. */
 #define ZMK_HID_USAGE(page, code) (((uint32_t)(page) << 16) | ((uint32_t)(code) & 0xFFFF))
+#define LC(key)                   (((uint32_t)MOD_LCTL << 24) | (uint32_t)(key))
 #define LS(key)                   (((uint32_t)MOD_LSFT << 24) | (uint32_t)(key))
 #define SELECT_MODS(keycode)      (((uint32_t)(keycode) >> 24) & 0xFF)
 #define ZMK_HID_USAGE_PAGE(kc)    (((uint32_t)(kc) >> 16) & 0xFF)
@@ -89,6 +90,7 @@
 
 #define A          (ZMK_HID_USAGE(HID_USAGE_KEY, HID_USAGE_KEY_KEYBOARD_A))
 #define C          (ZMK_HID_USAGE(HID_USAGE_KEY, HID_USAGE_KEY_KEYBOARD_C))
+#define K          (ZMK_HID_USAGE(HID_USAGE_KEY, HID_USAGE_KEY_KEYBOARD_K))
 #define ENTER      (ZMK_HID_USAGE(HID_USAGE_KEY, HID_USAGE_KEY_KEYBOARD_RETURN_ENTER))
 #define BACKSPACE  (ZMK_HID_USAGE(HID_USAGE_KEY, HID_USAGE_KEY_KEYBOARD_DELETE_BACKSPACE))
 #define BSPC       (BACKSPACE)

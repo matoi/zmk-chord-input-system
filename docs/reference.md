@@ -24,8 +24,7 @@ behavior を含む。
 
 | binding | 用途 | parameter |
 | --- | --- | --- |
-| `&cdis_on` | chord-input layer と IME を ON にする | layer |
-| `&cdis_off` | chord-input layer と IME を OFF にする | layer |
+| `&cdis_src` | 指定した入力ソース（layer と OS 切替キー）へ切り替える | `source-id` |
 | `&cdis_thumb_l` | 左親指シフト | tap binding の parameter |
 | `&cdis_thumb_r` | 右親指シフト | tap binding の parameter |
 | `&cdis_pt_word` | 一時的な ASCII passthrough（薙刀式 preset が定義） | なし |
@@ -41,10 +40,11 @@ chord-input layer の配置条件と各 behavior の正確な動作は
 | `zmk,behavior-chord-input` | 0 | 文字 |
 | `zmk,behavior-chord-input-kana` | 1 | kana ID の直接出力 |
 | `zmk,behavior-chord-input-thumb` | 1 | シフトと単独 tap |
-| `zmk,behavior-chord-input-toggle` | 1 | mode ON/OFF |
+| `zmk,behavior-chord-input-source` | 1 | 入力ソース切替（`&cdis_src <source-id>`） |
 | `zmk,behavior-chord-input-passthrough` | 0 | 外部 binding wrapper |
 | `zmk,behavior-chord-input-passthrough-word` | 0 | 一時的 ASCII mode |
 | `zmk,chord-input-config` | なし | global config |
+| `zmk,chord-input-source` | なし | 入力ソース定義（`source-id` / `layer` / `keycode`） |
 | `zmk,chord-input-char-combo` | なし | 文字コンボ定義 |
 
 ## 文字 Behavior
@@ -204,8 +204,8 @@ Chord Input layer 側の独自配置同士で modifier を重ね押し（modifie
 | property | 用途 |
 | --- | --- |
 | `continue-list` | mode を継続する追加 keycode |
-| `ime-keycode` | activation 時の IME key。`0` で無効 |
-| `ime-restore-keycode` | deactivation 時の IME key。`0` で無効 |
+| `ime-keycode` | activation 時の IME key。省略時は `source-id = 0` の `keycode`（未登録なら `LANG2`）、`0` で無効 |
+| `ime-restore-keycode` | deactivation 時の IME key。省略時は起動前ソースの `keycode`（未登録なら `LANG1`）、`0` で無効 |
 | `strict-modifiers` | modifier 中は英数キーも `continue-list` で判定 |
 
 ### 状態を持つ Behavior
@@ -250,13 +250,8 @@ Chord Input layer から `&caps_word` や `&shift_word` を起動・トグルす
         (MOD_LCTL|MOD_RCTL) S
         (MOD_LALT|MOD_RALT) X
     >;
-    /* 省略時は LANG2、0 で IME keycode 非送信 */
+    /* 省略時は source-id = 0 の keycode（未登録なら LANG2）、0 で非送信 */
     auto-off-ime-keycode = <LANG2>;
-
-    /* ホスト IME 同期（CONFIG_ZMK_CHORDIS_HOST_SYNC=y）かつ
-     * Chordis 文字キー有効（CONFIG_ZMK_BEHAVIOR_CHORDIS=y）の場合に必須。
-     * 通常配列単体利用（CONFIG_ZMK_BEHAVIOR_CHORDIS=n）では省略可能。 */
-    chord-input-layer = <1>;
 };
 ```
 
@@ -278,7 +273,7 @@ Chord Input layer から `&caps_word` や `&shift_word` を起動・トグルす
 
 `auto-off-keys` は `(modifier mask, encoded keycode)` の組を並べる。
 `auto-off-ime-keycode` は `auto-off-keys` 完了時に送る IME 英数 keycode で、
-省略時は `LANG2`、`0` で送信を無効にする。
+省略時は `source-id = 0` の `keycode`（未登録なら `LANG2`）、`0` で送信を無効にする。
 `sequential-ratio-threshold`はms値ではなく、親指シフトの逐次判定でoverlap時間へ掛ける
 無次元の倍率である。
 文字コンボ用のロールオーバー抑止パラメータは次の通り：
@@ -319,21 +314,66 @@ property 間の意味的な関係は [Chordis 入力仕様](chordis-spec.md)を�
 文字コンボ 1 件は 16 bytes の RAM を使用する。tracker 上限は論理文字、物理文字、
 物理親指の各 table に独立して適用される。
 
-## ホスト IME 同期（オプトイン）
+## 入力ソース定義（`zmk,chord-input-source`）
+
+`&cdis_src <source-id>` とホスト入力ソース同期は、名前付きの `zmk,chord-input-source`
+ノード定義を共通に参照する（最大 16 件）。
+
+```dts
+/ {
+    cdis_src_abc: cdis_src_abc {
+        compatible = "zmk,chord-input-source";
+        source-id = <0>;
+        layer = <0>;
+        keycode = <LANG2>;
+    };
+
+    cdis_src_ja: cdis_src_ja {
+        compatible = "zmk,chord-input-source";
+        source-id = <1>;
+        layer = <LAYER_NAGINATA>;
+        keycode = <LANG1>;
+    };
+
+    /* 複数ソースを同一レイヤーや別レイヤーへマップ可能 */
+    cdis_src_ko: cdis_src_ko {
+        compatible = "zmk,chord-input-source";
+        source-id = <2>;
+        layer = <LAYER_KOREAN>;
+        keycode = <LC(LS(K))>;
+    };
+};
+```
+
+| property | 必須 / 既定 | 用途 |
+| --- | --- | --- |
+| `source-id` | 必須（`0..=254`） | 入力ソース ID（重複・`255` はビルドエラー）。`0` が基準の英数ソース、`1..=254` は対等 |
+| `layer` | 任意（既定 `0`） | 対応するキーボードレイヤー（`0` は default layer） |
+| `keycode` | 必須 | `&cdis_src` 押下時に OS へ送る単一 ZMK encoded keycode（無送信なら明示的に `0` または `NONE`） |
+
+keymap には `&cdis_src 0`（英数）、`&cdis_src 1`（日本語）のように配置する。
+
+## ホスト入力ソース同期（オプトイン・プロトコル v2）
 
 `build.yaml` の central ターゲットに `snippet: chordis-host-sync-hid` を追加し、
-Chordis 文字キーを使う構成（`CONFIG_ZMK_BEHAVIOR_CHORDIS=y`）では `&cdis_config` に
-同期対象の non-default layer を `chord-input-layer = <1>;` のように指定する。
-ホスト OS に `chordis-bridge` を入れていない端末では、従来どおり手動の `&cdis_on` /
-`&cdis_off` で動作する。
+上記の `zmk,chord-input-source` ノードで各入力ソース ID とレイヤーの対応を定義する。
+`zmk,chord-input-source` が未定義、または `layer > 0` のソースが 0 件のままビルドした場合は
+ビルドエラーにはならず、レイヤー自動連動が自動で無効（`source_id` 同期のみ）になる。
+ホスト OS に `chordis-bridge` を入れていない端末でも、同じ `zmk,chord-input-source`
+定義を使って手動の `&cdis_src <id>` でそのまま動作する。
 
+- **多言語・複数入力ソースマッピング**:
+  プロトコル v2 ではホストから数値入力ソース ID（`0..=254`、`0xFF` = 未マップ）を
+  受信し、`zmk,chord-input-source` で定義した `layer` へ自動的に切り替える。
+  複数の `source-id` が同じレイヤーを共有することも、別々のレイヤーを持つこともできる。
 - **通常配列（Chordis 未使用）での単体利用**: `CONFIG_ZMK_BEHAVIOR_CHORDIS=n` の
   キーボードでも `CONFIG_ZMK_CHORDIS_HOST_SYNC=y`（または snippet）を有効化できる。
-  この場合 `chord-input-layer` は省略でき、真の IME 状態同期・default layer 上での
-  `auto-off-keys`・ZMK イベント通知が動作する。
+  この場合 `zmk,chord-input-source` を定義しなくてもビルドでき、数値 `source_id` /
+  `ime_on` 同期・default layer 上での `auto-off-keys`・ZMK イベント通知（および任意で
+  定義した `zmk,chord-input-source` によるレイヤー連動）が動作する。
 - **公開 C API / ZMK イベント**:
-  - `chordis_host_sync_is_ime_on()` / `chordis_host_sync_is_layer_suppressed()`（`<zmk-chordis/host_sync.h>`）
-  - `zmk_chordis_ime_state_changed` イベント（`<zmk-chordis/events/ime_state_changed.h>`、`bool ime_on` / `bool layer_suppressed`）
+  - `chordis_host_sync_get_source_id()` / `chordis_host_sync_is_ime_on()` / `chordis_host_sync_is_layer_suppressed()`（`<zmk-chordis/host_sync.h>`）
+  - `zmk_chordis_ime_state_changed` イベント（`<zmk-chordis/events/ime_state_changed.h>`、`uint8_t source_id` / `bool ime_on` / `bool layer_suppressed`）
 - BLE 専用ボード（`CONFIG_ZMK_USB=n`）では、snippet を使わず `.conf` に
   `CONFIG_ZMK_CHORDIS_HOST_SYNC=y` を直接指定する。
 - `zmk-raw-hid` や `zmk-gaze-switch` など `HID_1` を使う別モジュールと併用する

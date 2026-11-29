@@ -1,6 +1,8 @@
 config ZMK_CHORDIS_CORE
     bool
     default y if DT_HAS_ZMK_BEHAVIOR_CHORD_INPUT_ENABLED || \
+                 DT_HAS_ZMK_BEHAVIOR_CHORD_INPUT_SOURCE_ENABLED || \
+                 DT_HAS_ZMK_CHORD_INPUT_SOURCE_ENABLED || \
                  DT_HAS_ZMK_BEHAVIOR_CHORD_INPUT_PASSTHROUGH_ENABLED || \
                  DT_HAS_ZMK_BEHAVIOR_CHORD_INPUT_PASSTHROUGH_WORD_ENABLED
 
@@ -8,6 +10,12 @@ config ZMK_BEHAVIOR_CHORDIS
     bool
     default y
     depends on DT_HAS_ZMK_BEHAVIOR_CHORD_INPUT_ENABLED
+    select ZMK_CHORDIS_CORE
+
+config ZMK_BEHAVIOR_CHORDIS_SOURCE
+    bool
+    default y
+    depends on DT_HAS_ZMK_BEHAVIOR_CHORD_INPUT_SOURCE_ENABLED
     select ZMK_CHORDIS_CORE
 
 config ZMK_BEHAVIOR_CHORDIS_PASSTHROUGH_WORD
@@ -41,22 +49,22 @@ config ZMK_BEHAVIOR_CHORDIS_PASSTHROUGH
     select ZMK_CHORDIS_CORE
 
 config ZMK_CHORDIS_HOST_SYNC
-    bool "Synchronize host OS IME state (and optional Chord Input layer) over vendor HID"
+    bool "Synchronize host OS input source IDs (and configured source layers) over vendor HID"
     select ZMK_CHORDIS_CORE
     depends on ZMK_USB || ZMK_BLE
     depends on !ZMK_SPLIT || ZMK_SPLIT_ROLE_CENTRAL
     help
       Adds a vendor-defined HID interface (Usage Page 0xFF9C, Usage 0x01,
-      8-byte Input/Output reports) over USB and/or BLE so a host helper
-      (chordis-bridge) can synchronize host OS IME state (and the configured
-      chord-input-layer when Chordis keys are enabled). Works both with
+      8-byte Input/Output reports, protocol v2) over USB and/or BLE so a host
+      helper (chordis-bridge) can synchronize host OS input source IDs and any
+      layers configured via zmk,chord-input-source nodes. Works both with
       Chordis layouts and standalone normal layouts. Hosts without a helper
-      continue to work normally.
+      continue to work normally via &cdis_src.
 
 if ZMK_CHORDIS_HOST_SYNC
 
 config ZMK_CHORDIS_HOST_SYNC_USB_DEVICE
-    string "USB HID device used for host IME sync"
+    string "USB HID device used for host input source sync"
     default "HID_1"
     depends on ZMK_USB
     help

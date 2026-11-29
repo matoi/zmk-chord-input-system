@@ -5,7 +5,7 @@
  *
  * NICOLA shared state machine — header.
  * Used by behavior_cdis.c (char keys), behavior_cdis_thumb.c (thumb keys),
- * and behavior_cdis_toggle.c (mode switch flush).
+ * and behavior_cdis_source.c (input source switch flush).
  */
 
 #pragma once
@@ -147,7 +147,7 @@ void chordis_engine_resume_after_binding_release(void);
 /**
  * Flush the state machine — output any buffered key as unshifted / thumb-tap,
  * cancel timers, and return to IDLE.
- * Called by &cdis_off before deactivating the NICOLA layer.
+ * Called by &cdis_src before switching away from an active source layer.
  * @return 0 on success, or a negative error while a hold release is pending.
  */
 int chordis_engine_flush(int64_t timestamp);
@@ -177,14 +177,14 @@ int chordis_engine_commit_before_external_binding(int64_t timestamp);
 void chordis_output_kana(uint32_t kana_code, int64_t timestamp);
 
 /**
- * Set the active NICOLA layer number and clear any armed pending OFF.
- * Called by &cdis_on when activating NICOLA mode.
+ * Set the active source layer number and clear any armed pending transition.
+ * Called by &cdis_src when activating a non-default source layer.
  */
 void chordis_set_active_layer(int layer);
 
 /**
- * Clear the active NICOLA layer (set to -1) and clear any armed pending OFF.
- * Called by &cdis_off when deactivating NICOLA mode.
+ * Clear the active source layer (set to -1) and clear any armed pending transition.
+ * Called by &cdis_src when returning to the default layer.
  */
 void chordis_clear_active_layer(void);
 
@@ -204,43 +204,39 @@ bool chordis_engine_is_pending_off(void);
 void chordis_clear_pending_off(void);
 
 /**
- * Synchronously complete an armed pending OFF if all modifiers, holds, and
- * binding release retries have cleared.
+ * Synchronously complete an armed pending layer transition if all modifiers,
+ * holds, and binding release retries have cleared.
  * Called at the press entry of chord-input behaviors to eliminate the
  * workqueue race on the first key pressed right after modifier release.
- * @return true if the Chord Input layer was deactivated synchronously.
+ * @return -1 if no transition completed, 0 if deactivated back to the default
+ *         layer, or > 0 for the newly activated non-default layer index.
  */
-bool chordis_engine_complete_pending_off_if_ready(int64_t timestamp);
+int chordis_engine_complete_pending_off_if_ready(int64_t timestamp);
 
 /**
- * External host-sync mode ON. Activates the target layer without emitting
- * any IME keycode, and cancels a pending HOST_SYNC OFF (never AUTO_OFF).
+ * External host-sync layer switch (0 = default layer, > 0 = non-default source
+ * layer). Never emits any IME keycode.
+ * Ignored while &cdis_pt_word is active on a non-default layer. Deferred while
+ * modifiers, holds, or binding release retries are active. Cancels pending
+ * kana/thumb state without outputting when leaving an active non-default layer.
  */
-int chordis_engine_sync_activate(int layer);
-
-/**
- * External host-sync mode OFF. Never emits any IME keycode.
- * Ignored while &cdis_pt_word is active. Deferred while modifiers, holds,
- * or binding release retries are active. Cancels pending kana/thumb state
- * without outputting on deactivation.
- */
-int chordis_engine_sync_deactivate(int layer, int64_t timestamp);
+int chordis_engine_sync_switch_layer(int target_layer, int64_t timestamp);
 
 /**
  * Mirror the active host IME state and layer-suppression flag into the engine
- * so auto-off-keys and &cdis_on can consult them without acquiring host_sync_mutex.
+ * so auto-off-keys and &cdis_src can consult them without acquiring host_sync_mutex.
  */
 void chordis_engine_set_sync_state(bool host_ime_on, bool layer_suppressed);
 bool chordis_engine_is_host_ime_on(void);
 bool chordis_engine_is_layer_suppressed(void);
 
 /**
- * Optional callback invoked (outside ENGINE_LOCK) when a local mode change
- * (&cdis_on, &cdis_off, or auto-off) changes the Chord Input active state.
+ * Optional callback invoked (outside ENGINE_LOCK) when a local source change
+ * (&cdis_src or auto-off) changes the active logical source ID.
  */
-typedef void (*chordis_local_mode_change_cb_t)(bool active);
-void chordis_register_local_mode_change_cb(chordis_local_mode_change_cb_t cb);
-void chordis_notify_local_mode_change(bool active);
+typedef void (*chordis_local_source_change_cb_t)(uint8_t source_id);
+void chordis_register_local_source_change_cb(chordis_local_source_change_cb_t cb);
+void chordis_notify_local_source_change(uint8_t source_id);
 
 enum chordis_combo_match_mode {
     CHORDIS_COMBO_MATCH_INHERIT = 0,          /* inherit cdis_config default */

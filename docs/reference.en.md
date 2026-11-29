@@ -24,8 +24,7 @@ keymaps.
 
 | binding | purpose | parameter |
 | --- | --- | --- |
-| `&cdis_on` | turn on the chord-input layer and IME | layer |
-| `&cdis_off` | turn off the chord-input layer and IME | layer |
+| `&cdis_src` | switch to the specified input source (layer + OS keycode) | `source-id` |
 | `&cdis_thumb_l` | left thumb shift | tap-binding parameter |
 | `&cdis_thumb_r` | right thumb shift | tap-binding parameter |
 | `&cdis_pt_word` | temporary ASCII passthrough (defined by Naginata preset) | none |
@@ -41,10 +40,11 @@ Public Devicetree compatibles:
 | `zmk,behavior-chord-input` | 0 | character |
 | `zmk,behavior-chord-input-kana` | 1 | direct kana-ID output |
 | `zmk,behavior-chord-input-thumb` | 1 | shift and standalone tap |
-| `zmk,behavior-chord-input-toggle` | 1 | mode on/off |
+| `zmk,behavior-chord-input-source` | 1 | input source switching (`&cdis_src <source-id>`) |
 | `zmk,behavior-chord-input-passthrough` | 0 | external-binding wrapper |
 | `zmk,behavior-chord-input-passthrough-word` | 0 | temporary ASCII mode |
 | `zmk,chord-input-config` | none | global configuration |
+| `zmk,chord-input-source` | none | input source definition (`source-id` / `layer` / `keycode`) |
 | `zmk,chord-input-char-combo` | none | character-combo definition |
 
 ## Character Behaviors
@@ -208,8 +208,8 @@ layer).
 | property | purpose |
 | --- | --- |
 | `continue-list` | additional keycodes that keep the mode active |
-| `ime-keycode` | IME key on activation; `0` disables it |
-| `ime-restore-keycode` | IME key on deactivation; `0` disables it |
+| `ime-keycode` | IME key on activation; defaults to `source-id = 0`'s `keycode` (`LANG2` if unregistered); `0` disables it |
+| `ime-restore-keycode` | IME key on deactivation; defaults to the saved pre-activation source's `keycode` (`LANG1` if unregistered); `0` disables it |
 | `strict-modifiers` | check alphanumerics against `continue-list` while modified |
 
 ### Stateful behaviors
@@ -255,13 +255,8 @@ kana and invokes its inner binding.
         (MOD_LCTL|MOD_RCTL) S
         (MOD_LALT|MOD_RALT) X
     >;
-    /* Defaults to LANG2 when omitted; set to 0 to disable emission */
+    /* Defaults to source-id = 0's keycode (LANG2 if unregistered); 0 disables emission */
     auto-off-ime-keycode = <LANG2>;
-
-    /* Required when both CONFIG_ZMK_CHORDIS_HOST_SYNC=y and
-     * CONFIG_ZMK_BEHAVIOR_CHORDIS=y; optional for standalone normal-layout
-     * builds (CONFIG_ZMK_BEHAVIOR_CHORDIS=n). */
-    chord-input-layer = <1>;
 };
 ```
 
@@ -283,7 +278,8 @@ kana and invokes its inner binding.
 
 `auto-off-keys` is a sequence of `(modifier mask, encoded keycode)` pairs.
 `auto-off-ime-keycode` configures the IME alphanumeric keycode tapped when
-auto-off completes (defaults to `LANG2` when omitted; `0` disables emission).
+auto-off completes (defaults to `source-id = 0`'s `keycode`, or `LANG2` if
+unregistered; `0` disables emission).
 `sequential-ratio-threshold` is a dimensionless multiplier applied to the
 overlap duration in thumb-shift sequential detection; it is not a millisecond value.
 Character-combo rollover controls:
@@ -327,21 +323,68 @@ unshifted; active shift face + active shift face when shifted), or
 Each character combo uses 16 bytes of RAM. The tracker limit independently
 sizes the logical-character, physical-character, and physical-thumb tables.
 
-## Host IME Sync (Opt-In)
+## Input Source Definitions (`zmk,chord-input-source`)
+
+Both `&cdis_src <source-id>` and host input source sync share named
+`zmk,chord-input-source` Devicetree nodes (up to 16 sources):
+
+```dts
+/ {
+    cdis_src_abc: cdis_src_abc {
+        compatible = "zmk,chord-input-source";
+        source-id = <0>;
+        layer = <0>;
+        keycode = <LANG2>;
+    };
+
+    cdis_src_ja: cdis_src_ja {
+        compatible = "zmk,chord-input-source";
+        source-id = <1>;
+        layer = <LAYER_NAGINATA>;
+        keycode = <LANG1>;
+    };
+
+    /* Multiple sources may share a layer or map to separate layers */
+    cdis_src_ko: cdis_src_ko {
+        compatible = "zmk,chord-input-source";
+        source-id = <2>;
+        layer = <LAYER_KOREAN>;
+        keycode = <LC(LS(K))>;
+    };
+};
+```
+
+| property | required / default | purpose |
+| --- | --- | --- |
+| `source-id` | required (`0..=254`) | numeric input source ID (duplicates and `255` fail the build); `0` is the baseline ASCII source, `1..=254` are symmetric |
+| `layer` | optional (default `0`) | keyboard layer (`0` = default layer) |
+| `keycode` | required | single ZMK encoded keycode tapped by `&cdis_src` (set explicitly to `0` or `NONE` for no OS keycode) |
+
+Place `&cdis_src 0` (ASCII), `&cdis_src 1` (Japanese), etc. in your keymap.
+
+## Host Input Source Sync (Opt-In, Protocol v2)
 
 Add `snippet: chordis-host-sync-hid` to your central build target in
-`build.yaml`. When Chordis character keys are enabled
-(`CONFIG_ZMK_BEHAVIOR_CHORDIS=y`), set `chord-input-layer = <1>;` (the target
-non-default layer) on `&cdis_config`. Hosts without `chordis-bridge` installed
-continue to work manually via `&cdis_on` / `&cdis_off`.
+`build.yaml`, and define your input sources using `zmk,chord-input-source` nodes
+as shown above. If no `zmk,chord-input-source` nodes (or no non-default
+`layer > 0` sources) are defined yet, the build still succeeds and automatic layer
+switching is safely disabled (source ID sync only). Hosts without `chordis-bridge`
+installed continue to work manually via `&cdis_src <id>` using the exact same
+source definitions.
 
+- **Multi-source / multi-layer mapping**:
+  Protocol v2 receives a numeric host input source ID (`0..=254`, or `0xFF` for
+  unmapped sources) and switches automatically to the `layer` defined in the
+  matching `zmk,chord-input-source` node. Multiple source IDs can share the same
+  layer or target distinct layers.
 - **Standalone normal-layout use (`CONFIG_ZMK_BEHAVIOR_CHORDIS=n`)**:
   `CONFIG_ZMK_CHORDIS_HOST_SYNC=y` can also be enabled on non-Chordis keyboards
-  without specifying `chord-input-layer`; true IME state sync, default-layer
-  `auto-off-keys`, and ZMK IME state events still operate.
+  without defining any `zmk,chord-input-source` nodes; numeric `source_id` /
+  `ime_on` sync, default-layer `auto-off-keys`, ZMK events, and any optional
+  `zmk,chord-input-source` layer mappings still operate.
 - **Public C API & ZMK Event**:
-  - `chordis_host_sync_is_ime_on()` / `chordis_host_sync_is_layer_suppressed()` (`<zmk-chordis/host_sync.h>`)
-  - `zmk_chordis_ime_state_changed` event (`<zmk-chordis/events/ime_state_changed.h>`, fields `bool ime_on`, `bool layer_suppressed`)
+  - `chordis_host_sync_get_source_id()` / `chordis_host_sync_is_ime_on()` / `chordis_host_sync_is_layer_suppressed()` (`<zmk-chordis/host_sync.h>`)
+  - `zmk_chordis_ime_state_changed` event (`<zmk-chordis/events/ime_state_changed.h>`, fields `uint8_t source_id`, `bool ime_on`, `bool layer_suppressed`)
 - On BLE-only boards (`CONFIG_ZMK_USB=n`), set `CONFIG_ZMK_CHORDIS_HOST_SYNC=y`
   directly in your `.conf` instead of using the USB-counting snippet.
 - When combining with another module that claims `HID_1` (such as `zmk-raw-hid`

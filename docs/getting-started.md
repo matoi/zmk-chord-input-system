@@ -31,13 +31,27 @@ English version: [getting-started.en.md](getting-started.en.md)
 #define LAYER_NAGINATA 1
 
 / {
+    cdis_src_abc: cdis_src_abc {
+        compatible = "zmk,chord-input-source";
+        source-id = <0>;
+        layer = <LAYER_BASE>;
+        keycode = <LANG2>;
+    };
+
+    cdis_src_ja: cdis_src_ja {
+        compatible = "zmk,chord-input-source";
+        source-id = <1>;
+        layer = <LAYER_NAGINATA>;
+        keycode = <LANG1>;
+    };
+
     keymap {
         compatible = "zmk,keymap";
 
         base_layer {
             bindings = <
                 /* 実機の通常 bindings */
-                &cdis_on LAYER_NAGINATA
+                &cdis_src 1
             >;
         };
 
@@ -46,9 +60,9 @@ English version: [getting-started.en.md](getting-started.en.md)
                 CDIS_NAGINATA_LT  CDIS_NAGINATA_RT
                 CDIS_NAGINATA_LM  CDIS_NAGINATA_RM
                 CDIS_NAGINATA_LB  CDIS_NAGINATA_RB
-                &cdis_on LAYER_NAGINATA
+                &cdis_src 1
                 CDIS_NAGINATA_LH  CDIS_NAGINATA_RH
-                &cdis_off LAYER_NAGINATA
+                &cdis_src 0
             >;
         };
     };
@@ -71,13 +85,27 @@ macro。実機の物理 layout に合わせてブロックの間へ追加 bindin
 #define LAYER_NICOLA 1
 
 / {
+    cdis_src_abc: cdis_src_abc {
+        compatible = "zmk,chord-input-source";
+        source-id = <0>;
+        layer = <LAYER_BASE>;
+        keycode = <LANG2>;
+    };
+
+    cdis_src_ja: cdis_src_ja {
+        compatible = "zmk,chord-input-source";
+        source-id = <1>;
+        layer = <LAYER_NICOLA>;
+        keycode = <LANG1>;
+    };
+
     keymap {
         compatible = "zmk,keymap";
 
         base_layer {
             bindings = <
                 /* 実機の通常 bindings */
-                &cdis_on LAYER_NICOLA
+                &cdis_src 1
             >;
         };
 
@@ -86,9 +114,9 @@ macro。実機の物理 layout に合わせてブロックの間へ追加 bindin
                 CDIS_NICOLA_LT  CDIS_NICOLA_RT
                 CDIS_NICOLA_LM  CDIS_NICOLA_RM
                 CDIS_NICOLA_LB  CDIS_NICOLA_RB
-                &cdis_on LAYER_NICOLA
+                &cdis_src 1
                 CDIS_NICOLA_LH  CDIS_NICOLA_RH
-                &cdis_off LAYER_NICOLA
+                &cdis_src 0
             >;
         };
     };
@@ -152,13 +180,13 @@ chord-input layer には `&kp LCTRL` ではなく、生成された `&cdis_lctrl
 
 ## 最初の確認
 
-1. `&cdis_on` で対象 layer と IME が有効になる。
+1. `&cdis_src 1` で対象 layer と IME が有効になる。
 2. 文字単独、左右 thumb との同時打鍵、thumb 単独 tap を確認する。
-3. `&cdis_off` で layer と IME が無効になる。
+3. `&cdis_src 0` で layer と IME が無効（英数）になる。
 4. 利用する場合は文字コンボ、built-in hold-tap、passthrough を順に確認する。
 
 IME を OS やアプリから独立に切り替えると firmware の layer と同期しない。
-`&cdis_on` / `&cdis_off` を chord-input layer 内にも残すと手動で復旧できる。
+`&cdis_src 1` / `&cdis_src 0` を chord-input layer 内にも残すと手動で復旧できる。
 
 ## 次に読むもの
 

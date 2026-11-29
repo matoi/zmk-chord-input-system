@@ -23,6 +23,7 @@
 struct chordis_pt_binding_slot {
     bool in_use;
     uint8_t owner;
+    uint8_t layer;
     uint32_t position;
     struct zmk_behavior_binding binding;
 };
@@ -159,7 +160,8 @@ void chordis_pt_word_deactivate_silent(void) {
 
 bool chordis_pt_binding_store(enum chordis_pt_binding_owner owner,
                               uint32_t position,
-                              const struct zmk_behavior_binding *binding) {
+                              const struct zmk_behavior_binding *binding,
+                              uint8_t layer) {
     if (binding == NULL) {
         return false;
     }
@@ -171,6 +173,7 @@ bool chordis_pt_binding_store(enum chordis_pt_binding_owner owner,
             if (pt_binding_slots[i].owner == (uint8_t)owner &&
                 pt_binding_slots[i].position == position) {
                 pt_binding_slots[i].binding = *binding;
+                pt_binding_slots[i].layer = layer;
                 k_mutex_unlock(&pt_binding_mutex);
                 return true;
             }
@@ -184,6 +187,7 @@ bool chordis_pt_binding_store(enum chordis_pt_binding_owner owner,
     }
     free_slot->in_use = true;
     free_slot->owner = (uint8_t)owner;
+    free_slot->layer = layer;
     free_slot->position = position;
     free_slot->binding = *binding;
     k_mutex_unlock(&pt_binding_mutex);
@@ -192,7 +196,8 @@ bool chordis_pt_binding_store(enum chordis_pt_binding_owner owner,
 
 bool chordis_pt_binding_take(enum chordis_pt_binding_owner owner,
                              uint32_t position,
-                             struct zmk_behavior_binding *out) {
+                             struct zmk_behavior_binding *out,
+                             uint8_t *layer_out) {
     k_mutex_lock(&pt_binding_mutex, K_FOREVER);
     for (int i = 0; i < CONFIG_ZMK_CHORDIS_MAX_TRACKERS; i++) {
         if (pt_binding_slots[i].in_use &&
@@ -201,7 +206,11 @@ bool chordis_pt_binding_take(enum chordis_pt_binding_owner owner,
             if (out != NULL) {
                 *out = pt_binding_slots[i].binding;
             }
+            if (layer_out != NULL) {
+                *layer_out = pt_binding_slots[i].layer;
+            }
             pt_binding_slots[i].in_use = false;
+            pt_binding_slots[i].layer = 0;
             pt_binding_slots[i].binding.behavior_dev = NULL;
             k_mutex_unlock(&pt_binding_mutex);
             return true;

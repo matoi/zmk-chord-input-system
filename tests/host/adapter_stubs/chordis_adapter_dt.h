@@ -144,20 +144,42 @@ extern const struct device __test_dev_zmk_behavior_chord_input_passthrough_word_
 #define TEST_DT_PROP_thumb_1_side 1
 #define TEST_DT_IDX_thumb_1_bindings_0 dev_kp
 
-/* ── zmk,behavior-chord-input-toggle (3 instances) ──────────── */
-#define TEST_DT_FOREACH_zmk_behavior_chord_input_toggle(fn) fn(0) fn(1) fn(2)
-#define TEST_DT_NODE_zmk_behavior_chord_input_toggle_0 tog_0
-#define TEST_DT_NODE_zmk_behavior_chord_input_toggle_1 tog_1
-#define TEST_DT_NODE_zmk_behavior_chord_input_toggle_2 tog_2
-#define TEST_DT_DEVNAME_tog_0 "cdis_on"
-#define TEST_DT_PROP_tog_0_toggle_action 0
-#define TEST_DT_PROP_tog_0_ime_keycode   LANG1
-#define TEST_DT_DEVNAME_tog_1 "cdis_off"
-#define TEST_DT_PROP_tog_1_toggle_action 1
-#define TEST_DT_PROP_tog_1_ime_keycode   LANG2
-#define TEST_DT_DEVNAME_tog_2 "cdis_on_no_ime"
-#define TEST_DT_PROP_tog_2_toggle_action 0
-#define TEST_DT_PROP_tog_2_ime_keycode   0
+/* ── zmk,chord-input-source (4 instances) ───────────────────── */
+#define TEST_DT_NUM_zmk_chord_input_source 4
+#define TEST_DT_FOREACH_zmk_chord_input_source(fn) fn(0) fn(1) fn(2) fn(3)
+#define TEST_DT_NODE_zmk_chord_input_source_0 src_0
+#define TEST_DT_NODE_zmk_chord_input_source_1 src_1
+#define TEST_DT_NODE_zmk_chord_input_source_2 src_2
+#define TEST_DT_NODE_zmk_chord_input_source_3 src_3
+
+#define TEST_DT_PROP_src_0_source_id 0
+#define TEST_DT_HAS_src_0_layer      1
+#define TEST_DT_PROP_src_0_layer     0
+#define TEST_DT_HAS_src_0_keycode    1
+#define TEST_DT_PROP_src_0_keycode   LANG2
+
+#define TEST_DT_PROP_src_1_source_id 1
+#define TEST_DT_HAS_src_1_layer      1
+#define TEST_DT_PROP_src_1_layer     2
+#define TEST_DT_HAS_src_1_keycode    1
+#define TEST_DT_PROP_src_1_keycode   LANG1
+
+#define TEST_DT_PROP_src_2_source_id 2
+#define TEST_DT_HAS_src_2_layer      1
+#define TEST_DT_PROP_src_2_layer     2
+#define TEST_DT_HAS_src_2_keycode    1
+#define TEST_DT_PROP_src_2_keycode   LC(LS(K))
+
+#define TEST_DT_PROP_src_3_source_id 3
+#define TEST_DT_HAS_src_3_layer      1
+#define TEST_DT_PROP_src_3_layer     3
+#define TEST_DT_HAS_src_3_keycode    1
+#define TEST_DT_PROP_src_3_keycode   0
+
+/* ── zmk,behavior-chord-input-source (1 instance) ───────────── */
+#define TEST_DT_FOREACH_zmk_behavior_chord_input_source(fn) fn(0)
+#define TEST_DT_NODE_zmk_behavior_chord_input_source_0 csrc_0
+#define TEST_DT_DEVNAME_csrc_0 "cdis_src"
 
 /* ── zmk,behavior-chord-input-passthrough (2 instances) ─────── */
 #define TEST_DT_FOREACH_zmk_behavior_chord_input_passthrough(fn) fn(0) fn(1)

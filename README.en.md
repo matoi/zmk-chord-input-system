@@ -56,13 +56,27 @@ layer:
 #define LAYER_NAGINATA 1
 
 / {
+    cdis_src_abc: cdis_src_abc {
+        compatible = "zmk,chord-input-source";
+        source-id = <0>;
+        layer = <LAYER_BASE>;
+        keycode = <LANG2>;
+    };
+
+    cdis_src_ja: cdis_src_ja {
+        compatible = "zmk,chord-input-source";
+        source-id = <1>;
+        layer = <LAYER_NAGINATA>;
+        keycode = <LANG1>;
+    };
+
     keymap {
         compatible = "zmk,keymap";
 
         base_layer {
             bindings = <
                 /* Normal bindings for the keyboard */
-                &cdis_on LAYER_NAGINATA
+                &cdis_src 1
             >;
         };
 
@@ -71,16 +85,16 @@ layer:
                 CDIS_NAGINATA_LT  CDIS_NAGINATA_RT
                 CDIS_NAGINATA_LM  CDIS_NAGINATA_RM
                 CDIS_NAGINATA_LB  CDIS_NAGINATA_RB
-                &cdis_on LAYER_NAGINATA
+                &cdis_src 1
                 CDIS_NAGINATA_LH  CDIS_NAGINATA_RH
-                &cdis_off LAYER_NAGINATA
+                &cdis_src 0
             >;
         };
     };
 };
 ```
 
-In a complete keymap, place `&cdis_on LAYER_NAGINATA` on the normal layer and
+In a complete keymap, place `&cdis_src 1` (Japanese) and `&cdis_src 0` (ASCII) on your layers and
 add any physical-layout-specific bindings between these block macros. See
 [Getting Started](docs/getting-started.en.md) for complete setup guidance and
 the NICOLA preset.

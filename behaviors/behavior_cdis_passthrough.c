@@ -78,34 +78,41 @@ static int cdis_pt_binding_pressed(struct zmk_behavior_binding *binding,
     const struct device *dev = zmk_behavior_get_binding(binding->behavior_dev);
     const struct behavior_cdis_passthrough_config *cfg = dev->config;
 
-    bool sync_off_completed =
+    int completed_layer =
         chordis_engine_complete_pending_off_if_ready(event.timestamp);
+    bool should_pt = !cfg->boundary_only && chordis_should_passthrough();
 
-    if (sync_off_completed ||
-        (!cfg->boundary_only && chordis_should_passthrough())) {
+    if (completed_layer >= 0 || should_pt) {
+        zmk_keymap_layer_id_t target_layer =
+            (completed_layer > 0 && !should_pt)
+                ? (zmk_keymap_layer_id_t)completed_layer
+                : zmk_keymap_layer_default();
         const struct zmk_behavior_binding *base =
-            zmk_keymap_get_layer_binding_at_idx(zmk_keymap_layer_default(), pos);
+            zmk_keymap_get_layer_binding_at_idx(target_layer, pos);
         if (base == NULL || base->behavior_dev == NULL ||
             strcmp(base->behavior_dev, binding->behavior_dev) == 0) {
-            LOG_ERR("passthrough: missing or recursive default-layer binding at pos=%d", pos);
+            LOG_ERR("passthrough: missing or recursive layer %d binding at pos=%d",
+                    target_layer, pos);
             pt_state[pos] = PT_SUPPRESSED;
             return ZMK_BEHAVIOR_OPAQUE;
         }
 
         struct zmk_behavior_binding base_copy = *base;
-        if (!chordis_pt_binding_store(CHORDIS_PT_OWNER_PASSTHROUGH, pos, &base_copy)) {
+        if (!chordis_pt_binding_store(CHORDIS_PT_OWNER_PASSTHROUGH, pos, &base_copy,
+                                      (uint8_t)target_layer)) {
             LOG_ERR("passthrough: active binding table full at pos=%d", pos);
             pt_state[pos] = PT_SUPPRESSED;
             return ZMK_BEHAVIOR_OPAQUE;
         }
         struct zmk_behavior_binding_event base_event = event;
-        base_event.layer = zmk_keymap_layer_default();
-        LOG_DBG("passthrough: invoking default-layer binding %s pos=%d",
-                base_copy.behavior_dev, pos);
+        base_event.layer = target_layer;
+        LOG_DBG("passthrough: invoking layer %d binding %s pos=%d",
+                target_layer, base_copy.behavior_dev, pos);
         int ret = zmk_behavior_invoke_binding(&base_copy, base_event, true);
         if (ret < 0) {
-            chordis_pt_binding_take(CHORDIS_PT_OWNER_PASSTHROUGH, pos, NULL);
-            LOG_ERR("passthrough: default-layer press failed pos=%d err=%d", pos, ret);
+            chordis_pt_binding_take(CHORDIS_PT_OWNER_PASSTHROUGH, pos, NULL, NULL);
+            LOG_ERR("passthrough: layer %d press failed pos=%d err=%d",
+                    target_layer, pos, ret);
             pt_state[pos] = PT_SUPPRESSED;
             return ret;
         }
@@ -149,14 +156,15 @@ static int cdis_pt_binding_released(struct zmk_behavior_binding *binding,
 
     if (mode == PT_BASE) {
         struct zmk_behavior_binding base;
-        if (!chordis_pt_binding_take(CHORDIS_PT_OWNER_PASSTHROUGH, pos, &base)) {
+        uint8_t base_layer = 0;
+        if (!chordis_pt_binding_take(CHORDIS_PT_OWNER_PASSTHROUGH, pos, &base, &base_layer)) {
             LOG_ERR("passthrough: missing stored binding on release pos=%d", pos);
             return ZMK_BEHAVIOR_OPAQUE;
         }
         struct zmk_behavior_binding_event base_event = event;
-        base_event.layer = zmk_keymap_layer_default();
-        LOG_DBG("passthrough: releasing default-layer binding %s pos=%d",
-                base.behavior_dev, pos);
+        base_event.layer = (zmk_keymap_layer_id_t)base_layer;
+        LOG_DBG("passthrough: releasing layer %u binding %s pos=%d",
+                base_layer, base.behavior_dev, pos);
         int ret = chordis_binding_release_or_defer(&base, base_event);
         return ret < 0 ? ret : ZMK_BEHAVIOR_OPAQUE;
     }

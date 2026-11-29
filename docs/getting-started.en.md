@@ -31,13 +31,27 @@ layout rules” and “7. Layer and IME” in the [Chordis Input Specification](
 #define LAYER_NAGINATA 1
 
 / {
+    cdis_src_abc: cdis_src_abc {
+        compatible = "zmk,chord-input-source";
+        source-id = <0>;
+        layer = <LAYER_BASE>;
+        keycode = <LANG2>;
+    };
+
+    cdis_src_ja: cdis_src_ja {
+        compatible = "zmk,chord-input-source";
+        source-id = <1>;
+        layer = <LAYER_NAGINATA>;
+        keycode = <LANG1>;
+    };
+
     keymap {
         compatible = "zmk,keymap";
 
         base_layer {
             bindings = <
                 /* Normal bindings for the keyboard */
-                &cdis_on LAYER_NAGINATA
+                &cdis_src 1
             >;
         };
 
@@ -46,9 +60,9 @@ layout rules” and “7. Layer and IME” in the [Chordis Input Specification](
                 CDIS_NAGINATA_LT  CDIS_NAGINATA_RT
                 CDIS_NAGINATA_LM  CDIS_NAGINATA_RM
                 CDIS_NAGINATA_LB  CDIS_NAGINATA_RB
-                &cdis_on LAYER_NAGINATA
+                &cdis_src 1
                 CDIS_NAGINATA_LH  CDIS_NAGINATA_RH
-                &cdis_off LAYER_NAGINATA
+                &cdis_src 0
             >;
         };
     };
@@ -72,13 +86,27 @@ cursor or backspace keycodes.
 #define LAYER_NICOLA 1
 
 / {
+    cdis_src_abc: cdis_src_abc {
+        compatible = "zmk,chord-input-source";
+        source-id = <0>;
+        layer = <LAYER_BASE>;
+        keycode = <LANG2>;
+    };
+
+    cdis_src_ja: cdis_src_ja {
+        compatible = "zmk,chord-input-source";
+        source-id = <1>;
+        layer = <LAYER_NICOLA>;
+        keycode = <LANG1>;
+    };
+
     keymap {
         compatible = "zmk,keymap";
 
         base_layer {
             bindings = <
                 /* Normal bindings for the keyboard */
-                &cdis_on LAYER_NICOLA
+                &cdis_src 1
             >;
         };
 
@@ -87,9 +115,9 @@ cursor or backspace keycodes.
                 CDIS_NICOLA_LT  CDIS_NICOLA_RT
                 CDIS_NICOLA_LM  CDIS_NICOLA_RM
                 CDIS_NICOLA_LB  CDIS_NICOLA_RB
-                &cdis_on LAYER_NICOLA
+                &cdis_src 1
                 CDIS_NICOLA_LH  CDIS_NICOLA_RH
-                &cdis_off LAYER_NICOLA
+                &cdis_src 0
             >;
         };
     };
@@ -157,13 +185,13 @@ For exact behavior and additional properties, follow the links from
 
 ## First Checks
 
-1. Confirm that `&cdis_on` activates both the target layer and the IME.
+1. Confirm that `&cdis_src 1` activates both the target layer and the IME.
 2. Test a character alone, both thumb shifts, and a thumb tap.
-3. Confirm that `&cdis_off` deactivates both the layer and the IME.
+3. Confirm that `&cdis_src 0` returns to the default layer and ASCII mode.
 4. If used, test character combos, built-in hold-tap, and passthrough in turn.
 
 IME changes made independently by the OS or an application cannot update the
-firmware layer. Keeping `&cdis_on` and `&cdis_off` reachable from the
+firmware layer. Keeping `&cdis_src 1` and `&cdis_src 0` reachable from the
 chord-input layer provides manual recovery.
 
 ## Next

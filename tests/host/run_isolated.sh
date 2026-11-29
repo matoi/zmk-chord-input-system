@@ -20,6 +20,7 @@ compile_runner() {
         "$repo_root/behaviors/chordis_host_sync.c" \
         "$repo_root/behaviors/chordis_passthrough_state.c" \
         "$repo_root/behaviors/chordis_release_retry.c" \
+        "$repo_root/behaviors/chordis_sources.c" \
         "$repo_root/tests/host/mock_runtime.c" \
         "$repo_root/tests/host/test_runner.c"
 }
@@ -46,13 +47,14 @@ compile_runner "$test_tmp/test_tracker_overflow" \
     "$repo_root/behaviors/behavior_cdis.c" \
     "$repo_root/behaviors/behavior_cdis_kana.c" \
     "$repo_root/behaviors/behavior_cdis_thumb.c" \
-    "$repo_root/behaviors/behavior_cdis_toggle.c" \
+    "$repo_root/behaviors/behavior_cdis_source.c" \
     "$repo_root/behaviors/behavior_cdis_passthrough.c" \
     "$repo_root/behaviors/behavior_cdis_passthrough_word.c" \
     "$repo_root/behaviors/chordis_engine.c" \
     "$repo_root/behaviors/chordis_host_sync.c" \
     "$repo_root/behaviors/chordis_passthrough_state.c" \
     "$repo_root/behaviors/chordis_release_retry.c" \
+    "$repo_root/behaviors/chordis_sources.c" \
     "$repo_root/tests/host/mock_runtime.c" \
     "$repo_root/tests/host/test_adapters.c"
 "$test_tmp/test_adapters"

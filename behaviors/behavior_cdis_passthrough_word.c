@@ -42,6 +42,7 @@
 #include <zmk-chordis/passthrough_state.h>
 #include <zmk-chordis/passthrough_word_defaults.h>
 #include <zmk-chordis/release_retry.h>
+#include <zmk-chordis/sources.h>
 
 LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 
@@ -68,7 +69,9 @@ struct key_list {
 };
 
 struct behavior_cdis_pt_word_config {
+    bool has_explicit_ime_keycode;
     uint32_t ime_keycode;         /* keycode to tap on activation (e.g. LANG2) */
+    bool has_explicit_ime_restore_keycode;
     uint32_t ime_restore_keycode; /* keycode to tap on deactivation (e.g. LANG1) */
     const struct key_list *continue_keys;
     bool strict_modifiers;
@@ -76,6 +79,7 @@ struct behavior_cdis_pt_word_config {
 
 struct behavior_cdis_pt_word_data {
     bool active;
+    uint8_t saved_source_id;
 };
 
 static int pt_word_keycode_state_changed_listener(const zmk_event_t *eh);
@@ -213,6 +217,32 @@ static int pt_word_init(const struct device *dev) {
     return 0;
 }
 
+static uint32_t resolve_pt_word_activate_keycode(
+    const struct behavior_cdis_pt_word_config *cfg) {
+    if (cfg->has_explicit_ime_keycode) {
+        return cfg->ime_keycode;
+    }
+    const struct chordis_input_source *src0 = chordis_source_find(0);
+    if (src0 != NULL) {
+        return src0->keycode;
+    }
+    return cfg->ime_keycode;
+}
+
+static uint32_t resolve_pt_word_restore_keycode(
+    const struct behavior_cdis_pt_word_config *cfg, uint8_t saved_source_id) {
+    if (cfg->has_explicit_ime_restore_keycode) {
+        return cfg->ime_restore_keycode;
+    }
+    if (saved_source_id > 0 && saved_source_id != CHORDIS_SOURCE_UNMAPPED) {
+        const struct chordis_input_source *saved = chordis_source_find(saved_source_id);
+        if (saved != NULL) {
+            return saved->keycode;
+        }
+    }
+    return cfg->ime_restore_keycode;
+}
+
 static void deactivate(struct behavior_cdis_pt_word_data *data,
                        const struct behavior_cdis_pt_word_config *cfg,
                        int64_t timestamp) {
@@ -220,22 +250,22 @@ static void deactivate(struct behavior_cdis_pt_word_data *data,
         return;
     }
 
+    uint8_t saved_source_id = data->saved_source_id;
     deactivate_state_only(data);
     LOG_DBG("passthrough-word deactivated");
 
     /*
      * Restore synchronously. When deactivation was triggered by a
-     * non-continuation key, the nested LANG1 event therefore reaches HID
-     * before the original key continues bubbling; the terminator belongs to
-     * the restored kana-input context by design.
+     * non-continuation key, the nested restore keycode event therefore reaches
+     * HID before the original key continues bubbling; the terminator belongs to
+     * the restored input-source context by design.
      */
-    if (cfg->ime_restore_keycode != 0) {
-        LOG_DBG("passthrough-word: tapping restore keycode 0x%08x",
-                cfg->ime_restore_keycode);
-        raise_zmk_keycode_state_changed_from_encoded(
-            cfg->ime_restore_keycode, true, timestamp);
-        raise_zmk_keycode_state_changed_from_encoded(
-            cfg->ime_restore_keycode, false, timestamp);
+    uint32_t restore_kc = resolve_pt_word_restore_keycode(cfg, saved_source_id);
+    if (restore_kc != 0) {
+        LOG_DBG("passthrough-word: tapping restore keycode 0x%08x (src=%u)",
+                restore_kc, saved_source_id);
+        raise_zmk_keycode_state_changed_from_encoded(restore_kc, true, timestamp);
+        raise_zmk_keycode_state_changed_from_encoded(restore_kc, false, timestamp);
     }
 }
 
@@ -289,9 +319,17 @@ static int pt_word_binding_pressed(struct zmk_behavior_binding *binding,
             return ret;
         }
 
-        /* The host has one IME mode, so passthrough-word instances are
-         * mutually exclusive. Retire any previous instance without sending
-         * LANG1; the activation below keeps the host in alphabet mode. */
+        /* Remember the active source before temporarily switching to ASCII so
+         * deactivation restores the original source's keycode when not overridden.
+         * If no non-zero source is active (e.g. layer opened via &to), infer the
+         * first registered source owning the current layer. */
+        uint8_t saved_source_id = chordis_get_current_source_id();
+        if (saved_source_id == 0 && event.layer > 0) {
+            uint8_t inferred = chordis_source_id_for_layer((uint8_t)event.layer);
+            if (inferred != CHORDIS_SOURCE_UNMAPPED) {
+                saved_source_id = inferred;
+            }
+        }
         for (size_t i = 0; i < ARRAY_SIZE(devs); i++) {
             if (devs[i] == dev) {
                 continue;
@@ -300,20 +338,23 @@ static int pt_word_binding_pressed(struct zmk_behavior_binding *binding,
                 (struct behavior_cdis_pt_word_data *)devs[i]->data;
             if (other->active) {
                 LOG_DBG("passthrough-word: replacing active instance");
+                saved_source_id = other->saved_source_id;
                 deactivate_state_only(other);
             }
         }
 
         /* Tap the IME keycode first, before setting active — otherwise
          * the listener would see this keycode and immediately deactivate. */
-        if (cfg->ime_keycode != 0) {
-            LOG_DBG("passthrough-word: tapping IME keycode 0x%08x", cfg->ime_keycode);
+        uint32_t activate_kc = resolve_pt_word_activate_keycode(cfg);
+        if (activate_kc != 0) {
+            LOG_DBG("passthrough-word: tapping IME keycode 0x%08x", activate_kc);
             raise_zmk_keycode_state_changed_from_encoded(
-                cfg->ime_keycode, true, event.timestamp);
+                activate_kc, true, event.timestamp);
             raise_zmk_keycode_state_changed_from_encoded(
-                cfg->ime_keycode, false, event.timestamp);
+                activate_kc, false, event.timestamp);
         }
 
+        data->saved_source_id = saved_source_id;
         data->active = true;
         chordis_passthrough_state_acquire();
         chordis_pt_word_state_acquire();
@@ -346,13 +387,17 @@ static const struct behavior_driver_api behavior_cdis_pt_word_driver_api = {
 #define PT_WORD_INST(n)                                                                            \
     static struct behavior_cdis_pt_word_data behavior_cdis_pt_word_data_##n = {                \
         .active = false,                                                                           \
+        .saved_source_id = 0,                                                                      \
     };                                                                                             \
     static const struct key_list pt_word_continue_list_##n =                                       \
         PROP_KEY_LIST(n, continue_list);                                                           \
     static const struct behavior_cdis_pt_word_config                                             \
         behavior_cdis_pt_word_config_##n = {                                                     \
+            .has_explicit_ime_keycode = DT_INST_NODE_HAS_PROP(n, ime_keycode),                     \
             .ime_keycode = DT_INST_PROP_OR(                                                       \
                 n, ime_keycode, CHORDIS_PT_WORD_DEFAULT_IME_KEYCODE),                             \
+            .has_explicit_ime_restore_keycode =                                                    \
+                DT_INST_NODE_HAS_PROP(n, ime_restore_keycode),                                     \
             .ime_restore_keycode = DT_INST_PROP_OR(                                               \
                 n, ime_restore_keycode, CHORDIS_PT_WORD_DEFAULT_IME_RESTORE_KEYCODE),             \
             .continue_keys = &pt_word_continue_list_##n,                                           \

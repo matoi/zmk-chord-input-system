@@ -55,13 +55,27 @@ manifest:
 #define LAYER_NAGINATA 1
 
 / {
+    cdis_src_abc: cdis_src_abc {
+        compatible = "zmk,chord-input-source";
+        source-id = <0>;
+        layer = <LAYER_BASE>;
+        keycode = <LANG2>;
+    };
+
+    cdis_src_ja: cdis_src_ja {
+        compatible = "zmk,chord-input-source";
+        source-id = <1>;
+        layer = <LAYER_NAGINATA>;
+        keycode = <LANG1>;
+    };
+
     keymap {
         compatible = "zmk,keymap";
 
         base_layer {
             bindings = <
                 /* 実機の通常 bindings */
-                &cdis_on LAYER_NAGINATA
+                &cdis_src 1
             >;
         };
 
@@ -70,16 +84,16 @@ manifest:
                 CDIS_NAGINATA_LT  CDIS_NAGINATA_RT
                 CDIS_NAGINATA_LM  CDIS_NAGINATA_RM
                 CDIS_NAGINATA_LB  CDIS_NAGINATA_RB
-                &cdis_on LAYER_NAGINATA
+                &cdis_src 1
                 CDIS_NAGINATA_LH  CDIS_NAGINATA_RH
-                &cdis_off LAYER_NAGINATA
+                &cdis_src 0
             >;
         };
     };
 };
 ```
 
-実際の keymap では、通常使用する layer に `&cdis_on LAYER_NAGINATA` を置きます。
+実際の keymap では、通常使用する layer に `&cdis_src 1`（日本語）や `&cdis_src 0`（英数）を置きます。
 また、上記のブロックマクロの間には、実機のレイアウトに合わせて必要な binding を
 追加してください。NICOLA プリセットを含む詳しい導入例は、
 [導入ガイド](docs/getting-started.md)を参照してください。

@@ -6,13 +6,14 @@
  *   - behaviors/behavior_cdis.c
  *   - behaviors/behavior_cdis_kana.c
  *   - behaviors/behavior_cdis_thumb.c
- *   - behaviors/behavior_cdis_toggle.c
+ *   - behaviors/behavior_cdis_source.c
  *   - behaviors/behavior_cdis_passthrough.c
  *   - behaviors/behavior_cdis_passthrough_word.c
  *   - behaviors/chordis_engine.c (with auto-off & position listeners enabled)
  *   - behaviors/chordis_host_sync.c
  *   - behaviors/chordis_passthrough_state.c (with external provider ABI enabled)
  *   - behaviors/chordis_release_retry.c
+ *   - behaviors/chordis_sources.c
  */
 
 #include <errno.h>
@@ -35,20 +36,22 @@
 #include <zmk-chordis/keys.h>
 #include <zmk-chordis/passthrough_state.h>
 #include <zmk-chordis/release_retry.h>
+#include <zmk-chordis/sources.h>
 
 #define CHORDIS_TEST_LAYER 2
+#define CHORDIS_TEST_LAYER_ALT 3
 
 static int         tests_run      = 0;
 static int         tests_failed   = 0;
 static const char *current_test   = NULL;
 static bool        current_failed = false;
 
-static int  local_mode_cb_count = 0;
-static bool local_mode_last     = false;
+static int     local_source_cb_count = 0;
+static uint8_t local_source_last     = CHORDIS_SOURCE_UNMAPPED;
 
-static void on_local_mode_change(bool active) {
-    local_mode_cb_count++;
-    local_mode_last = active;
+static void on_local_source_change(uint8_t source_id) {
+    local_source_cb_count++;
+    local_source_last = source_id;
 }
 
 static int invoke_behavior(const char *dev_name, uint32_t param1,
@@ -86,14 +89,15 @@ static void reset_all(void) {
     chordis_engine_set_globals(200, 0, 30);
     chordis_engine_set_require_prior_idle_global(0);
     chordis_engine_reset_test_state();
-    chordis_host_sync_init(CHORDIS_TEST_LAYER);
-    chordis_engine_set_sync_state(false, false);
     chordis_clear_active_layer();
+    chordis_set_current_source_id(0);
+    chordis_host_sync_init();
+    chordis_engine_set_sync_state(false, false);
     chordis_pt_word_deactivate_silent();
     chordis_pt_binding_clear_all();
-    chordis_register_local_mode_change_cb(on_local_mode_change);
-    local_mode_cb_count = 0;
-    local_mode_last = false;
+    chordis_register_local_source_change_cb(on_local_source_change);
+    local_source_cb_count = 0;
+    local_source_last = CHORDIS_SOURCE_UNMAPPED;
     mock_reset();
 }
 
@@ -395,71 +399,117 @@ static void test_cdis_thumb_normal_and_passthrough(void) {
     TEST_END();
 }
 
-/* ── 5. behavior_cdis_toggle.c: ON/OFF, guards, pt_word ───── */
-static void test_cdis_toggle_on_off_and_guards(void) {
-    TEST_BEGIN("adapter toggle: ON/OFF, layer_suppressed, ime=0, pt_word & retry guard");
+/* ── 5. behavior_cdis_source.c: unified source switching & guards ── */
+static void test_cdis_source_switch_and_guards(void) {
+    TEST_BEGIN("adapter source: &cdis_src switching, dynamic pt_word restore, guards");
 
-    /* &cdis_on -> activates layer 2, emits LANG1, notifies true */
-    CHECK(invoke_behavior("cdis_on", CHORDIS_TEST_LAYER, 40, 0, 10, true) ==
-          ZMK_BEHAVIOR_OPAQUE, "cdis_on press");
+    /* DT sources loaded via SYS_INIT:
+     *   0 -> layer 0, LANG2
+     *   1 -> layer 2, LANG1
+     *   2 -> layer 2, LC(LS(K))
+     *   3 -> layer 3, keycode=0
+     */
+    CHECK(chordis_source_find(0) != NULL && chordis_source_find(3) != NULL,
+          "DT sources must be registered via SYS_INIT");
+
+    /* &cdis_src 1 -> activates layer 2, emits LANG1, notifies source_id=1 */
+    CHECK(invoke_behavior("cdis_src", 1, 40, 0, 10, true) ==
+          ZMK_BEHAVIOR_OPAQUE, "cdis_src 1 press");
     CHECK((mock_active_layers_mask & (1u << CHORDIS_TEST_LAYER)) != 0,
           "layer 2 active");
     CHECK(chordis_engine_get_active_layer() == CHORDIS_TEST_LAYER,
           "engine active layer == 2");
-    CHECK(local_mode_cb_count == 1 && local_mode_last == true, "local mode true");
+    CHECK(chordis_get_current_source_id() == 1, "current source_id == 1");
+    CHECK(local_source_cb_count == 1 && local_source_last == 1, "local source == 1");
     expect_keycode_tap_at(0, LANG1, "LANG1");
 
-    /* Activate pt_word, buffer a kana? (pt_word makes char pass through, so test
-     * &cdis_on silently clearing pt_word without duplicate LANG1) */
+    /* &cdis_src 1 while pt_word active -> silently clears pt_word, single LANG1 */
     mock_event_count = 0;
     CHECK(invoke_behavior("cdis_pt_word", 0, 42, CHORDIS_TEST_LAYER, 20, true) ==
           ZMK_BEHAVIOR_OPAQUE, "pt_word activate");
     CHECK(chordis_is_pt_word_active(), "pt_word active");
     mock_event_count = 0;
-    CHECK(invoke_behavior("cdis_on", CHORDIS_TEST_LAYER, 40, CHORDIS_TEST_LAYER, 30, true) ==
-          ZMK_BEHAVIOR_OPAQUE, "cdis_on while pt_word active");
-    CHECK(!chordis_is_pt_word_active(), "pt_word silently cleared on cdis_on");
+    CHECK(invoke_behavior("cdis_src", 1, 40, CHORDIS_TEST_LAYER, 30, true) ==
+          ZMK_BEHAVIOR_OPAQUE, "cdis_src 1 while pt_word active");
+    CHECK(!chordis_is_pt_word_active(), "pt_word silently cleared on cdis_src");
     CHECK(!chordis_is_passthrough_behavior_active(), "passthrough refcount cleared");
-    CHECK(mock_event_count == 2, "only single LANG1 from cdis_on, got %d", mock_event_count);
+    CHECK(mock_event_count == 2, "only single LANG1 from cdis_src 1, got %d", mock_event_count);
     expect_keycode_tap_at(0, LANG1, "single LANG1");
 
-    /* Buffer kana ("ka"), then &cdis_off -> flushes "ka" BEFORE deactivating + LANG2 */
+    /* Buffer kana ("ka"), then &cdis_src 2 -> flushes "ka" BEFORE LC(LS(K)),
+     * stays on layer 2, updates source_id to 2 */
     mock_event_count = 0;
+    int act_before = mock_layer_activate_count;
+    int deact_before = mock_layer_deactivate_count;
     CHECK(invoke_behavior("cdis_plain", 0, 5, CHORDIS_TEST_LAYER, 50, true) ==
           ZMK_BEHAVIOR_OPAQUE, "buffer ka");
-    CHECK(invoke_behavior("cdis_off", CHORDIS_TEST_LAYER, 41, CHORDIS_TEST_LAYER, 60, true) ==
-          ZMK_BEHAVIOR_OPAQUE, "cdis_off press");
+    CHECK(invoke_behavior("cdis_src", 2, 41, CHORDIS_TEST_LAYER, 60, true) ==
+          ZMK_BEHAVIOR_OPAQUE, "cdis_src 2 press");
+    CHECK((mock_active_layers_mask & (1u << CHORDIS_TEST_LAYER)) != 0,
+          "layer 2 remains active for source 2");
+    CHECK(mock_layer_activate_count == act_before &&
+          mock_layer_deactivate_count == deact_before,
+          "same-layer switch must not flap layer");
+    CHECK(chordis_get_current_source_id() == 2, "current source_id == 2");
+    CHECK(local_source_last == 2, "local source == 2");
+    CHECK(mock_event_count == 6, "expected ka (4) + LC(LS(K)) (2), got %d", mock_event_count);
+    expect_romaji_at(0, "ka");
+    expect_keycode_tap_at(4, LC(LS(K)), "LC(LS(K)) after flush");
+
+    /* Dynamic pt_word restore: activating unoverridden &cdis_pt_word while on
+     * source 2 taps source 0's keycode (LANG2), and deactivating restores
+     * source 2's keycode (LC(LS(K))) rather than hardcoded LANG1. */
+    mock_dispatch_emitted_keycodes = true;
+    mock_event_count = 0;
+    CHECK(invoke_behavior("cdis_pt_word", 0, 42, CHORDIS_TEST_LAYER, 70, true) ==
+          ZMK_BEHAVIOR_OPAQUE, "pt_word activate on source 2");
+    CHECK(chordis_is_pt_word_active(), "pt_word active on source 2");
+    expect_keycode_tap_at(0, LANG2, "LANG2 from source 0");
+    mock_event_count = 0;
+    mock_dispatch_keycode_event(HID_USAGE_KEY, HID_USAGE_KEY_KEYBOARD_SPACEBAR, 0, true, 80);
+    CHECK(!chordis_is_pt_word_active(), "SPACE deactivates pt_word");
+    expect_keycode_tap_at(0, LC(LS(K)), "LC(LS(K)) restored for source 2");
+    mock_dispatch_emitted_keycodes = false;
+
+    /* &cdis_src 3 -> switches layer 2 -> layer 3, keycode=0 emits 0 keycodes */
+    mock_event_count = 0;
+    CHECK(invoke_behavior("cdis_src", 3, 43, CHORDIS_TEST_LAYER, 100, true) ==
+          ZMK_BEHAVIOR_OPAQUE, "cdis_src 3 press");
     CHECK((mock_active_layers_mask & (1u << CHORDIS_TEST_LAYER)) == 0,
           "layer 2 deactivated");
-    CHECK(chordis_engine_get_active_layer() == -1, "engine active layer cleared");
-    CHECK(local_mode_last == false, "local mode false");
-    CHECK(mock_event_count == 6, "expected ka (4) + LANG2 (2), got %d", mock_event_count);
-    expect_romaji_at(0, "ka");
-    expect_keycode_tap_at(4, LANG2, "LANG2 after flush");
+    CHECK((mock_active_layers_mask & (1u << CHORDIS_TEST_LAYER_ALT)) != 0,
+          "layer 3 active");
+    CHECK(chordis_engine_get_active_layer() == CHORDIS_TEST_LAYER_ALT,
+          "engine active layer == 3");
+    CHECK(chordis_get_current_source_id() == 3, "current source_id == 3");
+    CHECK(mock_event_count == 0, "source 3 (keycode=0) must emit 0 keycodes");
 
-    /* &cdis_on with ime_keycode == 0 activates layer without emitting keycode */
+    /* &cdis_src 0 -> deactivates layer 3, emits LANG2, notifies source_id=0 */
     mock_event_count = 0;
-    CHECK(invoke_behavior("cdis_on_no_ime", CHORDIS_TEST_LAYER, 43, 0, 100, true) ==
-          ZMK_BEHAVIOR_OPAQUE, "cdis_on_no_ime press");
-    CHECK((mock_active_layers_mask & (1u << CHORDIS_TEST_LAYER)) != 0,
-          "layer 2 active via no_ime");
-    CHECK(mock_event_count == 0, "no_ime must emit 0 keycodes");
+    CHECK(invoke_behavior("cdis_src", 0, 44, CHORDIS_TEST_LAYER_ALT, 110, true) ==
+          ZMK_BEHAVIOR_OPAQUE, "cdis_src 0 press");
+    CHECK((mock_active_layers_mask & (1u << CHORDIS_TEST_LAYER_ALT)) == 0,
+          "layer 3 deactivated");
+    CHECK(chordis_engine_get_active_layer() == -1, "engine active layer cleared");
+    CHECK(chordis_get_current_source_id() == 0, "current source_id == 0");
+    CHECK(local_source_last == 0, "local source == 0");
+    CHECK(mock_event_count == 2, "expected LANG2 only, got %d", mock_event_count);
+    expect_keycode_tap_at(0, LANG2, "LANG2 on source 0");
 
-    /* &cdis_on when layer_suppressed == true skips layer activation, still sends LANG1 */
-    chordis_clear_active_layer();
-    mock_active_layers_mask = 1u;
+    /* &cdis_src 1 when layer_suppressed == true skips layer activation, still sends LANG1 */
     chordis_engine_set_sync_state(false, true);
     mock_event_count = 0;
-    CHECK(invoke_behavior("cdis_on", CHORDIS_TEST_LAYER, 40, 0, 120, true) ==
-          ZMK_BEHAVIOR_OPAQUE, "cdis_on suppressed");
+    CHECK(invoke_behavior("cdis_src", 1, 40, 0, 120, true) ==
+          ZMK_BEHAVIOR_OPAQUE, "cdis_src 1 suppressed");
     CHECK((mock_active_layers_mask & (1u << CHORDIS_TEST_LAYER)) == 0,
           "layer must stay inactive while suppressed");
+    CHECK(chordis_get_current_source_id() == 1, "source_id updated while suppressed");
     expect_keycode_tap_at(0, LANG1, "LANG1 while suppressed");
 
-    /* &cdis_off blocked while binding release is pending (-EAGAIN, preserves pt_word) */
+    /* &cdis_src blocked while binding release is pending (-EAGAIN, preserves pt_word) */
     chordis_engine_set_sync_state(false, false);
-    CHECK(invoke_behavior("cdis_on", CHORDIS_TEST_LAYER, 40, 0, 140, true) ==
-          ZMK_BEHAVIOR_OPAQUE, "re-enable layer");
+    CHECK(invoke_behavior("cdis_src", 1, 40, 0, 140, true) ==
+          ZMK_BEHAVIOR_OPAQUE, "re-enable layer 2");
     CHECK(invoke_behavior("cdis_pt_word", 0, 42, CHORDIS_TEST_LAYER, 150, true) ==
           ZMK_BEHAVIOR_OPAQUE, "activate pt_word before retry");
     mock_binding_release_error = -EAGAIN;
@@ -467,8 +517,8 @@ static void test_cdis_toggle_on_off_and_guards(void) {
     struct zmk_behavior_binding_event ev = { .position = 9, .timestamp = 160 };
     CHECK(chordis_binding_release_or_defer(&stuck, ev) == -EAGAIN, "arm release retry");
     mock_event_count = 0;
-    CHECK(invoke_behavior("cdis_off", CHORDIS_TEST_LAYER, 41, CHORDIS_TEST_LAYER, 165, true) ==
-          -EAGAIN, "cdis_off deferred while release pending");
+    CHECK(invoke_behavior("cdis_src", 0, 44, CHORDIS_TEST_LAYER, 165, true) ==
+          -EAGAIN, "cdis_src 0 deferred while release pending");
     CHECK(chordis_is_pt_word_active(), "pt_word preserved on EAGAIN");
     CHECK((mock_active_layers_mask & (1u << CHORDIS_TEST_LAYER)) != 0,
           "layer preserved on EAGAIN");
@@ -477,10 +527,10 @@ static void test_cdis_toggle_on_off_and_guards(void) {
     mock_advance_time(180);
     CHECK(!chordis_binding_release_pending(), "retry cleared");
 
-    /* &cdis_off silently clears pt_word (no LANG1 before LANG2) */
+    /* &cdis_src 0 silently clears pt_word (no LANG1 before LANG2) */
     mock_event_count = 0;
-    CHECK(invoke_behavior("cdis_off", CHORDIS_TEST_LAYER, 41, CHORDIS_TEST_LAYER, 200, true) ==
-          ZMK_BEHAVIOR_OPAQUE, "cdis_off clears pt_word");
+    CHECK(invoke_behavior("cdis_src", 0, 44, CHORDIS_TEST_LAYER, 200, true) ==
+          ZMK_BEHAVIOR_OPAQUE, "cdis_src 0 clears pt_word");
     CHECK(!chordis_is_pt_word_active(), "pt_word cleared");
     CHECK(mock_event_count == 2, "expected LANG2 only (no LANG1), got %d", mock_event_count);
     expect_keycode_tap_at(0, LANG2, "LANG2 only");
@@ -488,9 +538,76 @@ static void test_cdis_toggle_on_off_and_guards(void) {
     /* Layer mutation failure must not emit LANG1 */
     mock_event_count = 0;
     mock_layer_activate_error = -EINVAL;
-    CHECK(invoke_behavior("cdis_on", CHORDIS_TEST_LAYER, 40, 0, 220, true) ==
-          ZMK_BEHAVIOR_OPAQUE, "cdis_on handles layer error");
+    CHECK(invoke_behavior("cdis_src", 1, 40, 0, 220, true) ==
+          ZMK_BEHAVIOR_OPAQUE, "cdis_src 1 handles layer error");
     CHECK(mock_event_count == 0, "no LANG1 when layer activation fails");
+    mock_layer_activate_error = 0;
+
+    /* Unregistered or invalid source IDs are safe no-ops */
+    mock_event_count = 0;
+    CHECK(invoke_behavior("cdis_src", 99, 40, 0, 230, true) ==
+          ZMK_BEHAVIOR_OPAQUE, "unregistered source_id");
+    CHECK(invoke_behavior("cdis_src", 255, 40, 0, 235, true) ==
+          ZMK_BEHAVIOR_OPAQUE, "unmapped source_id");
+    CHECK(mock_event_count == 0, "invalid source_ids emit nothing");
+
+    TEST_END();
+}
+
+/* ── 5b. Deferred layer-to-layer switch on char press ─────── */
+static void test_cdis_deferred_layer_to_layer_switch(void) {
+    TEST_BEGIN("adapter cdis: deferred layer 2 -> layer 3 switch (non-cdis and inline cdis)");
+
+    /* Start on source 1 (layer 2) */
+    CHECK(invoke_behavior("cdis_src", 1, 40, 0, 10, true) ==
+          ZMK_BEHAVIOR_OPAQUE, "switch to source 1");
+    CHECK(chordis_engine_get_active_layer() == CHORDIS_TEST_LAYER, "layer 2 active");
+
+    /* Hold Ctrl and receive deferred layer switch to layer 3 */
+    mock_explicit_mods = MOD_LCTL;
+    chordis_engine_sync_switch_layer(CHORDIS_TEST_LAYER_ALT, 20);
+    CHECK(chordis_engine_is_pending_off(), "deferred transition armed");
+    CHECK(chordis_engine_get_active_layer() == CHORDIS_TEST_LAYER,
+          "layer 2 still active while Ctrl held");
+
+    /* Case A: layer 3 has non-chordis binding &kp C at pos 5 */
+    mock_set_layer_keymap_binding(CHORDIS_TEST_LAYER_ALT, 5, "kp", C);
+    mock_explicit_mods = 0;
+    mock_event_count = 0;
+    CHECK(invoke_behavior("cdis_plain", 0, 5, CHORDIS_TEST_LAYER, 30, true) ==
+          ZMK_BEHAVIOR_OPAQUE, "press triggers sync switch to layer 3 (&kp C)");
+    CHECK(!chordis_engine_is_pending_off(), "deferred transition completed");
+    CHECK(chordis_engine_get_active_layer() == CHORDIS_TEST_LAYER_ALT,
+          "layer 3 now active");
+    CHECK((mock_active_layers_mask & (1u << CHORDIS_TEST_LAYER)) == 0,
+          "layer 2 deactivated");
+    CHECK((mock_active_layers_mask & (1u << CHORDIS_TEST_LAYER_ALT)) != 0,
+          "layer 3 activated");
+    expect_binding_at(0, MOCK_EVT_BINDING_PRESS, "kp", C, CHORDIS_TEST_LAYER_ALT);
+    CHECK(invoke_behavior("cdis_plain", 0, 5, CHORDIS_TEST_LAYER, 40, false) ==
+          ZMK_BEHAVIOR_OPAQUE, "release invokes layer 3 &kp C release");
+    expect_binding_at(1, MOCK_EVT_BINDING_RELEASE, "kp", C, CHORDIS_TEST_LAYER_ALT);
+
+    /* Case B: switch back to layer 2, defer to layer 3 where pos 5 is cdis_ht
+     * (inline chord char dispatch without passthrough recursion) */
+    CHECK(invoke_behavior("cdis_src", 1, 40, CHORDIS_TEST_LAYER_ALT, 100, true) ==
+          ZMK_BEHAVIOR_OPAQUE, "back to source 1");
+    mock_set_layer_keymap_binding(CHORDIS_TEST_LAYER_ALT, 5, "cdis_ht", 0);
+    mock_explicit_mods = MOD_LCTL;
+    chordis_engine_sync_switch_layer(CHORDIS_TEST_LAYER_ALT, 110);
+    CHECK(chordis_engine_is_pending_off(), "deferred transition armed 2");
+    mock_explicit_mods = 0;
+    mock_event_count = 0;
+    CHECK(invoke_behavior("cdis_plain", 0, 5, CHORDIS_TEST_LAYER, 120, true) ==
+          ZMK_BEHAVIOR_OPAQUE, "press triggers inline cdis_ht on layer 3");
+    CHECK(chordis_engine_get_active_layer() == CHORDIS_TEST_LAYER_ALT,
+          "layer 3 active");
+    CHECK(invoke_behavior("cdis_plain", 0, 5, CHORDIS_TEST_LAYER, 140, false) ==
+          ZMK_BEHAVIOR_OPAQUE, "release inline cdis_ht");
+    mock_advance_time(260);
+    CHECK(mock_event_count == 4, "expected sa (4 events) from layer 3 cdis_ht, got %d",
+          mock_event_count);
+    expect_romaji_at(0, "sa");
 
     TEST_END();
 }
@@ -710,10 +827,10 @@ static void test_external_passthrough_provider_abi(void) {
 static void test_auto_off_keycode_listener(void) {
     TEST_BEGIN("listener auto-off: Cmd+Space deferred off, IME-only, and non-match");
 
-    /* Activate layer 2 */
-    CHECK(invoke_behavior("cdis_on", CHORDIS_TEST_LAYER, 40, 0, 10, true) ==
-          ZMK_BEHAVIOR_OPAQUE, "enable layer 2");
-    /* Buffer kana ("ka") and activate pt_word? First test with buffered kana */
+    /* Activate layer 2 via source 1 */
+    CHECK(invoke_behavior("cdis_src", 1, 40, 0, 10, true) ==
+          ZMK_BEHAVIOR_OPAQUE, "enable source 1 (layer 2)");
+    /* Buffer kana ("ka") */
     mock_event_count = 0;
     CHECK(invoke_behavior("cdis_plain", 0, 5, CHORDIS_TEST_LAYER, 20, true) ==
           ZMK_BEHAVIOR_OPAQUE, "buffer ka");
@@ -736,7 +853,8 @@ static void test_auto_off_keycode_listener(void) {
     CHECK(!chordis_engine_is_pending_off(), "auto-off completed");
     CHECK((mock_active_layers_mask & (1u << CHORDIS_TEST_LAYER)) == 0,
           "layer 2 deactivated");
-    CHECK(local_mode_last == false, "local mode notified false");
+    CHECK(local_source_last == 0, "local source notified 0");
+    CHECK(chordis_get_current_source_id() == 0, "current source_id == 0");
     CHECK(mock_event_count == 6, "expected ka (4) + LANG2 (2), got %d", mock_event_count);
     expect_romaji_at(0, "ka");
     expect_keycode_tap_at(4, LANG2, "LANG2 from auto-off");
@@ -802,7 +920,8 @@ int main(void) {
     test_cdis_char_passthrough_and_errors();
     test_cdis_pt_binding_table_capacity_and_reuse();
     test_cdis_thumb_normal_and_passthrough();
-    test_cdis_toggle_on_off_and_guards();
+    test_cdis_source_switch_and_guards();
+    test_cdis_deferred_layer_to_layer_switch();
     test_cdis_passthrough_and_boundary_only();
     test_cdis_passthrough_word_lifecycle_and_strict_mods();
     test_cdis_kana_behavior();

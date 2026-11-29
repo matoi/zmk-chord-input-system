@@ -118,18 +118,10 @@
             continue-list = <UNDERSCORE BACKSPACE DELETE MINUS>;
         };
 
-        /* === Mode toggle === */
-        cdis_on: cdis_on {
-            compatible = "zmk,behavior-chord-input-toggle";
+        /* === Unified input source switch (&cdis_src <source_id>) === */
+        cdis_src: cdis_src {
+            compatible = "zmk,behavior-chord-input-source";
             #binding-cells = <1>;
-            toggle-action = "on";
-            ime-keycode = <LANG1>;
-        };
-        cdis_off: cdis_off {
-            compatible = "zmk,behavior-chord-input-toggle";
-            #binding-cells = <1>;
-            toggle-action = "off";
-            ime-keycode = <LANG2>;
         };
     };
 };

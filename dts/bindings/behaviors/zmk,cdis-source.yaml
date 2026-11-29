@@ -1,0 +1,29 @@
+# Copyright (c) 2026 The ZMK Contributors
+# SPDX-License-Identifier: MIT
+
+description: Chordis Input Source Definition (maps numeric source ID to layer and OS switch keycode)
+
+compatible: "zmk,chord-input-source"
+
+properties:
+  source-id:
+    type: int
+    required: true
+    description: |
+      Numeric input source ID shared with &cdis_src and Host Input Source Sync v2
+      (valid range: 0..254; 255 / 0xFF is reserved for unmapped OS sources).
+      Conventionally 0 is the default/ASCII source.
+  layer:
+    type: int
+    default: 0
+    description: |
+      Target ZMK layer index for this input source.
+      0 means default layer (deactivates any active non-default source layer).
+      Non-zero values must be within the keymap layer count.
+  keycode:
+    type: int
+    required: true
+    description: |
+      ZMK encoded keycode tapped when switching locally via &cdis_src
+      (e.g. LANG1, LANG2, LC(LS(K))). Must be specified explicitly to prevent
+      accidental omission; set to 0 (or NONE) to disable OS keycode emission.

@@ -138,18 +138,10 @@
          *                       unshifted  shift0   shift1  shift2    shift3
          */
 
-        /* === Mode toggle (2 instances, idempotent) === */
-        cdis_on: cdis_on {
-            compatible = "zmk,behavior-chord-input-toggle";
+        /* === Unified input source switch (&cdis_src <source_id>) === */
+        cdis_src: cdis_src {
+            compatible = "zmk,behavior-chord-input-source";
             #binding-cells = <1>;
-            toggle-action = "on";
-            ime-keycode = <LANG1>;
-        };
-        cdis_off: cdis_off {
-            compatible = "zmk,behavior-chord-input-toggle";
-            #binding-cells = <1>;
-            toggle-action = "off";
-            ime-keycode = <LANG2>;
         };
     };
 };

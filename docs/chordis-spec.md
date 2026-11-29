@@ -132,7 +132,7 @@ positionによってキーの役割を決める。
 
 - `&cdis_*`: 文字キー
 - `&cdis_thumb_*`: 親指または追加シフトキー
-- `&cdis_on`, `&cdis_off`: Chord Input mode切替
+- `&cdis_src <source_id>`: 入力ソース（layer および OS 入力ソース）切替
 - `&cdis_pt_word`: 一時的ASCII passthrough
 - その他のbinding: Chordis文法に直接参加しないキー
 
@@ -832,42 +832,50 @@ fallbackは次のとおりである。
 
 設定値は絶対的な許容範囲だけをbuild時に検証する。相互の大小関係は強制しない。
 
-## 7. LayerとIME
+## 7. Layer と入力ソース（IME）
 
-### 7.1 mode ON
+### 7.1 入力ソース定義（`zmk,chord-input-source`）
 
-`&cdis_on <layer>`は指定Chord Input layerをactivateし、設定されたIME-on keycodeを
-tapする。同じ操作を繰り返してもON状態を維持する。
+Chordis は OS の入力ソース（英数、日本語、韓国語等）とキーボード側レイヤー・OS 切替キーコードの対応を、名前付きの Devicetree ノード（`compatible = "zmk,chord-input-source"`）として最大 16 件まで定義する。
 
-### 7.2 mode OFF
+各ノードは次のプロパティを持つ。
 
-`&cdis_off <layer>`は次の順に処理する。
+- `source-id`（必須、`0..=254`）: 入力ソースを識別する数値 ID。`0` を基準の英数／デフォルト入力ソースとする（`auto-off` や `&cdis_pt_word` の基準参照先）。`1..=254` はすべて対等に扱う。`0xFF`（未マップ予約値）・重複 `source-id`・上限超過はビルドエラーとする。
+- `layer`（任意、既定 `0`）: 対応するキーボードレイヤー番号。`0` は default layer を意味し、non-default layer（`> 0`）を指定した場合はレイヤー数未満であることをビルド時に検証する。複数の `source-id` が同一レイヤーを共有してもよい。
+- `keycode`（必須）: `&cdis_src` 押下時に OS へ送出する単一の ZMK encoded keycode（例: `LANG2`, `LANG1`, `LC(LS(K))`）。書き忘れ防止のため省略不可とし、OS 切替キーを送出しない場合は明示的に `0`（または `NONE`）を指定する。
 
-1. engineをflush
-2. 指定layerをdeactivate
-3. IME-off keycodeをtap
+### 7.2 ローカル入力ソース切替（`&cdis_src`）
 
-他のactive layerは変更しない。
+`&cdis_src <source_id>` は登録済み入力ソースへ冪等に切り替える単一の behavior である。押下時は次の順に処理する。
+
+1. binding release 再試行が待機中であれば `-EAGAIN` を返して延期する（現在のレイヤーや `&cdis_pt_word` 状態は維持する）。
+2. 現在 active な non-default ソースレイヤーがあれば engine を flush する（flush に失敗した場合はレイヤーを変更せずエラーを返す）。
+3. 待機中の遅延切替（`pending_off` / `pending_next_layer`）をクリアし、`&cdis_pt_word` が active であればサイレント解除する。
+4. レイヤー抑止中（`suppress_layer == true`）でない場合、現在 active なソースレイヤーと切替先 `layer` が異なれば旧レイヤーを deactivate し、切替先 `layer > 0` であれば activate する。`suppress_layer == true` の場合は開いているソースレイヤーのみを閉じ、新レイヤーは開かない。他の active layer（一時レイヤー等）は変更しない。
+5. 論理 `current_source_id` を切替先 `source-id` へ更新・通知し、`keycode != 0` であれば tap する。同じ操作を繰り返しても対象ソースの状態を維持する。
 
 ### 7.3 IME同期の限界と外部ホスト同期
 
-標準の HID キーボード経路では、OS や application が独自に IME 状態を変えてもキーボードへその状態を通知する手段はない。外部ホスト同期を使用しない場合、Chord Input layer と IME がずれたら `&cdis_on` または `&cdis_off` で再同期する。
+標準の HID キーボード経路では、OS や application が独自に IME 状態を変えてもキーボードへその状態を通知する手段はない。外部ホスト同期を使用しない場合、Chord Input layer と IME がずれたら `&cdis_src <source_id>` で再同期する。
 
-オプトインのホスト IME 同期拡張（通信方式とプロトコル詳細は [host-ime-sync-spec.md](host-ime-sync-spec.md) を参照）を有効にした場合、Chordis は外部ホストからの真の IME 状態（`ime_on`）とレイヤー抑止指定（`suppress_layer`）を次の規則で受け入れる。
+オプトインのホスト入力ソース同期拡張（プロトコル v2、通信方式とプロトコル詳細は [host-ime-sync-spec.md](host-ime-sync-spec.md) を参照）を有効にした場合、Chordis は外部ホストからの数値入力ソース ID（`source_id`: `0..=254` または未マップ `0xFF`）とレイヤー抑止指定（`suppress_layer`）を次の規則で受け入れる。
 
-1. **対象レイヤーと単体利用**: Chordis 文字キー（`CONFIG_ZMK_BEHAVIOR_CHORDIS=y`）を有効にした構成では、`&cdis_config` の `chord-input-layer` に単一の non-default layer（`> 0` かつレイヤー数未満）の指定を必須とし、未指定または範囲外の場合は build を失敗させる。Chordis 文字キーを使用しない通常配列のみの構成（`CONFIG_ZMK_BEHAVIOR_CHORDIS=n`）では `chord-input-layer` を省略でき（レイヤー切替を行わず `ime_on` 同期・`auto-off-keys`・状態イベントのみ動作する）、明示指定した場合は同様に範囲検証したうえでそのレイヤーへ適用する。
-2. **IME keycode 非送信**: 外部同期由来の ON/OFF および `suppress_layer` の切替では `ime-keycode`（`LANG1`/`LANG2` 等）を送信せず、レイヤーと内部状態のみを更新する。
-3. **外部同期 ON と `suppress_layer`**:
-   - ホストは常に真の OS IME 状態（`ime_on`）を通知し、レイヤー抑止指定（`suppress_layer`）は独立したフラグとして伝える。
-   - `ime_on == true` かつ `!suppress_layer` かつ対象レイヤーが存在する場合は即座に対象レイヤーを有効化する。`HOST_SYNC` 由来の遅延 OFF が待機中であればキャンセルするが、`AUTO_OFF` 由来の遅延 OFF はキャンセルしない。
-   - `suppress_layer == true` の場合、キーボードは真の `ime_on` をそのまま記憶・公開（API・イベント）しつつ、対象レイヤーを有効化しない。`suppress_layer` が `false → true` へ変化した時点で対象レイヤーが開いていれば、外部同期 OFF と同様に（`LANG2` を送らずに）レイヤーを閉じる。`true → false` へ戻った時点で `ime_on == true` なら即座に対象レイヤーを有効化する。
-4. **外部同期 OFF**:
-   - `&cdis_pt_word` が active の間はレイヤーを閉じず無視する（遅延 OFF 実行時点で `pt_word` が active になっている場合も解除をスキップする）。
-   - explicit modifier 押下中、内蔵 hold-tap（`TRK_HOLD`）押下中、または binding release 再試行中は即座に解除せず、すべてが解放されるまで遅延する（`HOST_SYNC` 由来 `pending_off`）。
-   - 発火条件を満たした状態で文字キー・親指キー・passthrough キーの press が到着した場合は、work queue 実行を待たず同期的に OFF を完了してから default layer へフォールバックする。
-   - 確定時は、すでにホスト OS が英数モードへ移行している前提のため、未確定の文字 tracker と未使用の親指状態を出力せず破棄（タイマー停止・`IDLE` 復帰）してからレイヤーを無効化する。
-5. **ローカル切替との整合**: `&cdis_on` および `&cdis_off` は待機中の `pending_off`（原因を問わない）をクリアして即座にローカル切替を行う。ただしアクティブホストが `suppress_layer == true` の間、`&cdis_on` は対象レイヤーを有効化せず、論理 IME 状態のみ ON へ更新して `LANG1`（`ime-keycode`）を送信する。外部ヘルパーが存在しないホストや停止時でも現行どおり動作する。
-6. **複数ホストの状態管理と状態公開**: USB および各 BLE プロファイルごとに `{ helper_known, ime_on, suppress_layer }` を保持する。`helper_known` は有効な外部状態通知の受信で有効になり、状態照会のみでは変化しない。非アクティブホストからの通知は記憶更新のみを行い現在のレイヤーおよびアクティブ状態は変えない。未特定送信元からの通知はスロットもレイヤーも変更しない。アクティブエンドポイント切替時は、待機中の `pending_off` をクリアし、`pt_word` をサイレント解除したうえで、切替先が `helper_known` なら記憶していた `{ ime_on, suppress_layer }` を 0 ms で反映し、未導入ホストなら安全のため OFF（`ime_on = false`, `suppress_layer = false`）へリセットする（保留入力は破棄、`LANG2` は送らない）。USB 切断・BLE 切断・終了通知の受信時は該当スロットの `helper_known` / `ime_on` / `suppress_layer` を解除する。アクティブエンドポイントの論理 `(ime_on, layer_suppressed)` が変化した場合は、ZMK イベント（`zmk_chordis_ime_state_changed`）を発行する。
+1. **入力ソース定義の共有と未設定時の自動 disable**: 外部ホスト同期は `zmk,chord-input-source` で定義された `(source_id, layer)` テーブルを `&cdis_src` と共通に参照する。`zmk,chord-input-source` ノードが未定義、または non-default layer（`> 0`）へマップされたソースが 1 件もない場合（モジュールを組み込んだだけの未設定ビルドや、通常配列での単体利用）はビルドエラーにせず、レイヤー自動連動を自動で無効（`layer_suppressed = true`、数値 `source_id` / `ime_on` 同期・`auto-off-keys`・ZMK イベント通知のみ動作）とする。一方、`source-id` の重複・`0xFF`・レイヤー範囲外・16 件超過といった明らかな定義矛盾はビルドエラーとする。論理 `ime_on` は `source_id != 0 && source_id != 0xFF` として定義する。
+2. **IME keycode 非送信**: 外部同期由来のソース切替および `suppress_layer` の切替では `keycode`（`LANG1`/`LANG2` 等）を送信せず、レイヤーと内部状態のみを更新する。
+3. **外部同期と `suppress_layer`**:
+   - ホストは常に現在の OS 入力ソースに対応する数値 `source_id` を通知し、レイヤー抑止指定（`suppress_layer`）は独立したフラグとして伝える。
+   - `!suppress_layer` のとき、`source_id` に対応する登録 `layer`（未登録または `0xFF` は `0`）を切替先とする。
+     - 現在 active なソースレイヤーと切替先が同じ場合: `HOST_SYNC` 由来の遅延切替が待機中であればキャンセルする（`AUTO_OFF` 由来の遅延 OFF はキャンセルしない）。
+     - 現在 active なソースレイヤーがなく、切替先が non-default layer `L > 0` の場合: 即座に `L` を有効化する（`HOST_SYNC` 由来の遅延切替はキャンセルし、`AUTO_OFF` 由来の遅延 OFF は維持する）。
+     - 現在 active なソースレイヤー `A > 0` から別レイヤー（default layer `0` または別ソースレイヤー `B > 0`）へ切り替える場合: 下記 4 の保護規則に従って即座または遅延で切り替える。
+   - `suppress_layer == true` の場合、キーボードは真の `source_id`（および `ime_on`）をそのまま記憶・公開（API・イベント）しつつ、どのソースレイヤーも有効化しない。`suppress_layer` が `false → true` へ変化した時点でソースレイヤーが開いていれば、`keycode` を送らずにレイヤーを閉じる（下記 4 に従う）。`true → false` へ戻った時点で `source_id` にマップされた non-default layer があれば即座に有効化する。
+4. **外部同期によるソースレイヤー切替・解除の保護**:
+   - `&cdis_pt_word` が active の間はレイヤー切替／解除を無視する（遅延実行時点で `pt_word` が active になっている場合もスキップする）。
+   - explicit modifier 押下中、内蔵 hold-tap（`TRK_HOLD`）押下中、または binding release 再試行中は即座に切り替えず、すべてが解放されるまで遅延する（`HOST_SYNC` 由来 `pending_off` / `pending_next_layer`）。
+   - 発火条件を満たした状態で文字キー・親指キー・passthrough キーの press が到着した場合は、work queue 実行を待たず同期的に切替先レイヤー（default layer `0` または新ソースレイヤー `B`）へ遷移してから、その切替先レイヤーの binding を実行する。
+   - 確定時は、すでにホスト OS が別入力ソースへ移行している前提のため、未確定の文字 tracker と未使用の親指状態を出力せず破棄（タイマー停止・`IDLE` 復帰）してからレイヤーを切り替える。
+5. **ローカル切替との整合**: `&cdis_src <source_id>` は待機中の遅延切替（原因を問わない）をクリアし、即座にローカル切替を行う。ただしアクティブホストが `suppress_layer == true` の間は対象レイヤーを有効化せず、開いているソースレイヤーがあれば閉じたうえで論理 `source_id` 更新と `keycode` 送信のみを行う。外部ヘルパーが存在しないホストや停止時でもそのまま動作する。
+6. **複数ホストの状態管理と状態公開**: USB および各 BLE プロファイルごとに `{ helper_known, source_id, suppress_layer }` を保持する。`helper_known` は有効な外部ソース通知（`CMD_SOURCE`）の受信で有効になり、状態照会（`CMD_QUERY`）のみでは変化しない。非アクティブホストからの通知は記憶更新のみを行い現在のレイヤーおよびアクティブ状態は変えない。未特定送信元からの通知はスロットもレイヤーも変更しない。アクティブエンドポイント切替時は、待機中の `pending_off` をクリアし、`pt_word` をサイレント解除したうえで、切替先が `helper_known` なら記憶していた `{ source_id, suppress_layer }` を 0 ms で反映し、未導入ホストなら安全のため `source_id = 0, suppress_layer = false` へリセットする（保留入力は破棄、`keycode` は送らない）。USB 切断・BLE 切断・終了通知（`CMD_BYE`）の受信時は該当スロットの `helper_known` / `source_id` / `suppress_layer` を解除する。アクティブエンドポイントの論理 `(source_id, ime_on, layer_suppressed)` が変化した場合は、ZMK イベント（`zmk_chordis_ime_state_changed`）を発行する。
 
 ## 8. Modifier passthrough
 
@@ -912,25 +920,27 @@ passthrough、implicit modifierまたはIME modeをactiveにするbehaviorも外
 activation:
 
 1. 保留中のChordis入力をcommit
-2. 設定されたIME英数keycodeをtap
-3. active状態をacquire
+2. 現在の `source_id`（`0` の場合は現在レイヤーに紐づく登録ソース）を記憶
+3. IME 英数 keycode を tap（`ime-keycode` 省略時は `source-id = 0` の `keycode`、未登録なら `LANG2`）
+4. active状態をacquire
 
 deactivation:
 
 1. active状態をrelease
-2. 設定されたIMEかなkeycodeをtap
+2. IME 復帰 keycode を tap（`ime-restore-keycode` 省略時は記憶した切替前ソースの `keycode`、未登録なら `LANG1`）
 3. 終了原因のkey eventを継続
 
-非継続キーで終了する場合、IMEかな復帰を終了キーより先に送る。したがって終了キー
-は復帰後のかなcontextで処理される。
+非継続キーで終了する場合、IME復帰を終了キーより先に送る。したがって終了キー
+は復帰後の入力ソースcontextで処理される。
 
-複数instanceは排他的であり、新instanceへの切替時には途中でIMEかな復帰を送らない。
+複数instanceは排他的であり、新instanceへの切替時には途中でIME復帰を送らず、
+元の記憶 `source_id` を引き継ぐ。
 
-`&cdis_on`、`&cdis_off`、`auto-off`、または外部ホスト同期に伴うエンドポイント切替が発生したときに
-`&cdis_pt_word`がactiveであれば、IMEかな復帰keycodeを送らずにactive状態だけを
-サイレント解除する（`&cdis_on`ではその後通常どおり`&cdis_on`自身のIME keycodeを送信する）。
-また、active中に外部ホスト同期からOFF通知が届いても
-Chord Input layerは閉じない。
+`&cdis_src`、`auto-off`、または外部ホスト同期に伴うエンドポイント切替が発生したときに
+`&cdis_pt_word`がactiveであれば、IME復帰keycodeを送らずにactive状態だけを
+サイレント解除する（`&cdis_src`ではその後通常どおり切替先ソース自身の`keycode`を送信する）。
+また、active中に外部ホスト同期から別ソース／OFF通知が届いても
+現在のソースレイヤーは閉じない／切り替えない。
 
 継続対象は英字、数字、modifierおよび`continue-list`とする。`strict-modifiers`が
 有効でexplicit modifierが押されている場合、英字・数字のbuilt-in継続を使わず
@@ -966,12 +976,13 @@ wrapperを介さずChord Input layerから`&shift_word`や`&caps_word`を直接i
 ## 12. Auto-Off
 
 `auto-off-keys`はmodifier maskとencoded keycodeの組を保持する。Chord Input mode
-中に一致するshortcutが押されたら、bufferをflushし、active Chord Input layerを
-OFFにし、`auto-off-ime-keycode`（既定`LANG2`、`0`で非送信）を送る。
+中に一致するshortcutが押されたら、bufferをflushし、active ソースレイヤーを
+OFFにし、`current_source_id` を `0` へ戻し、`auto-off-ime-keycode`（明示未指定時は
+`source-id = 0` の `keycode`、未登録なら既定`LANG2`、`0`で非送信）を送る。
 
 また、外部ホスト同期によりアクティブホストの `ime_on == true` が判明している場合
-（`suppress_layer == true` による通常配列モード中や、`chord-input-layer` を持たない
-単体利用構成を含む）、Chord Input layer が非アクティブ（default layer 上）であっても
+（`suppress_layer == true` による通常配列モード中や、ソースレイヤー定義を持たない
+単体利用構成を含む）、ソースレイヤーが非アクティブ（default layer 上）であっても
 一致する shortcut で遅延 `AUTO_OFF` を武装し、修飾キー解放後にレイヤー変更なしで
 `auto-off-ime-keycode`を送信する（`ime_on == false` のときは発火しない）。
 

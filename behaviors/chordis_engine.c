@@ -43,6 +43,7 @@
 #include <zmk-chordis/keys.h>
 #include <zmk-chordis/passthrough_state.h>
 #include <zmk-chordis/release_retry.h>
+#include <zmk-chordis/sources.h>
 
 LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 
@@ -107,24 +108,27 @@ static int chordis_active_layer = -1;
 static bool chordis_host_ime_on;
 static bool chordis_layer_suppressed;
 static uint32_t auto_off_ime_keycode = LANG2;
+static bool auto_off_ime_keycode_explicit;
 
-/* Deferred mode-off dismissal:
- * Shared between auto-off-keys (flush + deactivate + LANG2) and external
- * host-sync OFF (cancel + deactivate, no LANG2). When modifiers, a confirmed
- * hold-tap, or a binding release retry are active, layer deactivation is
- * deferred until they clear naturally. */
+/* Deferred mode-off / layer-transition dismissal:
+ * Shared between auto-off-keys (flush + deactivate + auto-off keycode) and
+ * external host-sync layer transitions (cancel + deactivate [+ activate next],
+ * no keycode). When modifiers, a confirmed hold-tap, or a binding release retry
+ * are active, transition is deferred until they clear naturally. */
 static int chordis_pending_off_layer = -1;
+static int chordis_pending_next_layer;
 static enum chordis_pending_off_cause chordis_pending_off_cause =
     CHORDIS_PENDING_OFF_NONE;
 static struct k_work_delayable chordis_pending_off_work;
 static bool chordis_pending_off_work_initialized;
 static int64_t chordis_pending_off_timestamp;
-static chordis_local_mode_change_cb_t chordis_local_mode_change_cb;
+static chordis_local_source_change_cb_t chordis_local_source_change_cb;
 
 static void chordis_pending_off_work_handler(struct k_work *work);
 
 static void clear_pending_off_locked(void) {
     chordis_pending_off_layer = -1;
+    chordis_pending_next_layer = 0;
     chordis_pending_off_cause = CHORDIS_PENDING_OFF_NONE;
     if (chordis_pending_off_work_initialized) {
         k_work_cancel_delayable(&chordis_pending_off_work);
@@ -198,14 +202,14 @@ void chordis_clear_pending_off(void) {
     ENGINE_UNLOCK();
 }
 
-void chordis_register_local_mode_change_cb(chordis_local_mode_change_cb_t cb) {
-    chordis_local_mode_change_cb = cb;
+void chordis_register_local_source_change_cb(chordis_local_source_change_cb_t cb) {
+    chordis_local_source_change_cb = cb;
 }
 
-void chordis_notify_local_mode_change(bool active) {
-    chordis_local_mode_change_cb_t cb = chordis_local_mode_change_cb;
+void chordis_notify_local_source_change(uint8_t source_id) {
+    chordis_local_source_change_cb_t cb = chordis_local_source_change_cb;
     if (cb != NULL) {
-        cb(active);
+        cb(source_id);
     }
 }
 
@@ -2164,6 +2168,8 @@ static void chordis_engine_init_locked(void) {
         DT_PROP(DT_INST(0, zmk_chord_input_config), default_require_prior_idle_ms);
     timing.hold_after_partner_release_ms =
         DT_PROP(DT_INST(0, zmk_chord_input_config), hold_after_partner_release_ms);
+    auto_off_ime_keycode_explicit =
+        DT_NODE_HAS_PROP(DT_INST(0, zmk_chord_input_config), auto_off_ime_keycode);
     auto_off_ime_keycode =
         DT_PROP_OR(DT_INST(0, zmk_chord_input_config), auto_off_ime_keycode, LANG2);
     default_combo_match_mode = COND_CODE_1(
@@ -4632,8 +4638,19 @@ static void output_thumb_tap(int64_t timestamp) {
 
 /* ── Deferred mode-off & host-sync layer coordination ────── */
 
-static bool try_complete_pending_off_locked(int64_t timestamp,
-                                            bool *notify_auto_off_out) {
+static uint32_t resolve_auto_off_keycode_locked(void) {
+    if (auto_off_ime_keycode_explicit) {
+        return auto_off_ime_keycode;
+    }
+    const struct chordis_input_source *src0 = chordis_source_find(0);
+    if (src0 != NULL) {
+        return src0->keycode;
+    }
+    return auto_off_ime_keycode;
+}
+
+static int try_complete_pending_off_locked(int64_t timestamp,
+                                           bool *notify_auto_off_out) {
     if (notify_auto_off_out != NULL) {
         *notify_auto_off_out = false;
     }
@@ -4641,70 +4658,78 @@ static bool try_complete_pending_off_locked(int64_t timestamp,
         zmk_hid_get_explicit_mods() != 0 ||
         is_hold_active_locked() ||
         chordis_binding_release_pending()) {
-        return false;
+        return -1;
     }
 
     int layer = chordis_pending_off_layer;
+    int next_layer = chordis_pending_next_layer;
     enum chordis_pending_off_cause cause = chordis_pending_off_cause;
 
     if (cause == CHORDIS_PENDING_OFF_HOST_SYNC) {
         if (chordis_is_pt_word_active()) {
-            LOG_DBG("deferred host-sync off skipped: pt_word active");
+            LOG_DBG("deferred host-sync transition skipped: pt_word active");
             clear_pending_off_locked();
-            return false;
+            return -1;
         }
         if (chordis_engine_cancel_locked() < 0) {
-            return false;
+            return -1;
         }
         clear_pending_off_locked();
         int off_layer = chordis_active_layer > 0 ? chordis_active_layer : layer;
         if (off_layer > 0 &&
             zmk_keymap_layer_deactivate((zmk_keymap_layer_id_t)off_layer) >= 0) {
             chordis_active_layer = -1;
-            return true;
+            if (next_layer > 0 &&
+                zmk_keymap_layer_activate((zmk_keymap_layer_id_t)next_layer) >= 0) {
+                chordis_active_layer = next_layer;
+                return next_layer;
+            }
+            return 0;
         }
-        return false;
+        return -1;
     }
 
     if (cause == CHORDIS_PENDING_OFF_AUTO_OFF) {
-        /* Re-check the currently active Chord Input layer so an AUTO_OFF armed
+        /* Re-check the currently active source layer so an AUTO_OFF armed
          * while layer-suppressed (layer == 0) still deactivates any layer that
          * became active before modifier release. */
         int off_layer = chordis_active_layer > 0 ? chordis_active_layer : layer;
-        LOG_DBG("deferred auto-off: deactivate layer=%d + LANG2", off_layer);
+        uint32_t ime_kc = resolve_auto_off_keycode_locked();
+        LOG_DBG("deferred auto-off: deactivate layer=%d + kc=0x%08x", off_layer, ime_kc);
         chordis_pt_word_deactivate_silent();
         if (off_layer > 0) {
             if (chordis_engine_flush_locked(timestamp) < 0) {
                 LOG_ERR("deferred auto-off postponed while hold release is pending");
-                return false;
+                return -1;
             }
             clear_pending_off_locked();
             if (zmk_keymap_layer_deactivate((zmk_keymap_layer_id_t)off_layer) >= 0) {
                 chordis_active_layer = -1;
                 chordis_host_ime_on = false;
-                enqueue_raw_keycode_tap_locked(auto_off_ime_keycode, timestamp);
+                chordis_set_current_source_id(0);
+                enqueue_raw_keycode_tap_locked(ime_kc, timestamp);
                 if (notify_auto_off_out != NULL) {
                     *notify_auto_off_out = true;
                 }
-                return true;
+                return 0;
             }
-            return false;
+            return -1;
         }
 
-        /* Default-layer IME-only auto-off (off_layer == 0): no Chord Input
-         * layer to deactivate; emit configured IME keycode and clear logical
-         * IME state. */
+        /* Default-layer IME-only auto-off (off_layer == 0): no source layer
+         * to deactivate; emit configured keycode and clear logical source state. */
         clear_pending_off_locked();
         chordis_host_ime_on = false;
-        enqueue_raw_keycode_tap_locked(auto_off_ime_keycode, timestamp);
+        chordis_set_current_source_id(0);
+        enqueue_raw_keycode_tap_locked(ime_kc, timestamp);
         if (notify_auto_off_out != NULL) {
             *notify_auto_off_out = true;
         }
-        return false;
+        return -1;
     }
 
     clear_pending_off_locked();
-    return false;
+    return -1;
 }
 
 static void chordis_pending_off_work_handler(struct k_work *work) {
@@ -4715,89 +4740,99 @@ static void chordis_pending_off_work_handler(struct k_work *work) {
                                           &notify_auto_off);
     engine_unlock_and_dispatch();
     if (notify_auto_off) {
-        chordis_notify_local_mode_change(false);
+        chordis_notify_local_source_change(0);
     }
 }
 
-bool chordis_engine_complete_pending_off_if_ready(int64_t timestamp) {
+int chordis_engine_complete_pending_off_if_ready(int64_t timestamp) {
     bool notify_auto_off = false;
     ENGINE_LOCK();
-    bool deactivated = try_complete_pending_off_locked(timestamp, &notify_auto_off);
+    int target_layer = try_complete_pending_off_locked(timestamp, &notify_auto_off);
     engine_unlock_and_dispatch();
     if (notify_auto_off) {
-        chordis_notify_local_mode_change(false);
+        chordis_notify_local_source_change(0);
     }
-    return deactivated;
+    return target_layer;
 }
 
-int chordis_engine_sync_activate(int layer) {
-    if (layer <= 0) {
-        return -EINVAL;
-    }
+int chordis_engine_sync_switch_layer(int target_layer, int64_t timestamp) {
+    int normalized = target_layer > 0 ? target_layer : 0;
+
     ENGINE_LOCK();
     chordis_engine_init_locked();
-    if (chordis_pending_off_cause == CHORDIS_PENDING_OFF_HOST_SYNC) {
-        clear_pending_off_locked();
-    }
-    if (chordis_active_layer == layer) {
-        ENGINE_UNLOCK();
-        return 0;
-    }
-    int ret = zmk_keymap_layer_activate((zmk_keymap_layer_id_t)layer);
-    if (ret >= 0) {
-        chordis_active_layer = layer;
-    }
-    ENGINE_UNLOCK();
-    return ret;
-}
 
-int chordis_engine_sync_deactivate(int layer, int64_t timestamp) {
-    ENGINE_LOCK();
-    chordis_engine_init_locked();
-    if (chordis_is_pt_word_active()) {
-        LOG_DBG("host-sync off ignored while pt_word active");
-        ENGINE_UNLOCK();
-        return 0;
-    }
-
-    int off_layer = chordis_active_layer >= 0 ? chordis_active_layer : layer;
-    if (off_layer <= 0 ||
-        (chordis_active_layer < 0 &&
-         chordis_pending_off_cause != CHORDIS_PENDING_OFF_HOST_SYNC)) {
-        ENGINE_UNLOCK();
-        return 0;
-    }
-
-    if (zmk_hid_get_explicit_mods() != 0 ||
-        is_hold_active_locked() ||
-        chordis_binding_release_pending()) {
-        /* Never downgrade an armed AUTO_OFF to HOST_SYNC. */
-        if (chordis_pending_off_cause != CHORDIS_PENDING_OFF_AUTO_OFF) {
-            chordis_pending_off_layer = off_layer;
-            chordis_pending_off_cause = CHORDIS_PENDING_OFF_HOST_SYNC;
-            schedule_pending_off_locked(timestamp);
+    /* Already on target layer (including both default layer). */
+    if ((normalized == 0 && chordis_active_layer <= 0) ||
+        (normalized > 0 && chordis_active_layer == normalized)) {
+        if (chordis_pending_off_cause == CHORDIS_PENDING_OFF_HOST_SYNC) {
+            clear_pending_off_locked();
         }
         ENGINE_UNLOCK();
         return 0;
     }
 
-    int cancel_ret = chordis_engine_cancel_locked();
-    if (cancel_ret < 0) {
-        if (chordis_pending_off_cause != CHORDIS_PENDING_OFF_AUTO_OFF) {
-            chordis_pending_off_layer = off_layer;
-            chordis_pending_off_cause = CHORDIS_PENDING_OFF_HOST_SYNC;
-            schedule_pending_off_locked(timestamp);
+    /* Leaving an active non-default layer (to default or to another layer). */
+    if (chordis_active_layer > 0) {
+        if (chordis_is_pt_word_active()) {
+            LOG_DBG("host-sync layer switch ignored while pt_word active");
+            ENGINE_UNLOCK();
+            return 0;
         }
-        ENGINE_UNLOCK();
-        return cancel_ret;
-    }
 
-    if (chordis_pending_off_cause == CHORDIS_PENDING_OFF_HOST_SYNC) {
-        clear_pending_off_locked();
-    }
-    int ret = zmk_keymap_layer_deactivate((zmk_keymap_layer_id_t)off_layer);
-    if (ret >= 0) {
+        if (zmk_hid_get_explicit_mods() != 0 ||
+            is_hold_active_locked() ||
+            chordis_binding_release_pending()) {
+            /* Never downgrade an armed AUTO_OFF to HOST_SYNC. */
+            if (chordis_pending_off_cause != CHORDIS_PENDING_OFF_AUTO_OFF) {
+                chordis_pending_off_layer = chordis_active_layer;
+                chordis_pending_next_layer = normalized;
+                chordis_pending_off_cause = CHORDIS_PENDING_OFF_HOST_SYNC;
+                schedule_pending_off_locked(timestamp);
+            }
+            ENGINE_UNLOCK();
+            return 0;
+        }
+
+        int cancel_ret = chordis_engine_cancel_locked();
+        if (cancel_ret < 0) {
+            if (chordis_pending_off_cause != CHORDIS_PENDING_OFF_AUTO_OFF) {
+                chordis_pending_off_layer = chordis_active_layer;
+                chordis_pending_next_layer = normalized;
+                chordis_pending_off_cause = CHORDIS_PENDING_OFF_HOST_SYNC;
+                schedule_pending_off_locked(timestamp);
+            }
+            ENGINE_UNLOCK();
+            return cancel_ret;
+        }
+
+        if (chordis_pending_off_cause == CHORDIS_PENDING_OFF_HOST_SYNC) {
+            clear_pending_off_locked();
+        }
+
+        int ret = zmk_keymap_layer_deactivate((zmk_keymap_layer_id_t)chordis_active_layer);
+        if (ret < 0) {
+            ENGINE_UNLOCK();
+            return ret;
+        }
         chordis_active_layer = -1;
+
+        if (normalized > 0) {
+            ret = zmk_keymap_layer_activate((zmk_keymap_layer_id_t)normalized);
+            if (ret >= 0) {
+                chordis_active_layer = normalized;
+            }
+        }
+        ENGINE_UNLOCK();
+        return ret;
+    }
+
+    /* Currently on default layer; activating a non-default target layer. */
+    if (chordis_pending_off_cause == CHORDIS_PENDING_OFF_HOST_SYNC) {
+        clear_pending_off_locked();
+    }
+    int ret = zmk_keymap_layer_activate((zmk_keymap_layer_id_t)normalized);
+    if (ret >= 0) {
+        chordis_active_layer = normalized;
     }
     ENGINE_UNLOCK();
     return ret;
@@ -4807,6 +4842,7 @@ int chordis_engine_sync_deactivate(int layer, int64_t timestamp) {
 void chordis_engine_arm_auto_off_for_test(int layer, int64_t timestamp) {
     ENGINE_LOCK();
     chordis_pending_off_layer = layer;
+    chordis_pending_next_layer = 0;
     chordis_pending_off_cause = CHORDIS_PENDING_OFF_AUTO_OFF;
     schedule_pending_off_locked(timestamp);
     ENGINE_UNLOCK();
@@ -4832,6 +4868,7 @@ void chordis_engine_set_combo_rollover_for_test(
 void chordis_engine_set_auto_off_ime_keycode_for_test(uint32_t keycode) {
     ENGINE_LOCK();
     auto_off_ime_keycode = keycode;
+    auto_off_ime_keycode_explicit = true;
     ENGINE_UNLOCK();
 }
 
@@ -4853,6 +4890,7 @@ void chordis_engine_reset_test_state(void) {
     timing.combo_sequential_ratio_threshold = 1;
     timing.combo_sequential_min_overlap_ms = 20;
     auto_off_ime_keycode = LANG2;
+    auto_off_ime_keycode_explicit = false;
     default_combo_match_mode = CHORDIS_COMBO_MATCH_ANY_FACE;
     combo_index_dirty = true;
     ENGINE_UNLOCK();
