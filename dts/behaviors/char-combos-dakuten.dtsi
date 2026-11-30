@@ -5,7 +5,7 @@
  * Dakuten (濁音) and handakuten (半濁音) combos for Naginata-style layouts.
  * Uses left/right-specific markers so voicing requires a cross-hand chord:
  *   - Left-hand kana pair with right-hand markers (KANA_DAKUTEN_R / KANA_HANDAKUTEN_R on J/M)
- *   - Right-hand kana pair with left-hand markers (KANA_DAKUTEN_L / KANA_HANDAKUTEN_L on F/B)
+ *   - Right-hand kana pair with left-hand markers (KANA_DAKUTEN_L / KANA_HANDAKUTEN_L on F/V)
  *
  * Usage:
  *   #include <behaviors/char-combos-dakuten.dtsi>
@@ -43,9 +43,6 @@
     cdis_combo_daku_hu: cdis_combo_daku_hu { compatible = "zmk,chord-input-char-combo"; kana-a = <KANA_DAKUTEN_L>; kana-b = <KANA_HU>; result = <KANA_BU>; };
     cdis_combo_daku_he: cdis_combo_daku_he { compatible = "zmk,chord-input-char-combo"; kana-a = <KANA_DAKUTEN_L>; kana-b = <KANA_HE>; result = <KANA_BE>; };
     cdis_combo_daku_ho: cdis_combo_daku_ho { compatible = "zmk,chord-input-char-combo"; kana-a = <KANA_DAKUTEN_R>; kana-b = <KANA_HO>; result = <KANA_BO>; };
-
-    /* U → vu: L(う)=right → _L */
-    cdis_combo_daku_u: cdis_combo_daku_u { compatible = "zmk,chord-input-char-combo"; kana-a = <KANA_DAKUTEN_L>; kana-b = <KANA_U>; result = <KANA_VU>; };
 
     /* === Handakuten (半濁音): cross-hand KANA_HANDAKUTEN_{L,R} + H-row → P-row === */
 

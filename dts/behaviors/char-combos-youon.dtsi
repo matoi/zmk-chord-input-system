@@ -59,6 +59,11 @@
     cdis_combo_zyu: cdis_combo_zyu { compatible = "zmk,chord-input-char-combo"; kana-a = <KANA_ZI>; kana-b = <KANA_YU>; result = <KANA_ZYU>; };
     cdis_combo_zyo: cdis_combo_zyo { compatible = "zmk,chord-input-char-combo"; kana-a = <KANA_ZI>; kana-b = <KANA_YO>; result = <KANA_ZYO>; };
 
+    /* Voiced D-row yōon: ぢ + や/ゆ/よ */
+    cdis_combo_dya: cdis_combo_dya { compatible = "zmk,chord-input-char-combo"; kana-a = <KANA_DI>; kana-b = <KANA_YA>; result = <KANA_DYA>; };
+    cdis_combo_dyu: cdis_combo_dyu { compatible = "zmk,chord-input-char-combo"; kana-a = <KANA_DI>; kana-b = <KANA_YU>; result = <KANA_DYU>; };
+    cdis_combo_dyo: cdis_combo_dyo { compatible = "zmk,chord-input-char-combo"; kana-a = <KANA_DI>; kana-b = <KANA_YO>; result = <KANA_DYO>; };
+
     /* Voiced B-row yōon: び + や/ゆ/よ */
     cdis_combo_bya: cdis_combo_bya { compatible = "zmk,chord-input-char-combo"; kana-a = <KANA_BI>; kana-b = <KANA_YA>; result = <KANA_BYA>; };
     cdis_combo_byu: cdis_combo_byu { compatible = "zmk,chord-input-char-combo"; kana-a = <KANA_BI>; kana-b = <KANA_YU>; result = <KANA_BYU>; };

@@ -25,9 +25,6 @@
     cdis_combo_kogaki_yu: cdis_combo_kogaki_yu { compatible = "zmk,chord-input-char-combo"; kana-a = <KANA_KOGAKI>; kana-b = <KANA_YU>; result = <KANA_SMALL_YU>; };
     cdis_combo_kogaki_yo: cdis_combo_kogaki_yo { compatible = "zmk,chord-input-char-combo"; kana-a = <KANA_KOGAKI>; kana-b = <KANA_YO>; result = <KANA_SMALL_YO>; };
 
-    /* っ */
-    cdis_combo_kogaki_tu: cdis_combo_kogaki_tu { compatible = "zmk,chord-input-char-combo"; kana-a = <KANA_KOGAKI>; kana-b = <KANA_TU>; result = <KANA_SMALL_TU>; };
-
-    /* ゎ */
+    /* ゎ (っ is directly on G unshifted; L+Q resolves unambiguously to ぅ) */
     cdis_combo_kogaki_wa: cdis_combo_kogaki_wa { compatible = "zmk,chord-input-char-combo"; kana-a = <KANA_KOGAKI>; kana-b = <KANA_WA>; result = <KANA_SMALL_WA>; };
 };

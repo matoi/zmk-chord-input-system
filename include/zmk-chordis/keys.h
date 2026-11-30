@@ -255,10 +255,20 @@
 #define KANA_KOGAKI       184  /* 小書きマーカー (Q key in naginata) */
 #define KANA_DAKUTEN_L    185  /* 左手濁音マーカー (F key in naginata; right-hand kana) */
 #define KANA_DAKUTEN_R    186  /* 右手濁音マーカー (J key in naginata; left-hand kana) */
-#define KANA_HANDAKUTEN_L 187  /* 左手半濁音マーカー (B key in naginata; right-hand kana) */
+#define KANA_HANDAKUTEN_L 187  /* 左手半濁音マーカー (V key in naginata; right-hand kana) */
 #define KANA_HANDAKUTEN_R 188  /* 右手半濁音マーカー (M key in naginata; left-hand kana) */
 
-#define KANA_COUNT 189
+/* === Additional extended kana (外来音: ヴァ行・てゅ・でゅ・ふゅ) === */
+#define KANA_VA   189  /* ゔぁ → va    */
+#define KANA_VI   190  /* ゔぃ → vi    */
+#define KANA_VE   191  /* ゔぇ → ve    */
+#define KANA_VO   192  /* ゔぉ → vo    */
+#define KANA_VYU  193  /* ゔゅ → vuxyu */
+#define KANA_TYU2 194  /* てゅ → thu   */
+#define KANA_DYU2 195  /* でゅ → dhu   */
+#define KANA_FYU  196  /* ふゅ → huxyu */
+
+#define KANA_COUNT 197
 
 /*
  * CDIS_KEY — embed a raw ZMK keycode in a kana face slot.

@@ -74,8 +74,8 @@ bindings. Add intervening bindings to fit the physical layout, or place the
 individual `&cdis_ng_*` bindings directly.
 
 This preset includes character behaviors, center-shift thumbs, and yōon,
-dakuten, handakuten, and small-kana character combos. Some faces produce
-cursor or backspace keycodes.
+dakuten, handakuten, small-kana, and gairaion character combos. Some faces
+produce cursor or backspace keycodes.
 
 ## NICOLA Preset
 

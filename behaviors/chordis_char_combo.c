@@ -26,9 +26,10 @@ BUILD_ASSERT(DT_NUM_INST_STATUS_OKAY(DT_DRV_COMPAT) <=
              "number of enabled zmk,chord-input-char-combo nodes");
 
 #define REGISTER_COMBO(n)                                                                          \
-    chordis_register_char_combo_with_mode(                                                         \
+    chordis_register_char_combo3_with_mode(                                                        \
         DT_INST_PROP(n, kana_a),                                                                   \
         DT_INST_PROP(n, kana_b),                                                                   \
+        DT_INST_PROP_OR(n, kana_c, KANA_NONE),                                                     \
         DT_INST_PROP(n, result),                                                                   \
         COND_CODE_1(                                                                               \
             DT_INST_NODE_HAS_PROP(n, match_mode),                                                  \

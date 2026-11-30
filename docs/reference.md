@@ -13,9 +13,9 @@ English version: [reference.en.md](reference.en.md)
 #include <behaviors/cdis-nicola.dtsi>
 ```
 
-薙刀式プリセットは文字 behavior、親指 behavior、拗音・濁音・半濁音・小書きの
-文字コンボを含む。NICOLA プリセットは標準配列の文字 behavior と左右の親指
-behavior を含む。
+薙刀式プリセットは文字 behavior、親指 behavior、拗音・濁音・半濁音・小書き・
+外来音の文字コンボを含む。NICOLA プリセットは標準配列の文字 behavior と左右の
+親指 behavior を含む。
 
 各プリセットの layout macro と最小 keymap は
 [Getting Started](getting-started.md)を参照すること。
@@ -283,7 +283,9 @@ property 間の意味的な関係は [Chordis 入力仕様](chordis-spec.md)を�
 
 ## 文字コンボ
 
-独自の 2 文字コンボは Devicetree node で登録する。順序を入れ替えた node は不要。
+独自の 2 文字または 3 文字コンボは Devicetree node で登録する。順序を入れ替えた
+node は不要。`kana-c` を指定すると、2 キー部分集合では出力せず 3 キー同時押し
+だけで成立する直接 3 キーコンボになる。
 
 ```dts
 / {
@@ -294,6 +296,14 @@ property 間の意味的な関係は [Chordis 入力仕様](chordis-spec.md)を�
         result = <KANA_SYO>;
         /* 省略時は cdis_config の default-combo-match-mode ("any-face") を継承 */
         match-mode = "any-face";
+    };
+
+    cdis_combo_ti2: cdis_combo_ti2 {
+        compatible = "zmk,chord-input-char-combo";
+        kana-a = <KANA_TE>;
+        kana-b = <KANA_HANDAKUTEN_R>;
+        kana-c = <KANA_I>;
+        result = <KANA_TI2>;
     };
 };
 ```
@@ -311,7 +321,7 @@ property 間の意味的な関係は [Chordis 入力仕様](chordis-spec.md)を�
 | `CONFIG_ZMK_CHORDIS_HOST_SYNC` | `n` | `y`/`n` | ベンダー HID によるホスト IME 同期を有効化（central のみ） |
 | `CONFIG_ZMK_CHORDIS_HOST_SYNC_USB_DEVICE` | `"HID_1"` | 文字列 | ホスト IME 同期が使用する USB HID デバイス名（`CONFIG_ZMK_USB=y` 時） |
 
-文字コンボ 1 件は 16 bytes の RAM を使用する。tracker 上限は論理文字、物理文字、
+文字コンボ 1 件は 20 bytes の RAM を使用する。tracker 上限は論理文字、物理文字、
 物理親指の各 table に独立して適用される。
 
 ## 入力ソース定義（`zmk,chord-input-source`）

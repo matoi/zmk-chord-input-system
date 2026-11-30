@@ -50,6 +50,7 @@ compile_runner "$test_tmp/test_tracker_overflow" \
     "$repo_root/behaviors/behavior_cdis_source.c" \
     "$repo_root/behaviors/behavior_cdis_passthrough.c" \
     "$repo_root/behaviors/behavior_cdis_passthrough_word.c" \
+    "$repo_root/behaviors/chordis_char_combo.c" \
     "$repo_root/behaviors/chordis_engine.c" \
     "$repo_root/behaviors/chordis_host_sync.c" \
     "$repo_root/behaviors/chordis_passthrough_state.c" \
@@ -63,8 +64,8 @@ combo_count=$(awk '
     /compatible = "zmk,chord-input-char-combo"/ { count++ }
     END { print count + 0 }
 ' "$repo_root"/dts/behaviors/char-combos-*.dtsi)
-if [ "$combo_count" -ne 84 ]; then
-    echo "preset combo count changed: expected documented count 84, got $combo_count" >&2
+if [ "$combo_count" -ne 107 ]; then
+    echo "preset combo count changed: expected documented count 107, got $combo_count" >&2
     exit 1
 fi
 

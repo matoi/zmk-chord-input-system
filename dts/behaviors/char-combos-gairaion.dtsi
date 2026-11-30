@@ -1,0 +1,53 @@
+/*
+ * Copyright (c) 2026 The ZMK Contributors
+ * SPDX-License-Identifier: MIT
+ *
+ * Direct 3-key gairaion (外来音) combos for Naginata-style (v15 fix) layouts.
+ *
+ * Uses direct 3-key combos (kana-a + kana-b + kana-c) so no 2-key subset
+ * produces unintended intermediate output:
+ *   - Unvoiced gairaion: consonant + cross-hand handakuten (V/M) + vowel/yu
+ *   - Voiced gairaion:   consonant + cross-hand dakuten (F/J) + vowel/yu
+ *   - V-row (ヴァ行):    Q (ヴ) + M (right handakuten) + vowel/yu
+ *
+ * Usage:
+ *   #include <behaviors/char-combos-gairaion.dtsi>
+ */
+
+#include <zmk-chordis/keys.h>
+
+/ {
+    /* F-row (ファ行): ;(ふ) + V(左半濁音) + あ/い/え/お/ゆ */
+    cdis_combo_gairai_fa:  cdis_combo_gairai_fa  { compatible = "zmk,chord-input-char-combo"; kana-a = <KANA_HU>; kana-b = <KANA_HANDAKUTEN_L>; kana-c = <KANA_A>;  result = <KANA_FA>;  };
+    cdis_combo_gairai_fi:  cdis_combo_gairai_fi  { compatible = "zmk,chord-input-char-combo"; kana-a = <KANA_HU>; kana-b = <KANA_HANDAKUTEN_L>; kana-c = <KANA_I>;  result = <KANA_FI>;  };
+    cdis_combo_gairai_fe:  cdis_combo_gairai_fe  { compatible = "zmk,chord-input-char-combo"; kana-a = <KANA_HU>; kana-b = <KANA_HANDAKUTEN_L>; kana-c = <KANA_E>;  result = <KANA_FE>;  };
+    cdis_combo_gairai_fo:  cdis_combo_gairai_fo  { compatible = "zmk,chord-input-char-combo"; kana-a = <KANA_HU>; kana-b = <KANA_HANDAKUTEN_L>; kana-c = <KANA_O>;  result = <KANA_FO>;  };
+    cdis_combo_gairai_fyu: cdis_combo_gairai_fyu { compatible = "zmk,chord-input-char-combo"; kana-a = <KANA_HU>; kana-b = <KANA_HANDAKUTEN_L>; kana-c = <KANA_YU>; result = <KANA_FYU>; };
+
+    /* ティ/テュ・ディ/デュ: E(て) + M(右半濁音)/J(右濁音) + い/ゆ */
+    cdis_combo_gairai_ti2:  cdis_combo_gairai_ti2  { compatible = "zmk,chord-input-char-combo"; kana-a = <KANA_TE>; kana-b = <KANA_HANDAKUTEN_R>; kana-c = <KANA_I>;  result = <KANA_TI2>;  };
+    cdis_combo_gairai_tyu2: cdis_combo_gairai_tyu2 { compatible = "zmk,chord-input-char-combo"; kana-a = <KANA_TE>; kana-b = <KANA_HANDAKUTEN_R>; kana-c = <KANA_YU>; result = <KANA_TYU2>; };
+    cdis_combo_gairai_di2:  cdis_combo_gairai_di2  { compatible = "zmk,chord-input-char-combo"; kana-a = <KANA_TE>; kana-b = <KANA_DAKUTEN_R>;    kana-c = <KANA_I>;  result = <KANA_DI2>;  };
+    cdis_combo_gairai_dyu2: cdis_combo_gairai_dyu2 { compatible = "zmk,chord-input-char-combo"; kana-a = <KANA_TE>; kana-b = <KANA_DAKUTEN_R>;    kana-c = <KANA_YU>; result = <KANA_DYU2>; };
+
+    /* トゥ・ドゥ: D(と) + M(右半濁音)/J(右濁音) + う */
+    cdis_combo_gairai_tu2: cdis_combo_gairai_tu2 { compatible = "zmk,chord-input-char-combo"; kana-a = <KANA_TO>; kana-b = <KANA_HANDAKUTEN_R>; kana-c = <KANA_U>; result = <KANA_TU2>; };
+    cdis_combo_gairai_du2: cdis_combo_gairai_du2 { compatible = "zmk,chord-input-char-combo"; kana-a = <KANA_TO>; kana-b = <KANA_DAKUTEN_R>;    kana-c = <KANA_U>; result = <KANA_DU2>; };
+
+    /* ウィ・ウェ・ウォ: L(う) + V(左半濁音) + い/え/お */
+    cdis_combo_gairai_wi:  cdis_combo_gairai_wi  { compatible = "zmk,chord-input-char-combo"; kana-a = <KANA_U>; kana-b = <KANA_HANDAKUTEN_L>; kana-c = <KANA_I>; result = <KANA_WI>;  };
+    cdis_combo_gairai_we:  cdis_combo_gairai_we  { compatible = "zmk,chord-input-char-combo"; kana-a = <KANA_U>; kana-b = <KANA_HANDAKUTEN_L>; kana-c = <KANA_E>; result = <KANA_WE>;  };
+    cdis_combo_gairai_wo2: cdis_combo_gairai_wo2 { compatible = "zmk,chord-input-char-combo"; kana-a = <KANA_U>; kana-b = <KANA_HANDAKUTEN_L>; kana-c = <KANA_O>; result = <KANA_WO2>; };
+
+    /* シェ・ジェ・チェ: R(し)/G(ち) + M(右半濁音)/J(右濁音) + え */
+    cdis_combo_gairai_sye: cdis_combo_gairai_sye { compatible = "zmk,chord-input-char-combo"; kana-a = <KANA_SI>; kana-b = <KANA_HANDAKUTEN_R>; kana-c = <KANA_E>; result = <KANA_SYE>; };
+    cdis_combo_gairai_zye: cdis_combo_gairai_zye { compatible = "zmk,chord-input-char-combo"; kana-a = <KANA_SI>; kana-b = <KANA_DAKUTEN_R>;    kana-c = <KANA_E>; result = <KANA_ZYE>; };
+    cdis_combo_gairai_tye: cdis_combo_gairai_tye { compatible = "zmk,chord-input-char-combo"; kana-a = <KANA_TI>; kana-b = <KANA_HANDAKUTEN_R>; kana-c = <KANA_E>; result = <KANA_TYE>; };
+
+    /* V-row (ヴァ行): Q(ヴ) + M(右半濁音) + あ/い/え/お/ゆ */
+    cdis_combo_gairai_va:  cdis_combo_gairai_va  { compatible = "zmk,chord-input-char-combo"; kana-a = <KANA_VU>; kana-b = <KANA_HANDAKUTEN_R>; kana-c = <KANA_A>;  result = <KANA_VA>;  };
+    cdis_combo_gairai_vi:  cdis_combo_gairai_vi  { compatible = "zmk,chord-input-char-combo"; kana-a = <KANA_VU>; kana-b = <KANA_HANDAKUTEN_R>; kana-c = <KANA_I>;  result = <KANA_VI>;  };
+    cdis_combo_gairai_ve:  cdis_combo_gairai_ve  { compatible = "zmk,chord-input-char-combo"; kana-a = <KANA_VU>; kana-b = <KANA_HANDAKUTEN_R>; kana-c = <KANA_E>;  result = <KANA_VE>;  };
+    cdis_combo_gairai_vo:  cdis_combo_gairai_vo  { compatible = "zmk,chord-input-char-combo"; kana-a = <KANA_VU>; kana-b = <KANA_HANDAKUTEN_R>; kana-c = <KANA_O>;  result = <KANA_VO>;  };
+    cdis_combo_gairai_vyu: cdis_combo_gairai_vyu { compatible = "zmk,chord-input-char-combo"; kana-a = <KANA_VU>; kana-b = <KANA_HANDAKUTEN_R>; kana-c = <KANA_YU>; result = <KANA_VYU>; };
+};

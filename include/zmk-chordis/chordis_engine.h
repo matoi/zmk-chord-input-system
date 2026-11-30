@@ -293,16 +293,32 @@ void chordis_engine_reset_test_state(void);
 #endif
 
 /**
- * Register a character combo with explicit match mode.
+ * Register a 2-key character combo with explicit match mode.
  */
 void chordis_register_char_combo_with_mode(uint32_t kana_a, uint32_t kana_b,
                                            uint32_t result,
                                            enum chordis_combo_match_mode match_mode);
 
 /**
- * Register a character combo inheriting default-combo-match-mode.
+ * Register a 2-key character combo inheriting default-combo-match-mode.
  */
 void chordis_register_char_combo(uint32_t kana_a, uint32_t kana_b, uint32_t result);
+
+/**
+ * Register a direct 3-key character combo (or 2-key if kana_c == KANA_NONE)
+ * with explicit match mode. A direct 3-key combo never produces output on any
+ * 2-key subset; any 2 matching operands hold in combo_pending until the 3rd
+ * key arrives or one key releases.
+ */
+void chordis_register_char_combo3_with_mode(uint32_t kana_a, uint32_t kana_b,
+                                            uint32_t kana_c, uint32_t result,
+                                            enum chordis_combo_match_mode match_mode);
+
+/**
+ * Register a direct 3-key character combo inheriting default-combo-match-mode.
+ */
+void chordis_register_char_combo3(uint32_t kana_a, uint32_t kana_b,
+                                  uint32_t kana_c, uint32_t result);
 
 /**
  * Override hold-tap globals at runtime. Primarily for host tests, which

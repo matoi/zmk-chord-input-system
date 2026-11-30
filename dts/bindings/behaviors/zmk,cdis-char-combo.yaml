@@ -2,12 +2,14 @@
 # SPDX-License-Identifier: MIT
 
 description: |
-  NICOLA character-character combo definition.
-  When two character keys with the specified kana IDs are pressed
-  simultaneously (within the CHAR_WAIT detection window), the result
-  kana is output instead. Combos are bidirectional (order does not matter).
+  Character combo definition (2-key or direct 3-key).
+  When two character keys with the specified kana IDs (or three keys when
+  kana-c is also set) are pressed simultaneously within the CHAR_WAIT
+  detection window, the result kana is output instead. Combos are
+  order-independent.
 
-  Used for naginata-style yōon input (e.g. き+や → きゃ).
+  Used for naginata-style yōon (e.g. き+や → きゃ) and 3-key gairaion
+  input (e.g. て+半濁音+い → てぃ without producing a 2-key output).
 
   Example:
     cdis_combo_kya: cdis_combo_kya {
@@ -23,15 +25,19 @@ properties:
   kana-a:
     type: int
     required: true
-    description: First kana ID of the combo pair
+    description: First kana ID of the combo
   kana-b:
     type: int
     required: true
-    description: Second kana ID of the combo pair
+    description: Second kana ID of the combo
+  kana-c:
+    type: int
+    required: false
+    description: Optional third kana ID for a direct 3-key combo (no 2-key output)
   result:
     type: int
     required: true
-    description: Output kana ID when both keys are pressed simultaneously
+    description: Output kana ID (or CDIS_KEY encoded keycode) when matched
   match-mode:
     type: string
     required: false

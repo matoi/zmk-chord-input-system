@@ -8,14 +8,16 @@
  * Shift structure:
  *   SHIFT_0 = center shift (Space, both thumbs)
  *
- * Dakuten (F/J) and handakuten (B/M) are regular character keys with
- * KANA_DAKUTEN / KANA_HANDAKUTEN combo markers. Voicing is handled
- * entirely through the combo system, not grid shifts. This allows
- * F/J/B/M to have full multi-face kana output (including center shift).
+ * Dakuten (F/J) and handakuten (V/M) are regular character keys with
+ * KANA_DAKUTEN_{L,R} / KANA_HANDAKUTEN_{L,R} combo markers. Voicing is
+ * handled entirely through the combo system, not grid shifts. This allows
+ * F/J/V/M to have full multi-face kana output (including center shift).
  *
  * Character combos are included automatically:
  *   - char-combos-youon.dtsi: yōon (き+や→きゃ etc.)
- *   - char-combos-dakuten.dtsi: dakuten/handakuten (し+F→じ etc.)
+ *   - char-combos-dakuten.dtsi: dakuten/handakuten (し+J→じ etc.)
+ *   - char-combos-kogaki.dtsi: small kana (Q+あ→ぁ etc.)
+ *   - char-combos-gairaion.dtsi: 3-key gairaion (て+M+い→てぃ etc.)
  *
  * Usage:
  *   #include <behaviors/cdis-naginata.dtsi>
@@ -39,6 +41,7 @@
 #include <behaviors/char-combos-youon.dtsi>
 #include <behaviors/char-combos-dakuten.dtsi>
 #include <behaviors/char-combos-kogaki.dtsi>
+#include <behaviors/char-combos-gairaion.dtsi>
 #include <zmk-chordis/helpers.h>
 
 / {
@@ -57,12 +60,12 @@
          * CHORD_INPUT_BEHAVIOR5(name, unshifted, center, unused, unused, unused)
          *
          * Dakuten/handakuten faces are no longer defined per-key.
-         * Voicing is handled by combo markers (KANA_DAKUTEN/KANA_HANDAKUTEN)
-         * on the F/J/B/M keys + the combo table in char-combos-dakuten.dtsi.
+         * Voicing is handled by combo markers (KANA_DAKUTEN_{L,R}/KANA_HANDAKUTEN_{L,R})
+         * on the F/J/V/M keys + the combo tables in char-combos-*.dtsi.
          */
 
         /* === Top row === */
-        /* Q */ CHORD_INPUT_BEHAVIOR5(ng_kogaki, KANA_KOGAKI, KANA_KOGAKI,   KANA_NONE, KANA_NONE, KANA_NONE)
+        /* Q */ CHORD_INPUT_BEHAVIOR5(ng_kogaki, KANA_VU,     KANA_VU,       KANA_NONE, KANA_KOGAKI, KANA_NONE)
         /* W */ CHORD_INPUT_BEHAVIOR5(ng_ki,   KANA_KI,       KANA_ME,       KANA_NONE, KANA_NONE, KANA_NONE)
         /* E */ CHORD_INPUT_BEHAVIOR5(ng_te,   KANA_TE,       KANA_RI,       KANA_NONE, KANA_NONE, KANA_NONE)
         /* R */ CHORD_INPUT_BEHAVIOR5(ng_si,   KANA_SI,       KANA_NE,       KANA_NONE, KANA_NONE, KANA_NONE)
@@ -89,8 +92,8 @@
         /* Z */ CHORD_INPUT_BEHAVIOR5(ng_ho,   KANA_HO,       KANA_HO,       KANA_NONE, KANA_NONE, KANA_NONE)
         /* X */ CHORD_INPUT_BEHAVIOR5(ng_hi,   KANA_HI,       KANA_HI,       KANA_NONE, KANA_NONE, KANA_NONE)
         /* C */ CHORD_INPUT_BEHAVIOR5(ng_ha,   KANA_HA,       KANA_WO,       KANA_NONE, KANA_NONE, KANA_NONE)
-        /* V */ CHORD_INPUT_BEHAVIOR5(ng_ko,   KANA_KO,       KANA_TOUTEN,   KANA_NONE, KANA_NONE, KANA_NONE)
-        /* B */ CHORD_INPUT_BEHAVIOR5(ng_hdaku_l, KANA_SO,    KANA_NU,       KANA_NONE, KANA_NONE, KANA_HANDAKUTEN_L)
+        /* V */ CHORD_INPUT_BEHAVIOR5(ng_hdaku_l, KANA_KO,    KANA_TOUTEN,   KANA_NONE, KANA_NONE, KANA_HANDAKUTEN_L)
+        /* B */ CHORD_INPUT_BEHAVIOR5(ng_so,      KANA_SO,    KANA_NU,       KANA_NONE, KANA_NONE, KANA_NONE)
         /* N */ CHORD_INPUT_BEHAVIOR5(ng_ta,   KANA_TA,       KANA_O,        KANA_NONE, KANA_NONE, KANA_NONE)
         /* M */ CHORD_INPUT_BEHAVIOR5(ng_hdaku_r, KANA_NA,    KANA_KUTEN,    KANA_NONE, KANA_NONE, KANA_HANDAKUTEN_R)
         /* , */ CHORD_INPUT_BEHAVIOR5(ng_nn,   KANA_NN,       KANA_MU,       KANA_NONE, KANA_NONE, KANA_NONE)
@@ -137,7 +140,7 @@
 #define CDIS_NAGINATA_RM  &cdis_ng_ku  &cdis_ng_daku_r  &cdis_ng_i   &cdis_ng_u       &cdis_ng_chou
 
 /* Bottom row */
-#define CDIS_NAGINATA_LB  &cdis_ng_ho  &cdis_ng_hi       &cdis_ng_ha  &cdis_ng_ko  &cdis_ng_hdaku_l
+#define CDIS_NAGINATA_LB  &cdis_ng_ho  &cdis_ng_hi       &cdis_ng_ha  &cdis_ng_hdaku_l  &cdis_ng_so
 #define CDIS_NAGINATA_RB  &cdis_ng_ta  &cdis_ng_hdaku_r  &cdis_ng_nn  &cdis_ng_ra  &cdis_ng_re
 
 /* Thumbs */

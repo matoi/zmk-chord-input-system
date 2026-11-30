@@ -915,6 +915,50 @@ static void test_position_release_listener_prior_idle(void) {
     TEST_END();
 }
 
+/* ── 12. chordis_char_combo DT registration (2-key and 3-key) ── */
+static void test_dt_char_combo_2key_and_3key(void) {
+    TEST_BEGIN("chordis_char_combo DT: registers 2-key and kana-c 3-key combos");
+
+    uint32_t k_no[CHORDIS_KANA_SLOTS] = { KANA_NO, KANA_NONE, KANA_NONE, KANA_NONE, KANA_NONE };
+    uint32_t k_mo[CHORDIS_KANA_SLOTS] = { KANA_MO, KANA_NONE, KANA_NONE, KANA_NONE, KANA_NONE };
+    struct zmk_behavior_binding_event e1 = { .layer = CHORDIS_TEST_LAYER, .position = 10, .timestamp = 0 };
+    struct zmk_behavior_binding_event e2 = { .layer = CHORDIS_TEST_LAYER, .position = 11, .timestamp = 15 };
+    struct zmk_behavior_binding_event e2_rel = { .layer = CHORDIS_TEST_LAYER, .position = 11, .timestamp = 35 };
+    struct zmk_behavior_binding_event e1_rel = { .layer = CHORDIS_TEST_LAYER, .position = 10, .timestamp = 45 };
+
+    /* 2-key combo registered without kana-c: NO + MO -> ME */
+    chordis_on_char_pressed(k_no, e1, NULL);
+    chordis_on_char_pressed(k_mo, e2, NULL);
+    chordis_on_char_released(e2_rel);
+    chordis_on_char_released(e1_rel);
+    CHECK(mock_event_count == 4, "2-key DT combo emits me, got %d", mock_event_count);
+    expect_romaji_at(0, "me");
+
+    /* Direct 3-key combo registered with kana-c: TE + HANDAKUTEN_R + I -> TI2 (thi) */
+    mock_event_count = 0;
+    uint32_t k_te[CHORDIS_KANA_SLOTS] = { KANA_TE, KANA_RI, KANA_NONE, KANA_NONE, KANA_NONE };
+    uint32_t k_hd[CHORDIS_KANA_SLOTS] = { KANA_NA, KANA_KUTEN, KANA_NONE, KANA_NONE, KANA_HANDAKUTEN_R };
+    uint32_t k_i[CHORDIS_KANA_SLOTS]  = { KANA_I, KANA_MO, KANA_NONE, KANA_NONE, KANA_NONE };
+    struct zmk_behavior_binding_event p1 = { .layer = CHORDIS_TEST_LAYER, .position = 10, .timestamp = 100 };
+    struct zmk_behavior_binding_event p2 = { .layer = CHORDIS_TEST_LAYER, .position = 11, .timestamp = 115 };
+    struct zmk_behavior_binding_event p3 = { .layer = CHORDIS_TEST_LAYER, .position = 12, .timestamp = 130 };
+    struct zmk_behavior_binding_event r3 = { .layer = CHORDIS_TEST_LAYER, .position = 12, .timestamp = 150 };
+    struct zmk_behavior_binding_event r2 = { .layer = CHORDIS_TEST_LAYER, .position = 11, .timestamp = 160 };
+    struct zmk_behavior_binding_event r1 = { .layer = CHORDIS_TEST_LAYER, .position = 10, .timestamp = 170 };
+
+    chordis_on_char_pressed(k_te, p1, NULL);
+    chordis_on_char_pressed(k_hd, p2, NULL);
+    CHECK(mock_event_count == 0, "3-key DT combo stays pending on 2 keys");
+    chordis_on_char_pressed(k_i, p3, NULL);
+    CHECK(mock_event_count == 6, "3-key DT combo emits thi, got %d", mock_event_count);
+    expect_romaji_at(0, "thi");
+    chordis_on_char_released(r3);
+    chordis_on_char_released(r2);
+    chordis_on_char_released(r1);
+
+    TEST_END();
+}
+
 int main(void) {
     test_cdis_char_normal_and_ht();
     test_cdis_char_passthrough_and_errors();
@@ -928,6 +972,7 @@ int main(void) {
     test_external_passthrough_provider_abi();
     test_auto_off_keycode_listener();
     test_position_release_listener_prior_idle();
+    test_dt_char_combo_2key_and_3key();
 
     fprintf(stderr, "\n=== Adapter test results: %d run, %d failed ===\n",
             tests_run, tests_failed);

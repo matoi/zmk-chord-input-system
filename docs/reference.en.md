@@ -14,8 +14,8 @@ Japanese version: [reference.md](reference.md)
 ```
 
 The Naginata preset includes character and thumb behaviors plus yōon, dakuten,
-handakuten, and small-kana combos. The NICOLA preset includes the standard
-layout's character behaviors and two thumb behaviors.
+handakuten, small-kana, and gairaion combos. The NICOLA preset includes the
+standard layout's character behaviors and two thumb behaviors.
 
 See [Getting Started](getting-started.en.md) for layout macros and minimal
 keymaps.
@@ -290,8 +290,10 @@ Semantic relationships among these properties are defined in the
 
 ## Character Combos
 
-Register a custom two-character combo with a Devicetree node. A second node
-with the operands reversed is unnecessary.
+Register a custom 2-key or direct 3-key combo with a Devicetree node. Additional
+nodes with reordered operands are unnecessary. Adding `kana-c` defines a direct
+3-key combo that matches only when all three keys overlap and produces no output
+for any 2-key subset.
 
 ```dts
 / {
@@ -302,6 +304,14 @@ with the operands reversed is unnecessary.
         result = <KANA_SYO>;
         /* Omit to inherit default-combo-match-mode ("any-face") from cdis_config */
         match-mode = "any-face";
+    };
+
+    cdis_combo_ti2: cdis_combo_ti2 {
+        compatible = "zmk,chord-input-char-combo";
+        kana-a = <KANA_TE>;
+        kana-b = <KANA_HANDAKUTEN_R>;
+        kana-c = <KANA_I>;
+        result = <KANA_TI2>;
     };
 };
 ```
@@ -320,7 +330,7 @@ unshifted; active shift face + active shift face when shifted), or
 | `CONFIG_ZMK_CHORDIS_HOST_SYNC` | `n` | `y`/`n` | enable opt-in host IME sync over vendor HID (central only) |
 | `CONFIG_ZMK_CHORDIS_HOST_SYNC_USB_DEVICE` | `"HID_1"` | string | USB HID device claimed for host IME sync (when `CONFIG_ZMK_USB=y`) |
 
-Each character combo uses 16 bytes of RAM. The tracker limit independently
+Each character combo uses 20 bytes of RAM. The tracker limit independently
 sizes the logical-character, physical-character, and physical-thumb tables.
 
 ## Input Source Definitions (`zmk,chord-input-source`)

@@ -4297,6 +4297,17 @@ static void test_extended_kana_portable_romaji_and_silent_markers(void) {
     chordis_output_kana(KANA_HANDAKUTEN_R, 72);
     chordis_output_kana(KANA_KOGAKI, 80);
     expect_romaji("uxiuxeuxotoxudoxu");
+
+    mock_reset();
+    chordis_output_kana(KANA_VA, 90);
+    chordis_output_kana(KANA_VI, 91);
+    chordis_output_kana(KANA_VE, 92);
+    chordis_output_kana(KANA_VO, 93);
+    chordis_output_kana(KANA_VYU, 94);
+    chordis_output_kana(KANA_TYU2, 95);
+    chordis_output_kana(KANA_DYU2, 96);
+    chordis_output_kana(KANA_FYU, 97);
+    expect_romaji("vavivevovuxyuthudhuhuxyu");
     TEST_END();
 }
 
@@ -4631,6 +4642,261 @@ static void test_chain_failure_fallback_and_d1_d2_partition(void) {
     TEST_END();
 }
 
+static void test_direct_triple_combo_all_orders_and_no_2key_output(void) {
+    TEST_BEGIN("direct 3-key combo: all 6 orders match, no 2-key subset output");
+    /* Register direct 3-key combo: て(E) + 右半濁音(M) + い(K) → てぃ (thi).
+     * Also register M + ひ(X) → ぴ (pi) so we can verify failed-triple rescue. */
+    chordis_register_char_combo3(KANA_TE, KANA_HANDAKUTEN_R, KANA_I, KANA_TI2);
+    chordis_register_char_combo(KANA_HANDAKUTEN_R, KANA_HI, KANA_PI);
+
+    uint32_t key_e[CHORDIS_KANA_SLOTS] = { KANA_TE, KANA_RI, KANA_NONE, KANA_NONE, KANA_NONE };
+    uint32_t key_m[CHORDIS_KANA_SLOTS] = { KANA_NA, KANA_KUTEN, KANA_NONE, KANA_NONE, KANA_HANDAKUTEN_R };
+    uint32_t key_k[CHORDIS_KANA_SLOTS] = { KANA_I, KANA_MO, KANA_NONE, KANA_NONE, KANA_NONE };
+    uint32_t key_x[CHORDIS_KANA_SLOTS] = { KANA_HI, KANA_HI, KANA_NONE, KANA_NONE, KANA_NONE };
+
+    const uint32_t *keys[3] = { key_e, key_m, key_k };
+    const uint32_t pos[3]   = { 10, 11, 12 };
+    const int perms[6][3] = {
+        { 0, 1, 2 }, { 0, 2, 1 },
+        { 1, 0, 2 }, { 1, 2, 0 },
+        { 2, 0, 1 }, { 2, 1, 0 },
+    };
+
+    /* All 6 press permutations must produce "thi" immediately on 3rd key press */
+    for (int p = 0; p < 6; p++) {
+        int64_t base = (int64_t)p * 500;
+        mock_reset();
+        press_kana(keys[perms[p][0]], pos[perms[p][0]], base + 0);
+        press_kana(keys[perms[p][1]], pos[perms[p][1]], base + 15);
+        CHECK(mock_event_count == 0, "2-key subset must stay pending before 3rd key");
+        press_kana(keys[perms[p][2]], pos[perms[p][2]], base + 30);
+        expect_romaji("thi");
+        release_char(pos[perms[p][2]], base + 50);
+        release_char(pos[perms[p][1]], base + 60);
+        release_char(pos[perms[p][0]], base + 70);
+    }
+
+    /* 2-key subset nested release (E+K -> "tei", M+K -> "nai", E+M -> "tena") */
+    mock_reset();
+    press_kana(key_e, 10, 4000);
+    press_kana(key_k, 12, 4015);
+    release_char(12, 4035);
+    release_char(10, 4050);
+    expect_romaji("tei");
+
+    mock_reset();
+    press_kana(key_m, 11, 4500);
+    press_kana(key_k, 12, 4515);
+    release_char(12, 4535);
+    release_char(11, 4550);
+    expect_romaji("nai");
+
+    /* Crossing rollover on 2-key subset commits t1 standalone and keeps t2 */
+    mock_reset();
+    press_kana(key_e, 10, 5000);
+    press_kana(key_m, 11, 5020);
+    release_char(10, 5055);
+    expect_romaji("te");
+    release_char(11, 5080);
+    expect_romaji("tena");
+
+    /* Failed 3rd key rescues (t2, t3): E + M (potential triple) + X(ひ) -> "te" + "pi" */
+    mock_reset();
+    press_kana(key_e, 10, 5500);
+    press_kana(key_m, 11, 5515);
+    press_kana(key_x, 13, 5530);
+    release_char(13, 5550);
+    release_char(11, 5560);
+    release_char(10, 5570);
+    expect_romaji("tepi");
+    TEST_END();
+}
+
+static void test_direct_triple_combo_match_modes_and_shifted(void) {
+    TEST_BEGIN("direct 3-key combo: match-mode filtering and no thumb-held delay");
+    /* UNSHIFTED_ONLY direct triple: only matches kana[0] on all 3 keys */
+    chordis_register_char_combo3_with_mode(
+        KANA_NU, KANA_NE, KANA_MU, KANA_WE, CHORDIS_COMBO_MATCH_UNSHIFTED_ONLY);
+    /* SHIFTED_ONLY direct triple: ignored in unshifted CHAR_WAIT */
+    chordis_register_char_combo3_with_mode(
+        KANA_MA, KANA_ME, KANA_MO, KANA_WO2, CHORDIS_COMBO_MATCH_SHIFTED_ONLY);
+
+    uint32_t k_nu[CHORDIS_KANA_SLOTS] = { KANA_NU, KANA_WA, KANA_NONE, KANA_NONE, KANA_NONE };
+    uint32_t k_ne[CHORDIS_KANA_SLOTS] = { KANA_NE, KANA_WO, KANA_NONE, KANA_NONE, KANA_NONE };
+    uint32_t k_mu[CHORDIS_KANA_SLOTS] = { KANA_MU, KANA_NN, KANA_NONE, KANA_NONE, KANA_NONE };
+    uint32_t k_ne_shift_only[CHORDIS_KANA_SLOTS] = { KANA_RA, KANA_NE, KANA_NONE, KANA_NONE, KANA_NONE };
+
+    /* Matching on kana[0] works */
+    press_kana(k_nu, 10, 0);
+    press_kana(k_ne, 11, 15);
+    press_kana(k_mu, 12, 30);
+    expect_romaji("uxe");
+    release_char(12, 50);
+    release_char(11, 60);
+    release_char(10, 70);
+
+    /* Non-face-0 operand does NOT match UNSHIFTED_ONLY direct triple (nor is it
+     * an unshifted combo candidate, so k_ne_shift_only commits on normal timeout). */
+    mock_reset();
+    press_kana(k_nu, 10, 500);
+    press_kana(k_ne_shift_only, 11, 515);
+    expect_romaji("nu"); /* committed immediately, not held as potential triple */
+    release_char(11, 540);
+    release_char(10, 550);
+    CHECK(mock_fire_pending_timer(), "non-combo key commits on char timeout");
+    expect_romaji("nura");
+
+    /* Direct 3-key combo must NOT delay THUMB_HELD prefix output */
+    mock_reset();
+    press_thumb(CHORDIS_SHIFT_0, 30, 1000);
+    press_kana(k_nu, 10, 1020);
+    expect_romaji("wa"); /* emitted immediately without waiting in THUMB_CHAR_WAIT */
+    release_char(10, 1040);
+    release_thumb(CHORDIS_SHIFT_0, 30, 1060);
+
+    /* SHIFTED_ONLY direct triple is not active in unshifted CHAR_WAIT */
+    mock_reset();
+    press_char(KANA_MA, 10, 1500);
+    press_char(KANA_ME, 11, 1515);
+    expect_romaji("ma"); /* not held as potential triple */
+    release_char(11, 1540);
+    release_char(10, 1550);
+    CHECK(mock_fire_pending_timer(), "non-combo key commits on char timeout");
+    expect_romaji("mame");
+    TEST_END();
+}
+
+static void test_naginata_v15fix_preset_fixes_and_gairaion(void) {
+    TEST_BEGIN("Naginata v15fix: F+L->du, Q->vu/kogaki, V handakuten, gairaion 3-key");
+    /* Register the v15fix preset combos exercised here */
+    chordis_register_char_combo(KANA_DAKUTEN_L, KANA_TU, KANA_DU);
+    chordis_register_char_combo(KANA_KOGAKI, KANA_U, KANA_SMALL_U);
+    chordis_register_char_combo(KANA_HANDAKUTEN_L, KANA_HU, KANA_PU);
+    chordis_register_char_combo(KANA_DAKUTEN_R, KANA_TI, KANA_DI);
+    chordis_register_char_combo(KANA_DI, KANA_YA, KANA_DYA);
+    chordis_register_char_combo3(KANA_HU, KANA_HANDAKUTEN_L, KANA_A, KANA_FA);
+    chordis_register_char_combo3(KANA_HU, KANA_HANDAKUTEN_L, KANA_YU, KANA_FYU);
+    chordis_register_char_combo3(KANA_TE, KANA_DAKUTEN_R, KANA_YU, KANA_DYU2);
+    chordis_register_char_combo3(KANA_U, KANA_HANDAKUTEN_L, KANA_I, KANA_WI);
+    chordis_register_char_combo3(KANA_VU, KANA_HANDAKUTEN_R, KANA_A, KANA_VA);
+    chordis_register_char_combo3(KANA_VU, KANA_HANDAKUTEN_R, KANA_YU, KANA_VYU);
+
+    uint32_t key_q[CHORDIS_KANA_SLOTS] = { KANA_VU, KANA_VU, KANA_NONE, KANA_KOGAKI, KANA_NONE };
+    uint32_t key_e[CHORDIS_KANA_SLOTS] = { KANA_TE, KANA_RI, KANA_NONE, KANA_NONE, KANA_NONE };
+    uint32_t key_f[CHORDIS_KANA_SLOTS] = { KANA_KA, KANA_MA, KANA_NONE, KANA_DAKUTEN_L, KANA_NONE };
+    uint32_t key_g[CHORDIS_KANA_SLOTS] = { KANA_SMALL_TU, KANA_TI, KANA_NONE, KANA_NONE, KANA_NONE };
+    uint32_t key_h[CHORDIS_KANA_SLOTS] = { KANA_KU, KANA_YA, KANA_NONE, KANA_NONE, KANA_NONE };
+    uint32_t key_j[CHORDIS_KANA_SLOTS] = { KANA_A, KANA_NO, KANA_NONE, KANA_DAKUTEN_R, KANA_NONE };
+    uint32_t key_k[CHORDIS_KANA_SLOTS] = { KANA_I, KANA_MO, KANA_NONE, KANA_NONE, KANA_NONE };
+    uint32_t key_l[CHORDIS_KANA_SLOTS] = { KANA_U, KANA_TU, KANA_NONE, KANA_NONE, KANA_NONE };
+    uint32_t key_p[CHORDIS_KANA_SLOTS] = { KANA_HE, KANA_YU, KANA_NONE, KANA_NONE, KANA_NONE };
+    uint32_t key_sc[CHORDIS_KANA_SLOTS] = { KANA_CHOUON, KANA_HU, KANA_NONE, KANA_NONE, KANA_NONE };
+    uint32_t key_v[CHORDIS_KANA_SLOTS] = { KANA_KO, KANA_TOUTEN, KANA_NONE, KANA_NONE, KANA_HANDAKUTEN_L };
+    uint32_t key_m[CHORDIS_KANA_SLOTS] = { KANA_NA, KANA_KUTEN, KANA_NONE, KANA_NONE, KANA_HANDAKUTEN_R };
+
+    /* 1. F + L unshifted -> "du" (づ), no longer shadowed by vu */
+    press_kana(key_f, 10, 0);
+    press_kana(key_l, 11, 15);
+    release_char(11, 40);
+    release_char(10, 50);
+    expect_romaji("du");
+
+    /* 2. Q alone -> "vu" (ヴ); Q + L -> "xu" (ぅ); Q + J -> "xa" (ぁ) */
+    mock_reset();
+    press_kana(key_q, 10, 500);
+    release_char(10, 530);
+    expect_romaji("vu");
+
+    mock_reset();
+    press_kana(key_q, 10, 1000);
+    press_kana(key_l, 11, 1015);
+    release_char(11, 1040);
+    release_char(10, 1050);
+    expect_romaji("xu");
+
+    mock_reset();
+    press_kana(key_q, 10, 1500);
+    press_kana(key_j, 11, 1515);
+    release_char(11, 1540);
+    release_char(10, 1550);
+    expect_romaji("xa");
+
+    /* 3. V(左半濁音) + ;(ふ) -> "pu" (ぷ); ; + V + J -> "fa" (ふぁ); ; + V + P -> "huxyu" (ふゅ) */
+    mock_reset();
+    press_kana(key_v, 10, 2000);
+    press_kana(key_sc, 11, 2015);
+    release_char(11, 2040);
+    release_char(10, 2050);
+    expect_romaji("pu");
+
+    mock_reset();
+    press_kana(key_sc, 10, 2500);
+    press_kana(key_v, 11, 2515);
+    press_kana(key_j, 12, 2530);
+    expect_romaji("fa");
+    release_char(12, 2550);
+    release_char(11, 2560);
+    release_char(10, 2570);
+
+    mock_reset();
+    press_kana(key_sc, 10, 3000);
+    press_kana(key_v, 11, 3015);
+    press_kana(key_p, 12, 3030);
+    expect_romaji("huxyu");
+    release_char(12, 3050);
+    release_char(11, 3060);
+    release_char(10, 3070);
+
+    /* 4. Direct 3-key gairaion: L+V+K -> うぃ (uxi), E+J+P -> でゅ (dhu),
+     *    Q+M+J -> ゔぁ (va), Q+M+P -> ゔゅ (vuxyu) */
+    mock_reset();
+    press_kana(key_l, 10, 3500);
+    press_kana(key_v, 11, 3515);
+    press_kana(key_k, 12, 3530);
+    expect_romaji("uxi");
+    release_char(12, 3550);
+    release_char(11, 3560);
+    release_char(10, 3570);
+
+    mock_reset();
+    press_kana(key_e, 10, 4000);
+    press_kana(key_j, 11, 4015);
+    press_kana(key_p, 12, 4030);
+    expect_romaji("dhu");
+    release_char(12, 4050);
+    release_char(11, 4060);
+    release_char(10, 4070);
+
+    mock_reset();
+    press_kana(key_q, 10, 4500);
+    press_kana(key_m, 11, 4515);
+    press_kana(key_j, 12, 4530);
+    expect_romaji("va");
+    release_char(12, 4550);
+    release_char(11, 4560);
+    release_char(10, 4570);
+
+    mock_reset();
+    press_kana(key_q, 10, 5000);
+    press_kana(key_m, 11, 5015);
+    press_kana(key_p, 12, 5030);
+    expect_romaji("vuxyu");
+    release_char(12, 5050);
+    release_char(11, 5060);
+    release_char(10, 5070);
+
+    /* 5. Symmetric D-row voiced yōon: G(っ/ち) + J(濁点R) + H(く/や) -> "dya" */
+    mock_reset();
+    press_kana(key_g, 10, 5500);
+    press_kana(key_j, 11, 5515);
+    press_kana(key_h, 12, 5530);
+    expect_romaji("dya");
+    release_char(12, 5550);
+    release_char(11, 5560);
+    release_char(10, 5570);
+    TEST_END();
+}
+
 int main(int argc, char **argv) {
     if (argc > 1 && strcmp(argv[1], "-v") == 0) {
         mock_verbose = 1;
@@ -4817,6 +5083,9 @@ int main(int argc, char **argv) {
     test_combo_match_modes();
     test_combo_crossing_rollover_and_max_gap();
     test_chain_failure_fallback_and_d1_d2_partition();
+    test_direct_triple_combo_all_orders_and_no_2key_output();
+    test_direct_triple_combo_match_modes_and_shifted();
+    test_naginata_v15fix_preset_fixes_and_gairaion();
 
     fprintf(stderr, "\n%d run, %d failed\n", tests_run, tests_failed);
     return tests_failed == 0 ? 0 : 1;

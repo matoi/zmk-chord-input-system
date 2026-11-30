@@ -94,8 +94,10 @@ bindingを持つChordisシフトキーを、文脈に応じて親指キーと呼
 
 ### 2.8 文字コンボ
 
-2つの文字キーの面に割り当てられた値を、登録済みcombo tableによって1つの結果へ
-変換する操作をいう。2段のcomboを連鎖させた3キー入力をchain comboと呼ぶ。
+2つまたは3つの文字キーの面に割り当てられた値を、登録済みcombo tableによって
+1つの結果へ変換する操作をいう。2キーcomboを2段連鎖させた3キー入力をchain combo、
+`kana-c`を指定して2キー中間出力を持たずに3キー同時押しだけで成立する登録を
+直接3キーcomboと呼ぶ。
 
 ### 2.9 combo candidate
 
@@ -166,8 +168,8 @@ shift 3は使用しない。
 
 ### 3.3 薙刀式プリセット
 
-`cdis-naginata.dtsi`は薙刀式の文字配置、center shift、拗音、濁音、半濁音、小書き
-comboおよび非かなkeycode面を提供する。
+`cdis-naginata.dtsi`は薙刀式（v15 fix）の文字配置、center shift、拗音、濁音、
+半濁音、小書き、外来音の文字comboおよび非かなkeycode面を提供する。
 
 プリセットが提供する論理配置は次のとおりである。
 
@@ -176,7 +178,7 @@ comboおよび非かなkeycode面を提供する。
 上段右: &cdis_ng_right  &cdis_ng_bspc  &cdis_ng_ru  &cdis_ng_su  &cdis_ng_he
 中段左: &cdis_ng_ro  &cdis_ng_ke  &cdis_ng_to  &cdis_ng_daku_l  &cdis_ng_xtu
 中段右: &cdis_ng_ku  &cdis_ng_daku_r  &cdis_ng_i  &cdis_ng_u  &cdis_ng_chou
-下段左: &cdis_ng_ho  &cdis_ng_hi  &cdis_ng_ha  &cdis_ng_ko  &cdis_ng_hdaku_l
+下段左: &cdis_ng_ho  &cdis_ng_hi  &cdis_ng_ha  &cdis_ng_hdaku_l  &cdis_ng_so
 下段右: &cdis_ng_ta  &cdis_ng_hdaku_r  &cdis_ng_nn  &cdis_ng_ra  &cdis_ng_re
 親指:   &cdis_thumb_l SPACE  /  &cdis_thumb_r SPACE
 ```
@@ -220,7 +222,7 @@ comboおよび非かなkeycode面を提供する。
 - `KANA_KA` → `k`, `a`
 - `KANA_SI` → `s`, `i`
 - `KANA_KYA` → `k`, `y`, `a`
-- `KANA_WI` → `u`, `x`, `i`（主要IME間で共通に変換される分解綴りを採用。同様に `KANA_WE`→`uxe`、`KANA_WO2`→`uxo`、`KANA_TU2`→`toxu`、`KANA_DU2`→`doxu`）
+- `KANA_WI` → `u`, `x`, `i`（主要IME間で共通に変換される分解綴りを採用。同様に `KANA_WE`→`uxe`、`KANA_WO2`→`uxo`、`KANA_TU2`→`toxu`、`KANA_DU2`→`doxu`、`KANA_VYU`→`vuxyu`、`KANA_FYU`→`huxyu`）
 
 句読点のうち `KANA_KUTEN` と `KANA_PERIOD` はともに `.`、`KANA_TOUTEN` と `KANA_COMMA` は
 ともに `,` として送出し、実際に確定する全角記号はOS側IMEの句読点設定に従う。
@@ -262,19 +264,19 @@ ChordisはOSのIMEがこれらをかなへ変換することを前提とする�
 （`"shifted-only"`のみの）キーは非シフトのcombo candidateとして扱わず、シフト中に
 成立し得ない（`"unshifted-only"`のみの）キーはシフト中のcombo candidateとして扱わない。
 
-### 4.6 chain combo
+### 4.6 3キーコンボ（直接3キーおよびchain combo）
 
-3キー入力では次の全組合せを試す。
+3キー入力では、非シフトの`CHAR_WAIT`において次の順に探索する。
 
-1. combo(1, 2)の結果と3
-2. combo(1, 3)の結果と2
-3. combo(2, 3)の結果と1
+1. 登録済み直接3キーcombo（`kana-a`、`kana-b`、`kana-c`の3つ組と3キーの全6順列を照合）
+2. 2段chain comboの全組合せ
+   - combo(1, 2)の結果と3
+   - combo(1, 3)の結果と2
+   - combo(2, 3)の結果と1
 
-直接comboがなくても、3キー目でchain comboが成立し得る2キーは保留する。
+直接3キーcomboは任意の2キー部分集合だけでは出力を持たない（2キーcombo探索には参加しない）。直接comboがなくても、3キー目で直接3キーcomboまたはchain comboが成立し得る2キーは`combo_pending`として保留する。直接3キーcomboの`match-mode`は2キーcomboと同様とし、`"any-face"`では全5面、`"unshifted-only"`および`"active-face-only"`では単独面（`kana[0]`）のみを照合し、`"shifted-only"`は非シフト3キー探索の対象外とする。
 
-`(t1, t2)` が `combo_pending` の状態で 3 キー目 `t3` が到着し、3 キー chain combo
-が不成立だった場合、`(t1, t2)` の直接コンボ（`direct12`）と、`(t2, t3)` の直接コンボ
-（`t2` が解放待ちでなくコンボ窓内であれば `direct23`）の両方を確認し、次で解決する。
+`(t1, t2)` が `combo_pending` の状態で 3 キー目 `t3` が到着し、3 キーコンボ（直接3キーおよびchain combo）が不成立だった場合、`(t1, t2)` の直接2キーコンボ（`direct12`）と、`(t2, t3)` の直接2キーコンボ（`t2` が解放待ちでなくコンボ窓内であれば `direct23`）の両方を確認し、次で解決する。
 
 - **`direct12 == NONE`（potential chain のみで保留していた場合）**: `t1` を単独面で確定・解放し、`combo_pending` を解除したうえで、`t3` を通常の 2 キー到着として再評価する（`t2 + t3` が直接コンボや potential chain なら新しい `combo_pending` へ入り、`t2` が未確定 hold-tap なら保持される）。ただし `t2` が既に解放済み（hold-commit 待ち）なら `t1`・`t2` をともに単独確定して `t3` を `CHAR_WAIT` へ入れる。
 - **`direct12 != NONE` かつ `direct23 == NONE`（または `t2` が解放済み）**: `direct12` を確定出力して `t1`・`t2` を解放し、`t3` を `CHAR_WAIT` へ入れる。
@@ -699,7 +701,7 @@ ChordisはZMK behavior callbackから共有singleton engineを操作する。
 
 - 最大4 shift、5面
 - position別tracker
-- 2キーおよび3キーchain combo
+- 2キー、直接3キーおよび3キーchain combo
 - 文字キー内蔵hold-tap
 - default-layer passthrough
 - layerとIMEの明示的ON/OFF
@@ -1016,7 +1018,7 @@ ZMK behaviorに従う。
 ### 14.2 combo上限
 
 combo tableは`CONFIG_ZMK_CHORDIS_MAX_CHAR_COMBOS`件を保持する。既定値は128、設定範囲
-は1〜512であり、1件あたり12 bytesのRAMを使用する。有効combo nodeが上限を超える
+は1〜512であり、1件あたり20 bytesのRAMを使用する。有効combo nodeが上限を超える
 場合はbuildを失敗させ、末尾を黙って切り捨てない。
 
 ### 14.3 release欠落
@@ -1048,7 +1050,7 @@ mode OFFまたは外部binding境界のflushは、次を行う。
 | シフト数 | 左右親指の2種類 | 最大4種類 |
 | 文字面 | 最大3面 | 最大5面 |
 | 通常文字OFF | 単独打鍵を確定 | 判定窓内の後追い親指を受理 |
-| 文字コンボ | なし | 2キー、3キーchainをサポート |
+| 文字コンボ | なし | 2キー、直接3キー、3キーchainをサポート |
 | combo candidate | なし | releaseまたは有限のcombo timeoutで確定 |
 | 親指→文字→親指 | 時刻で再配分 | 最初のactive親指で即時確定 |
 | 複数親指 | 適切に振り分け | 単一active＋held set＋昇格 |

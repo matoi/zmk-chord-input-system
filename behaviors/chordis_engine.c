@@ -1378,6 +1378,7 @@ static bool combo_pending_contains(const struct key_tracker *tracker) {
 struct char_combo {
     uint32_t kana_a;
     uint32_t kana_b;
+    uint32_t kana_c; /* KANA_NONE for 2-key combo; non-zero for direct 3-key combo */
     uint32_t result;
     uint8_t  match_mode; /* enum chordis_combo_match_mode */
 };
@@ -1422,6 +1423,7 @@ static uint32_t shifted_any_bm[CHORDIS_KANA_BM_WORDS];
 static uint32_t chain_stage2_face0_bm[CHORDIS_KANA_BM_WORDS];
 static uint32_t chain_stage2_any_bm[CHORDIS_KANA_BM_WORDS];
 static uint32_t chain_stage1_combo_bm[CHORDIS_COMBO_BM_WORDS];
+static uint32_t direct_triple_combo_bm[CHORDIS_COMBO_BM_WORDS];
 static bool combo_has_ext_id;
 static bool combo_index_dirty;
 
@@ -1435,14 +1437,22 @@ static inline bool kana_bm_test(const uint32_t *bm, uint32_t id) {
     return id < KANA_COUNT && (bm[id >> 5] & (UINT32_C(1) << (id & 31))) != 0;
 }
 
-static bool is_combo_candidate_linear(uint32_t kana_id, uint8_t mode_mask) {
+static bool is_combo_candidate_linear(uint32_t kana_id, uint8_t mode_mask,
+                                      bool include_triples) {
     if (kana_id == KANA_NONE) {
         return false;
     }
     for (int i = 0; i < combo_count; i++) {
+        bool is_triple = combo_table[i].kana_c != KANA_NONE;
+        if (is_triple && !include_triples) {
+            continue;
+        }
         uint8_t mbit = COMBO_MODE_BIT(effective_combo_match_mode(combo_table[i].match_mode));
-        if ((mbit & mode_mask) != 0 &&
-            (combo_table[i].kana_a == kana_id || combo_table[i].kana_b == kana_id)) {
+        if ((mbit & mode_mask) == 0) {
+            continue;
+        }
+        if (combo_table[i].kana_a == kana_id || combo_table[i].kana_b == kana_id ||
+            (is_triple && combo_table[i].kana_c == kana_id)) {
             return true;
         }
     }
@@ -1461,16 +1471,24 @@ static void ensure_combo_index_locked(void) {
     memset(chain_stage2_face0_bm, 0, sizeof(chain_stage2_face0_bm));
     memset(chain_stage2_any_bm, 0, sizeof(chain_stage2_any_bm));
     memset(chain_stage1_combo_bm, 0, sizeof(chain_stage1_combo_bm));
+    memset(direct_triple_combo_bm, 0, sizeof(direct_triple_combo_bm));
     combo_has_ext_id = false;
 
+    /* Pass 1: index 2-key combos first so pass 2 chain detection only links
+     * 2-key combos (not direct 3-key combos). */
     for (int i = 0; i < combo_count; i++) {
         uint32_t ca = combo_table[i].kana_a;
         uint32_t cb = combo_table[i].kana_b;
+        uint32_t cc = combo_table[i].kana_c;
         uint32_t cr = combo_table[i].result;
-        uint8_t mbit = COMBO_MODE_BIT(effective_combo_match_mode(combo_table[i].match_mode));
-        if (ca >= KANA_COUNT || cb >= KANA_COUNT || cr >= KANA_COUNT) {
+        if (ca >= KANA_COUNT || cb >= KANA_COUNT || cc >= KANA_COUNT ||
+            cr >= KANA_COUNT) {
             combo_has_ext_id = true;
         }
+        if (cc != KANA_NONE) {
+            continue;
+        }
+        uint8_t mbit = COMBO_MODE_BIT(effective_combo_match_mode(combo_table[i].match_mode));
         kana_bm_set(combo_candidate_bm, ca);
         kana_bm_set(combo_candidate_bm, cb);
         if ((mbit & COMBO_UNSHIFTED_FACE0_MASK) != 0) {
@@ -1491,7 +1509,11 @@ static void ensure_combo_index_locked(void) {
         }
     }
 
+    /* Pass 2: index 2-stage chain combos (2-key + 2-key). */
     for (int c = 0; c < combo_count; c++) {
+        if (combo_table[c].kana_c != KANA_NONE) {
+            continue;
+        }
         uint8_t cmbit = COMBO_MODE_BIT(effective_combo_match_mode(combo_table[c].match_mode));
         if ((cmbit & COMBO_UNSHIFTED_FACE0_MASK) == 0) {
             continue;
@@ -1499,12 +1521,15 @@ static void ensure_combo_index_locked(void) {
         uint32_t cr = combo_table[c].result;
         bool cr_chains = cr < KANA_COUNT
                              ? kana_bm_test(unshifted_face0_bm, cr)
-                             : is_combo_candidate_linear(cr, COMBO_UNSHIFTED_FACE0_MASK);
+                             : is_combo_candidate_linear(cr, COMBO_UNSHIFTED_FACE0_MASK, false);
         if (!cr_chains) {
             continue;
         }
         chain_stage1_combo_bm[c >> 5] |= UINT32_C(1) << (c & 31);
         for (int d = 0; d < combo_count; d++) {
+            if (combo_table[d].kana_c != KANA_NONE) {
+                continue;
+            }
             uint8_t dmbit = COMBO_MODE_BIT(effective_combo_match_mode(combo_table[d].match_mode));
             if ((dmbit & COMBO_UNSHIFTED_FACE0_MASK) == 0) {
                 continue;
@@ -1525,12 +1550,35 @@ static void ensure_combo_index_locked(void) {
         }
     }
 
+    /* Pass 3: index direct 3-key combos (unshifted CHAR_WAIT only). */
+    for (int i = 0; i < combo_count; i++) {
+        if (combo_table[i].kana_c == KANA_NONE) {
+            continue;
+        }
+        uint8_t mbit = COMBO_MODE_BIT(effective_combo_match_mode(combo_table[i].match_mode));
+        if ((mbit & COMBO_UNSHIFTED_FACE0_MASK) == 0) {
+            continue;
+        }
+        uint32_t ca = combo_table[i].kana_a;
+        uint32_t cb = combo_table[i].kana_b;
+        uint32_t cc = combo_table[i].kana_c;
+        direct_triple_combo_bm[i >> 5] |= UINT32_C(1) << (i & 31);
+        kana_bm_set(unshifted_face0_bm, ca);
+        kana_bm_set(unshifted_face0_bm, cb);
+        kana_bm_set(unshifted_face0_bm, cc);
+        if ((mbit & COMBO_UNSHIFTED_ANY_MASK) != 0) {
+            kana_bm_set(unshifted_any_bm, ca);
+            kana_bm_set(unshifted_any_bm, cb);
+            kana_bm_set(unshifted_any_bm, cc);
+        }
+    }
+
     combo_index_dirty = false;
 }
 
-void chordis_register_char_combo_with_mode(uint32_t kana_a, uint32_t kana_b,
-                                           uint32_t result,
-                                           enum chordis_combo_match_mode match_mode) {
+void chordis_register_char_combo3_with_mode(uint32_t kana_a, uint32_t kana_b,
+                                            uint32_t kana_c, uint32_t result,
+                                            enum chordis_combo_match_mode match_mode) {
     ENGINE_LOCK();
     if (combo_count >= CONFIG_ZMK_CHORDIS_MAX_CHAR_COMBOS) {
         LOG_WRN("char combo table full (%d)", CONFIG_ZMK_CHORDIS_MAX_CHAR_COMBOS);
@@ -1539,18 +1587,32 @@ void chordis_register_char_combo_with_mode(uint32_t kana_a, uint32_t kana_b,
     }
     combo_table[combo_count].kana_a = kana_a;
     combo_table[combo_count].kana_b = kana_b;
+    combo_table[combo_count].kana_c = kana_c;
     combo_table[combo_count].result = result;
     combo_table[combo_count].match_mode = (uint8_t)match_mode;
     combo_count++;
     combo_index_dirty = true;
-    LOG_DBG("registered char combo: %d + %d → %d mode=%d (total=%d)",
-            kana_a, kana_b, result, match_mode, combo_count);
+    LOG_DBG("registered char combo: %d + %d (+ %d) → %d mode=%d (total=%d)",
+            kana_a, kana_b, kana_c, result, match_mode, combo_count);
     ENGINE_UNLOCK();
 }
 
+void chordis_register_char_combo3(uint32_t kana_a, uint32_t kana_b,
+                                  uint32_t kana_c, uint32_t result) {
+    chordis_register_char_combo3_with_mode(kana_a, kana_b, kana_c, result,
+                                           CHORDIS_COMBO_MATCH_INHERIT);
+}
+
+void chordis_register_char_combo_with_mode(uint32_t kana_a, uint32_t kana_b,
+                                           uint32_t result,
+                                           enum chordis_combo_match_mode match_mode) {
+    chordis_register_char_combo3_with_mode(kana_a, kana_b, KANA_NONE, result,
+                                           match_mode);
+}
+
 void chordis_register_char_combo(uint32_t kana_a, uint32_t kana_b, uint32_t result) {
-    chordis_register_char_combo_with_mode(kana_a, kana_b, result,
-                                          CHORDIS_COMBO_MATCH_INHERIT);
+    chordis_register_char_combo3_with_mode(kana_a, kana_b, KANA_NONE, result,
+                                           CHORDIS_COMBO_MATCH_INHERIT);
 }
 
 static bool is_combo_candidate(uint32_t kana_id) {
@@ -1564,10 +1626,11 @@ static bool is_combo_candidate(uint32_t kana_id) {
     if (!combo_has_ext_id) {
         return false;
     }
-    return is_combo_candidate_linear(kana_id, 0xFF);
+    return is_combo_candidate_linear(kana_id, 0xFF, false);
 }
 
-static bool kana_matches_bm_or_ext(uint32_t id, const uint32_t *bm, uint8_t mode_mask) {
+static bool kana_matches_bm_or_ext(uint32_t id, const uint32_t *bm, uint8_t mode_mask,
+                                   bool include_triples) {
     if (id == KANA_NONE) {
         return false;
     }
@@ -1577,7 +1640,7 @@ static bool kana_matches_bm_or_ext(uint32_t id, const uint32_t *bm, uint8_t mode
     if (!combo_has_ext_id) {
         return false;
     }
-    return is_combo_candidate_linear(id, mode_mask);
+    return is_combo_candidate_linear(id, mode_mask, include_triples);
 }
 
 static uint32_t lookup_char_combo_modes(uint32_t kana_a, uint32_t kana_b,
@@ -1586,6 +1649,9 @@ static uint32_t lookup_char_combo_modes(uint32_t kana_a, uint32_t kana_b,
         return KANA_NONE;
     }
     for (int i = 0; i < combo_count; i++) {
+        if (combo_table[i].kana_c != KANA_NONE) {
+            continue;
+        }
         uint8_t mbit = COMBO_MODE_BIT(effective_combo_match_mode(combo_table[i].match_mode));
         if ((mbit & mode_mask) == 0) {
             continue;
@@ -1603,11 +1669,13 @@ static bool is_unshifted_combo_candidate(const uint32_t kana[CHORDIS_KANA_SLOTS]
         return false;
     }
     ensure_combo_index_locked();
-    if (kana_matches_bm_or_ext(kana[0], unshifted_face0_bm, COMBO_UNSHIFTED_FACE0_MASK)) {
+    if (kana_matches_bm_or_ext(kana[0], unshifted_face0_bm,
+                               COMBO_UNSHIFTED_FACE0_MASK, true)) {
         return true;
     }
     for (int i = 1; i < CHORDIS_KANA_SLOTS; i++) {
-        if (kana_matches_bm_or_ext(kana[i], unshifted_any_bm, COMBO_UNSHIFTED_ANY_MASK)) {
+        if (kana_matches_bm_or_ext(kana[i], unshifted_any_bm,
+                                   COMBO_UNSHIFTED_ANY_MASK, true)) {
             return true;
         }
     }
@@ -1621,11 +1689,13 @@ static bool is_shifted_combo_candidate(const uint32_t kana[CHORDIS_KANA_SLOTS],
     }
     ensure_combo_index_locked();
     int idx = side + 1;
-    if (kana_matches_bm_or_ext(kana[idx], shifted_active_bm, COMBO_SHIFTED_BOTH_MASK)) {
+    if (kana_matches_bm_or_ext(kana[idx], shifted_active_bm,
+                               COMBO_SHIFTED_BOTH_MASK, false)) {
         return true;
     }
     for (int i = 0; i < CHORDIS_KANA_SLOTS; i++) {
-        if (kana_matches_bm_or_ext(kana[i], shifted_any_bm, COMBO_SHIFTED_ANY_MASK)) {
+        if (kana_matches_bm_or_ext(kana[i], shifted_any_bm,
+                                   COMBO_SHIFTED_ANY_MASK, false)) {
             return true;
         }
     }
@@ -1673,6 +1743,78 @@ static uint32_t lookup_chain_stage2_unshifted(
     return KANA_NONE;
 }
 
+static uint8_t triple_key_operand_mask(const uint32_t key[CHORDIS_KANA_SLOTS],
+                                       uint32_t ca, uint32_t cb, uint32_t cc,
+                                       int slot_limit) {
+    uint8_t mask = 0;
+    for (int i = 0; i < slot_limit; i++) {
+        uint32_t id = key[i];
+        if (id == KANA_NONE) {
+            continue;
+        }
+        if (id == ca) {
+            mask |= 1u << 0;
+        }
+        if (id == cb) {
+            mask |= 1u << 1;
+        }
+        if (id == cc) {
+            mask |= 1u << 2;
+        }
+    }
+    return mask;
+}
+
+static uint32_t lookup_direct_triple(const uint32_t k1[CHORDIS_KANA_SLOTS],
+                                     const uint32_t k2[CHORDIS_KANA_SLOTS],
+                                     const uint32_t k3[CHORDIS_KANA_SLOTS]) {
+    if (combo_count == 0) {
+        return KANA_NONE;
+    }
+    ensure_combo_index_locked();
+
+    for (int w = 0; w < CHORDIS_COMBO_BM_WORDS; w++) {
+        uint32_t word = direct_triple_combo_bm[w];
+        while (word != 0) {
+            int bit = __builtin_ctz(word);
+            word &= word - 1;
+            int c = (w << 5) + bit;
+            if (c >= combo_count) {
+                break;
+            }
+            int slot_limit =
+                (effective_combo_match_mode(combo_table[c].match_mode) ==
+                 CHORDIS_COMBO_MATCH_ANY_FACE)
+                    ? CHORDIS_KANA_SLOTS
+                    : 1;
+            uint32_t ca = combo_table[c].kana_a;
+            uint32_t cb = combo_table[c].kana_b;
+            uint32_t cc = combo_table[c].kana_c;
+            uint8_t m1 = triple_key_operand_mask(k1, ca, cb, cc, slot_limit);
+            if (m1 == 0) {
+                continue;
+            }
+            uint8_t m2 = triple_key_operand_mask(k2, ca, cb, cc, slot_limit);
+            if (m2 == 0) {
+                continue;
+            }
+            uint8_t m3 = triple_key_operand_mask(k3, ca, cb, cc, slot_limit);
+            if (m3 == 0) {
+                continue;
+            }
+            if (((m1 & 1u) &&
+                 (((m2 & 2u) && (m3 & 4u)) || ((m2 & 4u) && (m3 & 2u)))) ||
+                ((m1 & 2u) &&
+                 (((m2 & 1u) && (m3 & 4u)) || ((m2 & 4u) && (m3 & 1u)))) ||
+                ((m1 & 4u) &&
+                 (((m2 & 1u) && (m3 & 2u)) || ((m2 & 2u) && (m3 & 1u))))) {
+                return combo_table[c].result;
+            }
+        }
+    }
+    return KANA_NONE;
+}
+
 static bool has_potential_chain(const uint32_t a[CHORDIS_KANA_SLOTS],
                                 const uint32_t b[CHORDIS_KANA_SLOTS]) {
     if (combo_count == 0) {
@@ -1682,12 +1824,55 @@ static bool has_potential_chain(const uint32_t a[CHORDIS_KANA_SLOTS],
 
     bool a_stage2 = any_face_is_stage2_partner(a);
     bool b_stage2 = any_face_is_stage2_partner(b);
-    if (!a_stage2 && !b_stage2) {
-        return false;
+    if (a_stage2 || b_stage2) {
+        for (int w = 0; w < CHORDIS_COMBO_BM_WORDS; w++) {
+            uint32_t word = chain_stage1_combo_bm[w];
+            while (word != 0) {
+                int bit = __builtin_ctz(word);
+                word &= word - 1;
+                int c = (w << 5) + bit;
+                if (c >= combo_count) {
+                    break;
+                }
+
+                uint32_t ca = combo_table[c].kana_a;
+                uint32_t cb = combo_table[c].kana_b;
+                uint32_t cr = combo_table[c].result;
+                int slot_limit =
+                    (effective_combo_match_mode(combo_table[c].match_mode) ==
+                     CHORDIS_COMBO_MATCH_ANY_FACE)
+                        ? CHORDIS_KANA_SLOTS
+                        : 1;
+
+                if (b_stage2) {
+                    bool a_in = false;
+                    for (int i = 0; i < slot_limit && !a_in; i++) {
+                        if (a[i] != KANA_NONE && (a[i] == ca || a[i] == cb)) {
+                            a_in = true;
+                        }
+                    }
+                    if (a_in && lookup_chain_stage2_unshifted(cr, b) != KANA_NONE) {
+                        return true;
+                    }
+                }
+
+                if (a_stage2) {
+                    bool b_in = false;
+                    for (int i = 0; i < slot_limit && !b_in; i++) {
+                        if (b[i] != KANA_NONE && (b[i] == ca || b[i] == cb)) {
+                            b_in = true;
+                        }
+                    }
+                    if (b_in && lookup_chain_stage2_unshifted(cr, a) != KANA_NONE) {
+                        return true;
+                    }
+                }
+            }
+        }
     }
 
     for (int w = 0; w < CHORDIS_COMBO_BM_WORDS; w++) {
-        uint32_t word = chain_stage1_combo_bm[w];
+        uint32_t word = direct_triple_combo_bm[w];
         while (word != 0) {
             int bit = __builtin_ctz(word);
             word &= word - 1;
@@ -1696,37 +1881,25 @@ static bool has_potential_chain(const uint32_t a[CHORDIS_KANA_SLOTS],
                 break;
             }
 
-            uint32_t ca = combo_table[c].kana_a;
-            uint32_t cb = combo_table[c].kana_b;
-            uint32_t cr = combo_table[c].result;
             int slot_limit =
                 (effective_combo_match_mode(combo_table[c].match_mode) ==
                  CHORDIS_COMBO_MATCH_ANY_FACE)
                     ? CHORDIS_KANA_SLOTS
                     : 1;
-
-            if (b_stage2) {
-                bool a_in = false;
-                for (int i = 0; i < slot_limit && !a_in; i++) {
-                    if (a[i] != KANA_NONE && (a[i] == ca || a[i] == cb)) {
-                        a_in = true;
-                    }
-                }
-                if (a_in && lookup_chain_stage2_unshifted(cr, b) != KANA_NONE) {
-                    return true;
-                }
+            uint8_t ma = triple_key_operand_mask(a, combo_table[c].kana_a,
+                                                 combo_table[c].kana_b,
+                                                 combo_table[c].kana_c,
+                                                 slot_limit);
+            if (ma == 0) {
+                continue;
             }
-
-            if (a_stage2) {
-                bool b_in = false;
-                for (int i = 0; i < slot_limit && !b_in; i++) {
-                    if (b[i] != KANA_NONE && (b[i] == ca || b[i] == cb)) {
-                        b_in = true;
-                    }
-                }
-                if (b_in && lookup_chain_stage2_unshifted(cr, a) != KANA_NONE) {
-                    return true;
-                }
+            uint8_t mb = triple_key_operand_mask(b, combo_table[c].kana_a,
+                                                 combo_table[c].kana_b,
+                                                 combo_table[c].kana_c,
+                                                 slot_limit);
+            uint8_t combined = ma | mb;
+            if (mb != 0 && (combined & (combined - 1u)) != 0) {
+                return true;
             }
         }
     }
@@ -2534,10 +2707,15 @@ static void chordis_on_char_pressed_locked(const uint32_t kana[CHORDIS_KANA_SLOT
             uint32_t chain_result = KANA_NONE;
 
             if (combo_gap_within_limit(t2->pressed_ts, event.timestamp)) {
+                /* Try direct 3-key combo first (e.g. て+半濁音+い → てぃ) */
+                chain_result = lookup_direct_triple(t1->kana, t2->kana, kana);
+
                 /* Try combo(1,2) → intermediate → combo(intermediate, 3) */
-                uint32_t inter12 = lookup_any_combo(t1->kana, t2->kana);
-                if (inter12 != KANA_NONE) {
-                    chain_result = lookup_chain_stage2_unshifted(inter12, kana);
+                if (chain_result == KANA_NONE) {
+                    uint32_t inter12 = lookup_any_combo(t1->kana, t2->kana);
+                    if (inter12 != KANA_NONE) {
+                        chain_result = lookup_chain_stage2_unshifted(inter12, kana);
+                    }
                 }
 
                 /* Try combo(1,3) → intermediate → combo(intermediate, 2) */
@@ -4508,6 +4686,9 @@ static const char * const romaji_table[KANA_COUNT] = {
     [KANA_WI]  = "uxi",  [KANA_WE]  = "uxe",  [KANA_WO2] = "uxo",
     [KANA_SYE] = "sye", [KANA_ZYE] = "zye", [KANA_TYE] = "tye",
     [KANA_SMALL_WA] = "xwa",
+    [KANA_VA] = "va", [KANA_VI] = "vi", [KANA_VE] = "ve", [KANA_VO] = "vo",
+    [KANA_VYU] = "vuxyu",
+    [KANA_TYU2] = "thu", [KANA_DYU2] = "dhu", [KANA_FYU] = "huxyu",
 };
 
 /*

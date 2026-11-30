@@ -30,8 +30,8 @@ config ZMK_CHORDIS_MAX_CHAR_COMBOS
     range 1 512
     help
       Maximum number of character-character combo entries
-      (e.g. き+や → きゃ for naginata-style yōon input).
-      Each entry takes 16 bytes of RAM.
+      (e.g. き+や → きゃ for naginata-style yōon input, or 3-key gairaion combos).
+      Each entry takes 20 bytes of RAM.
 
 config ZMK_CHORDIS_MAX_TRACKERS
     int "Per-table capacity for tracked character and thumb keys"
