@@ -52,6 +52,7 @@
         combo-timeout-ms = <300>;
         sequential-ratio-threshold = <2>;
         sequential-min-overlap-ms = <20>;
+        thumb-shift-mode = "continuous";
         thumb-watchdog-ms = <5000>;
     };
 

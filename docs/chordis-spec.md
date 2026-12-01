@@ -406,15 +406,16 @@ combo candidateとして扱う。
 
 文字comboが優先して成立しない場合、次のように割り当てる。
 
-- `d1 <= d2`: 文字aと親指sを組にし、文字bを次の判定（`CHAR_WAIT`）へ残す。文字bの解決時点でも親指sが物理的に押され続けていれば、`THUMB_HELD`へ戻って後続文字のシフトとして継続する
-- `d1 > d2`: 文字aを単独とし、親指sと文字bを組にする。文字bが通常文字ならシフト面を即時出力して`THUMB_HELD`へ移り、combo candidateなら5.5の親指先行規則と同じく`THUMB_CHAR_WAIT`へ入って後続のcombo相手を待つ
+- `d1 <= d2`: 文字aと親指sを組にし、文字bを次の判定（`CHAR_WAIT`）へ残す。`thumb-shift-mode = "continuous"` では文字bの解決時点でも親指sが物理的に押され続けていれば`THUMB_HELD`へ戻って後続文字のシフトとして継続するが、`thumb-shift-mode = "oneshot"` では親指sは文字aで消費済みとなり`THUMB_HELD`へ戻らない
+- `d1 > d2`: 文字aを単独とし、親指sと文字bを組にする。5.5の親指先行規則に従い、`continuous`で文字bが通常文字ならシフト面を即時出力して`THUMB_HELD`へ移り、`oneshot`またはcombo candidateなら`THUMB_CHAR_WAIT`へ入る
 
 同距離では先行文字を優先する。
 
 文字aと文字bにシフト付き文字comboが登録されている場合は、距離比較より先に
-comboを成立させる。
+comboを成立させる。`oneshot`ではcombo成立時点で親指sを消費済みとして`IDLE`
+（または残存trackerがあれば`CHAR_WAIT`）へ移り、`continuous`では`THUMB_HELD`へ移る。
 
-### 5.4 文字・親指・文字OFFの逐次判定
+### 5.4 文字・親指・文字OFFの逐次判定（および`oneshot`での親指・文字・親指OFF）
 
 次の順序を対象とする。
 
@@ -433,12 +434,20 @@ comboを成立させる。
 2. それ以外で`t1 > t2 × n`なら逐次打鍵
 3. それ以外は同時打鍵
 
-逐次打鍵なら文字aを単独出力し、親指sは未使用の`THUMB_HELD`として残す。親指sを
+逐次打鍵なら文字aを単独出力し、親指sは未使用・未消費の`THUMB_HELD`として残す。親指sを
 そのまま離せば、設定された親指tap bindingを出力する。
 
 同時打鍵なら文字aのシフト面を出力し、親指が文字選択に参加したことを記録して
-単独tapを抑止する。親指がONである間は、後続文字に対するシフトとして引き続き
-有効である。
+単独tapを抑止する。親指がONである間、`continuous`では後続文字に対するシフトとして引き続き
+有効であり、`oneshot`では消費済みとなり後続文字へ適用しない。
+
+`thumb-shift-mode = "oneshot"`では、親指先行の`THUMB_CHAR_WAIT`における交差解放
+（`親指a ON → 文字c ON → 親指a OFF`）にも対称な逐次判定（NICOLA 処理D相当）を適用する。
+ただし、親指aが`timeout-ms`以上先行していた場合（`t1 = 文字cのON時刻 - 親指aのON時刻 >= timeout-ms`、
+第6章6.1の緩慢な打鍵）は意図的なPrefixシフトとみなし、逐次判定を行わず同時打鍵として確定する。
+`t1 < timeout-ms`かつ`t2 = 親指aのOFF時刻 - 文字cのON時刻`が`t2 < m`または`t1 > t2 × n`
+を満たす場合は逐次打鍵と判定し、親指aの単独tapを出力して親指aを消費済みとし、文字cを
+`CHAR_WAIT`へ残す（直後に別親指が来ればPostfixシフトも受理する）。
 
 既定値は`n = 2`、`m = 20 ms`である。`n`は時間ではなく、`t2`へ掛ける無次元の
 比率閾値である。`n`は1〜5、`m`は0〜500 msの絶対範囲
@@ -446,16 +455,44 @@ comboを成立させる。
 
 ### 5.5 親指先行中の文字入力
 
+親指先行中の動作は、`cdis_config`の`thumb-shift-mode`によって切り替える。
+プリセット既定値はNICOLAプリセットが`"oneshot"`、薙刀式プリセットが`"continuous"`、
+DTSスキーマ省略時の既定値は`"continuous"`である。
+
+#### 5.5.1 `"oneshot"`（NICOLA準拠モード）
+
+親指が先に押されている（`THUMB_HELD`）状態で文字が押された場合、通常文字であっても
+即時出力せず`THUMB_CHAR_WAIT`（NICOLA S5相当）へ入り、`timeout-ms`（combo candidateなら
+`combo-timeout-ms`）を待つ。
+
+1つの親指押下は最大1回の文字（または1回のシフト付き文字combo）で消費済み（`consumed`）
+となる。確定後は親指が物理的に押し続けられていても`THUMB_HELD`へ戻らず、後続文字へ
+シフトを適用しない（連続シフトを行わない）。
+
+`THUMB_CHAR_WAIT`の解決規則は次のとおりとする。
+
+- **2つ目の文字ON**: シフト付き文字comboが成立すればそれを出力して親指を消費済みとし
+  `IDLE`（残存trackerがあれば`CHAR_WAIT`）へ移る。成立しなければ先行文字をシフト出力
+  して親指を消費済みとし、2つ目の文字を通常の`CHAR_WAIT`へ入れる（hold-tap設定も有効）
+- **対象文字OFF**: 固定済みシフト面で出力し、親指を消費済みとして`IDLE`／`CHAR_WAIT`へ移る
+- **対象親指OFF**: 5.4の対称逐次判定（`t1 < timeout-ms`時）で逐次なら親指tap出力＋
+  対象文字を`CHAR_WAIT`へ残す。それ以外は固定済みシフト面で出力し、親指を消費済みとして
+  `IDLE`／`CHAR_WAIT`へ移る
+- **タイムアウト**: 固定済みシフト面で出力し、親指を消費済みとして`IDLE`／`CHAR_WAIT`へ移る
+- **別親指ON**: 5.6の処理Bに従う
+
+#### 5.5.2 `"continuous"`（連続シフト／SandSモード）
+
 親指が先に押されている場合、通常文字は押下時にシフト面を即時出力する。親指を
 押し続ける限り、後続する通常文字にも同じ論理シフトを適用する。
 
 combo candidateは即時出力せず`THUMB_CHAR_WAIT`へ入り、文字combo相手を待つ。
 相手が来ればシフト付きcomboを探索し、来なければreleaseまたは安全タイマーで
-シフト面を出力する。
+シフト面を出力し、`THUMB_HELD`へ戻る。
 
-> **NICOLAとの差分:** Chordisは親指先行を通常のmodifier holdとして扱い、親指
-> 押下中の待ち時間を設けない。これはNICOLA第6章の緩慢な打鍵への対応に合致する
-> 一方、親指単独tapの確定は最後の親指releaseまで遅れる。
+> **NICOLAとの差分:** `"oneshot"`はNICOLA規格の1文字使い切り・S5保留に準拠する
+> （親指単独のタイムアウト時はNICOLA第6章の緩慢な打鍵対応に従い、releaseまで待機する）。
+> `"continuous"`は薙刀式などのSandS連続シフト配列向けにChordisが提供するモードである。
 
 ### 5.6 親指・文字・親指の割り当て
 
@@ -463,30 +500,63 @@ combo candidateは即時出力せず`THUMB_CHAR_WAIT`へ入り、文字combo相�
 親指a ON → 文字c ON → 親指b ON
 ```
 
-Chordisは文字cを最初の論理active親指aで処理する。2つ目の親指bは物理held setへ
-記録するが、既に確定した文字cをbへ再割り当てしない。
+- **`thumb-shift-mode = "oneshot"`**: NICOLA 5.4.2（処理B）に従い、`THUMB_CHAR_WAIT`
+  で保留中の文字cと2つの親指a・bの押下間隔を比較して振り分ける。
+  - `t1 = 文字cのON時刻 - 親指aのON時刻`
+  - `t2 = 親指bのON時刻 - 文字cのON時刻`
+  - `t1 < timeout-ms`かつ`t2 < timeout-ms`のとき:
+    - `t1 <= t2`: 文字cと親指aを組にしてシフト出力し、親指aを消費済みとしたうえで、
+      親指bで新しい`THUMB_HELD`を開始する（同距離では5.3およびNICOLA規格本文5.4.2と
+      同じく先行組を優先する）
+    - `t1 > t2`: 親指aを単独tap出力して消費済みとし、文字cと親指bを組にして
+      `CHAR_THUMB_WAIT`へ移る
+  - `t1 >= timeout-ms`（緩慢なPrefixシフト）または`t2 >= timeout-ms`のとき:
+    再配分せず文字cと親指aをシフト出力して親指aを消費済みとし、親指bで新しい
+    `THUMB_HELD`を開始する
+- **`thumb-shift-mode = "continuous"`**: 文字cが通常文字なら押下時点で親指aにより
+  即時出力済みであるため再配分しない。combo candidateとして`THUMB_CHAR_WAIT`に
+  保留中だった場合は、親指bの到着で文字cを親指aのシフト面で確定（親指aを`used`化）
+  し、親指bを新しい論理active親指として`THUMB_HELD`へ移る。
 
-> **NICOLAとの差分:** NICOLA 5.4.2は、この並びも押下時刻の近い親指へ適切に
-> 振り分けることを求める。ChordisはPrefix入力の低遅延を優先し、この再配分を
-> 意図的に実装しない。
+> **NICOLAとの差分:** `"oneshot"`はNICOLA 5.4.2の3キー再配分を実装する。
+> `"continuous"`は連続シフトの低遅延を優先して再配分を行わない。
 
 ### 5.7 複数親指の重なり
 
-Chordisは物理的に押されているすべての親指をposition別に保持する。一方、新しい
-入力に使う論理active親指は常に1つとする。
+Chordisは物理的に押されているすべての親指をposition別に保持し、`used`（文字シフト
+または単独tapに使用済みか）および`oneshot`における`consumed`（1回限りのシフト権を
+消費済みか）を**物理親指スロット単位**で管理する。複数シフトは合成しない。
 
-- active親指が押されている間に別の親指を押しても、active親指は変えない
-- non-active親指を離しても、論理状態を変えない
-- active親指を離したとき別の親指が残っていれば、最も新しく押されたheld親指を
-  activeへ昇格する
-- 既にbuffer済みの入力は、開始時に固定したシフト面を使う
-- 新しく押される文字は、昇格後のactive親指を使う
-- 1つの親指episodeで文字が一度でも出力されたら、最後の親指releaseでもtapを
-  出力しない
-- 複数シフトを合成しない
+#### 共通規則
 
-> **NICOLAとの差分:** NICOLAは左右親指の競合を適切に振り分けることを要求する。
-> Chordisは複数物理親指を追跡するが、論理シフトは単一active方式である。
+- `CHAR_THUMB_WAIT`（文字a＋親指s保留中）に別の親指bが押された場合、文字aを親指sの
+  シフト面で確定（親指sを`used`／`oneshot`では`consumed`化）し、親指bで新しい
+  `THUMB_HELD`を開始する
+- `THUMB_HELD`で未使用の親指aが押されている間に別の親指bが押された場合、**親指aの
+  単独tapを即座に出力して親指aを`used`（`oneshot`では`consumed`）化**し、親指bを
+  新しい論理active親指（`used = false`）とする。これにより「親指Space→別親指シフト文字」
+  および「左右親指のSpace連打」のロールオーバーで出力順序と回数が保たれる
+- `used == true`の親指が後から物理的に離されてもtapは出力しない
+
+#### `"oneshot"`固有規則
+
+- 消費済み（`consumed == true`）の親指は、物理的に押されたままでも論理的に無効で
+  あり、`THUMB_HELD`へ復帰しない。別親指の開始・継続や後続文字の単独打鍵を妨げない
+- 消費済み親指が物理的に離されても論理状態を変えず、tapも出力しない
+
+#### `"continuous"`固有規則
+
+- `used == true`のactive親指aが押されている間に別の親指bが押された場合、即座に
+  論理active親指を親指b（`used = false`）へ切り替える（後押し親指優先）。親指aの
+  tapは出力しない
+- この状態で親指bを文字を打たずに離せば親指bの単独tapを出力し、残っている親指a
+  （`used = true`を保持）が論理active親指へ復帰して連続シフトを継続できる
+- 文字を打ってから親指aを先に離しても、親指bは自身の`used`状態を維持する
+- non-active親指が`used == false`のまま離された場合は、その親指の単独tapを出力する
+
+> **NICOLAとの差分:** `"oneshot"`はNICOLAの親指1回使い切りと複数親指遷移（S3/S4/S5
+> での新親指到着）に準拠する。`"continuous"`は連続シフトを保ちつつ、後押し親指優先と
+> 親指単位の`used`管理により左右親指ロールオーバー時のシフト化けとtap消失を防ぐ。
 
 ### 5.8 文字コンボの解決
 
@@ -692,10 +762,9 @@ DTSのboolean仕様上、実効`hold-trigger-on-release`は
 
 ### 5.10 親指単独打鍵
 
-親指episodeの最後の物理親指がreleaseされた時点で、そのepisode中に文字が一度も
-使われていなければ、active親指に保存されたtap bindingをinvokeする。
-
-別の親指が残っている途中releaseではtapを出力しない。
+親指が文字シフトに使われず（`used == false`）に押して離された場合、または5.7の
+複数親指重なり・5.4/5.6の逐次・再配分判定により単独打鍵と確定した場合、その物理
+親指に保存されたtap bindingをinvokeする。
 
 親指tap bindingは`&kp SPACE`に限定しない。任意の1-parameter behaviorを設定できる。
 
@@ -757,10 +826,13 @@ NICOLA固定配列だけでなく複数の日本語配列を同じエンジン�
 時間窓だけでは3キー入力が厳しく、窓を広げると単打遅延が増えるため、combo
 candidateに限って物理hold/releaseを意思表示として採用した。
 
-### 2.3 親指先行の低遅延
+### 2.3 親指シフト方式の二モード化（`oneshot` / `continuous`）
 
-親指をmodifierのように押し続ける入力では、文字到着時に即時出力する方が自然で
-ある。このため、後から別親指が来ても既出力文字を再配分しない。
+NICOLA本来の同時打鍵（1文字使い切り・S5保留・親指→文字→親指の再配分・左右親指の
+独立処理）と、薙刀式などのセンターシフト／SandS（親指押しっぱなしによる連続シフト
+と低遅延出力）は前提とする入力モデルが異なるため、`thumb-shift-mode`で明示的に
+切り替えられるようにした。NICOLAプリセットは`"oneshot"`、薙刀式プリセットは
+`"continuous"`を既定とする。
 
 ### 2.4 release後Postfixの拡張
 
@@ -880,17 +952,21 @@ ChordisはNICOLA参考実装の同時打鍵markerを送らない。かなまた�
 | `CHAR_WAIT` | 親指ON、判定窓外 | 保留文字を単独commitし、新しい親指episodeを開始 | `THUMB_HELD` |
 | `CHAR_WAIT` | 文字ON | combo／chainを探索。なければ先行plainをcommit | `CHAR_WAIT` |
 | `CHAR_WAIT` | timeout | 通常文字を単独commit。held candidate／HTは待機継続 | `IDLE`、`CHAR_WAIT`または`THUMB_HELD` |
-| `CHAR_THUMB_WAIT` | 2つ目の文字ON | shifted comboを優先し、なければ`d1`/`d2`で配分 | `CHAR_WAIT`または`THUMB_HELD` |
+| `CHAR_THUMB_WAIT` | 2つ目の文字ON | shifted comboを優先し、なければ`d1`/`d2`で配分 | `CHAR_WAIT`、`THUMB_CHAR_WAIT`、`THUMB_HELD`または`IDLE` |
+| `CHAR_THUMB_WAIT` | 別親指ON | 保留文字を固定シフト面で確定し、新親指を開始 | `THUMB_HELD` |
 | `CHAR_THUMB_WAIT` | 対象文字OFF | `t1`/`t2`で逐次打鍵を判定 | `CHAR_THUMB_WAIT`または`THUMB_HELD` |
-| `CHAR_THUMB_WAIT` | active親指OFF | 固定済みシフト面で文字をcommit | `IDLE`、`CHAR_WAIT`または`THUMB_HELD` |
-| `CHAR_THUMB_WAIT` | timeout | 固定済みシフト面で文字をcommit | `THUMB_HELD` |
-| `THUMB_HELD` | 通常文字ON | activeシフト面を即時出力 | `THUMB_HELD` |
+| `CHAR_THUMB_WAIT` | 対象親指OFF | 固定済みシフト面で文字をcommit（`oneshot`は親指を消費済み化） | `IDLE`、`CHAR_WAIT`または`THUMB_HELD` |
+| `CHAR_THUMB_WAIT` | timeout | 固定済みシフト面で文字をcommit（`oneshot`は親指を消費済み化） | `IDLE`、`CHAR_WAIT`または`THUMB_HELD` |
+| `THUMB_HELD` | 通常文字ON | `continuous`は即時出力、`oneshot`は`THUMB_CHAR_WAIT`へ保留 | `THUMB_HELD`または`THUMB_CHAR_WAIT` |
 | `THUMB_HELD` | combo candidate ON | activeシフトを固定してcombo相手待ち | `THUMB_CHAR_WAIT` |
-| `THUMB_HELD` | 最後の親指OFF | 未使用ならtap bindingを出力 | `IDLE`または`CHAR_WAIT` |
+| `THUMB_HELD` | 別親指ON | active親指が未使用ならtap出力して使用済み化し、新親指をactiveへ | `THUMB_HELD` |
+| `THUMB_HELD` | 親指OFF | その親指が未使用ならtap出力。残存する有効親指があれば昇格 | `IDLE`、`CHAR_WAIT`または`THUMB_HELD` |
 | `THUMB_HELD` | watchdog | held親指情報を失効 | `IDLE` |
-| `THUMB_CHAR_WAIT` | 2つ目の文字ON | shifted combo、なければ両文字のシフト面を出力 | `THUMB_HELD` |
-| `THUMB_CHAR_WAIT` | 対象文字OFF | 固定済みシフト面で文字をcommit | `THUMB_HELD` |
-| `THUMB_CHAR_WAIT` | active親指OFF | 固定済みシフト面で文字をcommit | `IDLE`、`CHAR_WAIT`または`THUMB_HELD` |
+| `THUMB_CHAR_WAIT` | 2つ目の文字ON | shifted combo優先。不成立時は`continuous`で両文字シフト出力、`oneshot`で先行シフト確定＋親指消費＋2文字目を`CHAR_WAIT` | `THUMB_HELD`、`CHAR_WAIT`または`IDLE` |
+| `THUMB_CHAR_WAIT` | 別親指ON | `oneshot`は5.6の処理B（`t1`/`t2`比較）、`continuous`は保留文字を確定し新親指をactiveへ | `CHAR_THUMB_WAIT`または`THUMB_HELD` |
+| `THUMB_CHAR_WAIT` | 対象文字OFF | 固定済みシフト面で文字をcommit（`oneshot`は親指を消費済み化） | `IDLE`、`CHAR_WAIT`または`THUMB_HELD` |
+| `THUMB_CHAR_WAIT` | 対象親指OFF | `oneshot`かつ`t1 < timeout-ms`時は5.4対称逐次判定。同時ならシフト確定 | `IDLE`、`CHAR_WAIT`または`THUMB_HELD` |
+| `THUMB_CHAR_WAIT` | timeout | 固定済みシフト面で文字をcommit（`oneshot`は親指を消費済み化） | `IDLE`、`CHAR_WAIT`または`THUMB_HELD` |
 
 buffer済みinteractionをreleaseで解決するときは、そのinteractionへ参加している
 positionのtrackerだけを対象とする。並存するhold-tap sidecarなど、無関係なtracker
@@ -901,9 +977,9 @@ positionのtrackerだけを対象とする。並存するhold-tap sidecarなど�
 固定する。2つ目の文字ON、対象文字OFF、active親指OFF、timeoutおよびflushの
 いずれで解決する場合も、同じpositionのtrackerを使用する。
 
-未確定文字がなくなった時点で物理親指が引き続きheldなら、論理状態は`IDLE`では
-なく`THUMB_HELD`とする。以後の通常文字は即時シフトし、combo candidateは
-`THUMB_CHAR_WAIT`へ入る。
+未確定文字がなくなった時点で有効な物理親指（`continuous`ではheld、`oneshot`では
+未消費かつheld）が残っていれば、論理状態は`IDLE`ではなく`THUMB_HELD`とする。
+`oneshot`で消費済みの親指だけが物理的に残っている場合は`IDLE`とする。
 
 ## 6. タイマーと設定値
 
@@ -1245,8 +1321,9 @@ mode OFFまたは外部binding境界のflushは、次を行う。
 | 通常文字OFF | 単独打鍵を確定 | 判定窓内の後追い親指を受理 |
 | 文字コンボ | なし | 2キー、直接3キー、3キーchainをサポート |
 | combo candidate | なし | releaseまたは有限のcombo timeoutで確定 |
-| 親指→文字→親指 | 時刻で再配分 | 最初のactive親指で即時確定 |
-| 複数親指 | 適切に振り分け | 単一active＋held set＋昇格 |
+| 親指先行 | S5保留・1文字使い切り | `oneshot`はNICOLA準拠、`continuous`は即時出力＋連続シフト |
+| 親指→文字→親指 | 時刻で再配分（処理B） | `oneshot`は再配分を実装、`continuous`は再配分しない |
+| 複数親指 | 適切に振り分け | 物理親指単位の`used`/`consumed`管理（`oneshot`はNICOLA準拠、`continuous`は後押し優先） |
 | 親指単独 | 組合せを限定 | 任意tap binding |
 | hold-tap | 規定なし | 文字behavior自身の任意hold機能としてtrackerへ統合 |
 | 出力 | 配列文字／参考marker | ローマ字HIDまたはraw keycode |

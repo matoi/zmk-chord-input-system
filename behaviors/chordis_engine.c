@@ -9,12 +9,13 @@
  *   IDLE             — waiting for input
  *   CHAR_WAIT        — char key buffered, waiting for thumb (timeout → unshifted)
  *   CHAR_THUMB_WAIT  — char+thumb buffered, waiting for 2nd char or release
- *                       (spec 5.4.2 partitioning / 5.5.2 sequential detection)
- *   THUMB_HELD       — thumb held as shift modifier
+ *                       (spec 5.3 partitioning / 5.4 sequential detection)
+ *   THUMB_HELD       — thumb held, shift mode active
+ *   THUMB_CHAR_WAIT  — thumb+char buffered (oneshot S5 or combo candidate)
  *
- * Thumb key acts like a modifier: press → THUMB_HELD, release → IDLE.
- * Thumb tap (Space) is output only when thumb is released without any
- * character key having been pressed during the hold.
+ * Thumb shift modes (cdis_config thumb-shift-mode):
+ *   continuous — SandS-style modifier hold; per-thumb tap tracking, last-pressed active.
+ *   oneshot    — NICOLA-conformant 1-char consumption, S5 buffering, Process B/D.
  */
 
 #include <errno.h>
@@ -65,6 +66,7 @@ static struct chordis_timing_config timing = {
     .combo_sequential_min_overlap_ms = 20,
     .sequential_ratio_threshold = 2,
     .sequential_min_overlap_ms = 20,
+    .thumb_shift_mode = CHORDIS_THUMB_SHIFT_CONTINUOUS,
     .thumb_watchdog_ms = 5000,
     .default_ht_flavor = CHORDIS_HT_FLAVOR_BALANCED,
     .default_hold_trigger_on_release = false,
@@ -651,6 +653,8 @@ static struct {
         uint32_t position;
         enum chordis_thumb_side side;
         bool     held;
+        bool     used;
+        bool     consumed;
     } thumb_slots[CHORDIS_MAX_TRACKERS];
     struct {
         int64_t  pressed_ts;
@@ -661,24 +665,28 @@ static struct {
     struct deferred_release_event deferred_releases[CHORDIS_MAX_TRACKERS * 2];
 
     int64_t  thumb_timestamp;
+    int64_t  buffered_thumb_ts;
     int64_t  timeout_deadline;
     int64_t  watchdog_deadline;
     int64_t  combo_deadline;
     struct zmk_behavior_binding_event thumb_press_event;
+    struct zmk_behavior_binding_event buffered_thumb_press_event;
 
     /* 4-byte aligned fields. */
     struct k_work_delayable timeout_work;
     struct k_work_delayable watchdog_work;
     struct zmk_behavior_binding thumb_tap_binding;
+    struct zmk_behavior_binding buffered_thumb_tap_binding;
     enum chordis_state_id state;
     enum chordis_thumb_side active_thumb;
     enum chordis_thumb_side buffered_thumb_side;
     uint32_t thumb_position;
+    uint32_t buffered_thumb_position;
     uint32_t combo_pending_mask;
     uint32_t buffered_char_position;
 
     /* 1-byte fields grouped at tail. */
-    bool     thumb_used;          /* true if any char key fired during THUMB_HELD */
+    bool     thumb_used;          /* mirrors active thumb slot's used state */
     bool     combo_pending;
     bool     has_buffered_char;
     bool     timer_initialized;
@@ -687,9 +695,13 @@ static struct {
 
 /* ── Physical thumb-slot helpers ──────────────────────────────
  * Aggregate tracking for overlapping thumb/shift keys. active_thumb is the
- * logical shift source for NEW input; the slot array tracks every thumb
- * that is physically down so release/promotion/watchdog can see them all.
+ * logical shift source for NEW input; each slot tracks its own used/consumed
+ * lifecycle so overlapping thumbs keep independent shift and tap state.
  */
+
+static bool is_oneshot_thumb_mode(void) {
+    return timing.thumb_shift_mode == CHORDIS_THUMB_SHIFT_ONESHOT;
+}
 
 static bool thumb_mark_pressed(enum chordis_thumb_side side,
                                const struct zmk_behavior_binding *tap,
@@ -707,6 +719,8 @@ static bool thumb_mark_pressed(enum chordis_thumb_side side,
         return false;
     }
     sm.thumb_slots[free_slot].held        = true;
+    sm.thumb_slots[free_slot].used        = false;
+    sm.thumb_slots[free_slot].consumed    = false;
     sm.thumb_slots[free_slot].side        = side;
     sm.thumb_slots[free_slot].pressed_ts  = event.timestamp;
     sm.thumb_slots[free_slot].tap_binding = *tap;
@@ -715,30 +729,44 @@ static bool thumb_mark_pressed(enum chordis_thumb_side side,
     return true;
 }
 
+static int thumb_find_slot_by_position(uint32_t position) {
+    if (position == CHORDIS_NO_POSITION) {
+        return -1;
+    }
+    for (int i = 0; i < CHORDIS_MAX_TRACKERS; i++) {
+        if (sm.thumb_slots[i].held && sm.thumb_slots[i].position == position) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static void thumb_mark_slot_used(uint32_t position, bool consume) {
+    int slot = thumb_find_slot_by_position(position);
+    if (slot >= 0) {
+        sm.thumb_slots[slot].used = true;
+        if (consume || is_oneshot_thumb_mode()) {
+            sm.thumb_slots[slot].consumed = true;
+        }
+    }
+    if (sm.thumb_position == position && position != CHORDIS_NO_POSITION) {
+        sm.thumb_used = true;
+    }
+}
+
 static void thumb_mark_released(uint32_t position) {
     for (int i = 0; i < CHORDIS_MAX_TRACKERS; i++) {
         if (sm.thumb_slots[i].held && sm.thumb_slots[i].position == position) {
             sm.thumb_slots[i].held = false;
+            sm.thumb_slots[i].used = false;
+            sm.thumb_slots[i].consumed = false;
             return;
         }
     }
 }
 
-static bool thumb_any_held(void) {
-    for (int i = 0; i < CHORDIS_MAX_TRACKERS; i++) {
-        if (sm.thumb_slots[i].held) return true;
-    }
-    return false;
-}
-
 static bool thumb_position_held(uint32_t position) {
-    for (int i = 0; i < CHORDIS_MAX_TRACKERS; i++) {
-        if (sm.thumb_slots[i].held &&
-            sm.thumb_slots[i].position == position) {
-            return true;
-        }
-    }
-    return false;
+    return thumb_find_slot_by_position(position) >= 0;
 }
 
 static bool char_mark_pressed(uint32_t position, int64_t ts, bool ht_configured) {
@@ -793,16 +821,22 @@ static void char_clear_all_physical(void) {
 static void thumb_clear_all_physical(void) {
     for (int i = 0; i < CHORDIS_MAX_TRACKERS; i++) {
         sm.thumb_slots[i].held = false;
+        sm.thumb_slots[i].used = false;
+        sm.thumb_slots[i].consumed = false;
     }
 }
 
-/* Returns the slot index of the newest held thumb, or -1. */
-static int thumb_newest_held(void) {
+/* Returns the slot index of the newest eligible held thumb, or -1.
+ * In oneshot mode, consumed thumbs are ignored logically even while
+ * physically held. */
+static int thumb_newest_eligible(void) {
     bool found = false;
     int64_t newest_ts = 0;
     int newest = -1;
+    bool oneshot = is_oneshot_thumb_mode();
     for (int i = 0; i < CHORDIS_MAX_TRACKERS; i++) {
         if (!sm.thumb_slots[i].held) continue;
+        if (oneshot && sm.thumb_slots[i].consumed) continue;
         if (!found || sm.thumb_slots[i].pressed_ts > newest_ts ||
             (sm.thumb_slots[i].pressed_ts == newest_ts &&
              sm.thumb_slots[i].position > sm.thumb_slots[newest].position)) {
@@ -814,9 +848,12 @@ static int thumb_newest_held(void) {
     return newest;
 }
 
+static bool thumb_any_eligible(void) {
+    return thumb_newest_eligible() >= 0;
+}
+
 /* Copy physical slot state into the logical sm.active_thumb / tap_binding /
- * position fields. Used for release-time promotion so the tap binding and
- * position match the thumb currently driving shift. */
+ * position / used fields so active state mirrors the driving thumb slot. */
 static void thumb_promote_active(int slot) {
     if (slot < 0 || slot >= CHORDIS_MAX_TRACKERS || !sm.thumb_slots[slot].held) return;
     sm.active_thumb       = sm.thumb_slots[slot].side;
@@ -824,6 +861,7 @@ static void thumb_promote_active(int slot) {
     sm.thumb_tap_binding  = sm.thumb_slots[slot].tap_binding;
     sm.thumb_press_event  = sm.thumb_slots[slot].press_event;
     sm.thumb_position     = sm.thumb_slots[slot].position;
+    sm.thumb_used         = sm.thumb_slots[slot].used;
 }
 
 /* ── Hold-tap event capture queue (ZMK separator-array pattern) ─ */
@@ -1401,15 +1439,25 @@ static struct key_tracker *tracker_newest_for_postfix(int64_t thumb_timestamp) {
     return newest;
 }
 
-static void buffered_interaction_set(struct key_tracker *tracker,
-                                     enum chordis_thumb_side side) {
+static void buffered_interaction_set(
+    struct key_tracker *tracker,
+    uint32_t thumb_position,
+    enum chordis_thumb_side side,
+    int64_t thumb_ts,
+    const struct zmk_behavior_binding *tap_binding,
+    struct zmk_behavior_binding_event press_event) {
+    sm.buffered_thumb_position = thumb_position;
     sm.buffered_thumb_side = side;
+    sm.buffered_thumb_ts = thumb_ts;
+    sm.buffered_thumb_tap_binding = *tap_binding;
+    sm.buffered_thumb_press_event = press_event;
     sm.buffered_char_position = tracker->position;
     sm.has_buffered_char = true;
 }
 
 static void buffered_interaction_clear(void) {
     sm.has_buffered_char = false;
+    sm.buffered_thumb_position = CHORDIS_NO_POSITION;
 }
 
 static struct key_tracker *buffered_interaction_tracker(void) {
@@ -2292,10 +2340,14 @@ static void output_combo_result(uint32_t result, uint32_t position,
 static void output_shifted_kana(const uint32_t kana[CHORDIS_KANA_SLOTS],
                                 enum chordis_thumb_side side,
                                 int64_t timestamp);
-static void output_thumb_tap(int64_t timestamp);
+static void output_thumb_tap_for(const struct zmk_behavior_binding *tap,
+                                 struct zmk_behavior_binding_event press_ev,
+                                 uint32_t position, int64_t pressed_ts,
+                                 int64_t timestamp);
+static void output_thumb_tap_slot(int slot, int64_t timestamp);
 static int chordis_engine_flush_locked(int64_t timestamp);
 static void start_char_timeout(void);
-static void start_simultaneous_timeout(void);
+static void start_deadline_timeout(int64_t deadline);
 static void cancel_timeout(void);
 static void timeout_handler_locked(struct k_work *work);
 static void timeout_handler(struct k_work *work) {
@@ -2597,6 +2649,11 @@ static void chordis_engine_init_locked(void) {
         DT_PROP(DT_INST(0, zmk_chord_input_config), sequential_ratio_threshold);
     timing.sequential_min_overlap_ms =
         DT_PROP(DT_INST(0, zmk_chord_input_config), sequential_min_overlap_ms);
+    timing.thumb_shift_mode = COND_CODE_1(
+        DT_NODE_HAS_PROP(DT_INST(0, zmk_chord_input_config), thumb_shift_mode),
+        ((enum chordis_thumb_shift_mode)DT_ENUM_IDX(
+            DT_INST(0, zmk_chord_input_config), thumb_shift_mode)),
+        (CHORDIS_THUMB_SHIFT_CONTINUOUS));
     timing.thumb_watchdog_ms =
         DT_PROP(DT_INST(0, zmk_chord_input_config), thumb_watchdog_ms);
     timing.default_ht_flavor = COND_CODE_1(
@@ -2630,6 +2687,7 @@ static void chordis_engine_init_locked(void) {
     k_work_init_delayable(&sm.watchdog_work, watchdog_handler);
     sm.state = CHORDIS_IDLE;
     sm.thumb_position = CHORDIS_NO_POSITION;
+    sm.buffered_thumb_position = CHORDIS_NO_POSITION;
     sm.timer_initialized = true;
 
     LOG_DBG("chordis engine init: timeout=%d combo_timeout=%d ratio=%d "
@@ -3394,14 +3452,54 @@ static struct key_tracker *tracker_alloc_for_key_or_recover(
     return NULL;
 }
 
-static void handle_char_with_held_thumb_side(
+static void thumb_activate_slot(int slot) {
+    if (slot < 0 || slot >= CHORDIS_MAX_TRACKERS || !sm.thumb_slots[slot].held) {
+        sm.thumb_position = CHORDIS_NO_POSITION;
+        sm.thumb_used = false;
+        sm.state = CHORDIS_IDLE;
+        return;
+    }
+    thumb_promote_active(slot);
+    sm.state = CHORDIS_THUMB_HELD;
+    start_watchdog();
+}
+
+static void thumb_finish_shifted_interaction_locked(uint32_t thumb_pos) {
+    thumb_mark_slot_used(thumb_pos, is_oneshot_thumb_mode());
+    buffered_interaction_clear();
+
+    int eligible = thumb_newest_eligible();
+    if (eligible >= 0) {
+        thumb_activate_slot(eligible);
+    } else {
+        cancel_watchdog();
+        sm.thumb_position = CHORDIS_NO_POSITION;
+        sm.thumb_used = false;
+        if (tracker_count_active_chars() > 0) {
+            sm.state = CHORDIS_CHAR_WAIT;
+            start_char_timeout();
+        } else {
+            sm.state = CHORDIS_IDLE;
+        }
+    }
+}
+
+static void handle_char_with_prefix_thumb(
     const uint32_t kana[CHORDIS_KANA_SLOTS],
     struct zmk_behavior_binding_event event,
-    enum chordis_thumb_side side) {
+    uint32_t thumb_pos,
+    enum chordis_thumb_side side,
+    int64_t thumb_ts,
+    const struct zmk_behavior_binding *tap_binding,
+    struct zmk_behavior_binding_event thumb_press_ev) {
     /* Character pressed during prefix thumb hold is always a tap (never HT). */
     record_last_tapped_pos_locked(event.position, event.timestamp);
-    if (combo_count > 0 && is_shifted_combo_candidate(kana, side)) {
-        LOG_DBG("THUMB_HELD: buffering combo candidate");
+    bool is_combo_cand =
+        combo_count > 0 && is_shifted_combo_candidate(kana, side);
+
+    if (is_combo_cand || is_oneshot_thumb_mode()) {
+        LOG_DBG("THUMB_HELD: buffering prefix char (combo=%d oneshot=%d)",
+                is_combo_cand ? 1 : 0, is_oneshot_thumb_mode() ? 1 : 0);
         /* A character pressed during prefix thumb hold is committed to its
          * shifted-tap role and must never arm hold-tap (which would otherwise
          * promote to TRK_HOLD while buffered in THUMB_CHAR_WAIT and leak a
@@ -3412,19 +3510,30 @@ static void handle_char_with_held_thumb_side(
         if (buffered == NULL) {
             return;
         }
-        buffered->combo_eligible = true;
-        buffered->combo_deadline =
-            event.timestamp + (int64_t)timing.combo_timeout_ms;
-        sm.thumb_used = true;
+        if (is_combo_cand) {
+            buffered->combo_eligible = true;
+            buffered->combo_deadline =
+                event.timestamp + (int64_t)timing.combo_timeout_ms;
+        } else {
+            buffered->combo_eligible = false;
+        }
+        if (!is_oneshot_thumb_mode()) {
+            thumb_mark_slot_used(thumb_pos, false);
+        }
         cancel_watchdog();
-        buffered_interaction_set(buffered, side);
-        start_char_timeout();
+        buffered_interaction_set(buffered, thumb_pos, side, thumb_ts,
+                                 tap_binding, thumb_press_ev);
+        int64_t deadline = is_combo_cand
+                               ? buffered->combo_deadline
+                               : (buffered->pressed_ts +
+                                  (int64_t)timing.timeout_ms);
+        start_deadline_timeout(deadline);
         sm.state = CHORDIS_THUMB_CHAR_WAIT;
         return;
     }
 
     output_shifted_kana(kana, side, event.timestamp);
-    sm.thumb_used = true;
+    thumb_mark_slot_used(thumb_pos, false);
     sm.state = CHORDIS_THUMB_HELD;
     start_watchdog();
 }
@@ -3432,7 +3541,9 @@ static void handle_char_with_held_thumb_side(
 static void handle_char_with_held_thumb(
     const uint32_t kana[CHORDIS_KANA_SLOTS],
     struct zmk_behavior_binding_event event) {
-    handle_char_with_held_thumb_side(kana, event, sm.active_thumb);
+    handle_char_with_prefix_thumb(kana, event, sm.thumb_position,
+                                  sm.active_thumb, sm.thumb_timestamp,
+                                  &sm.thumb_tap_binding, sm.thumb_press_event);
 }
 
 static void chordis_on_char_pressed_locked(const uint32_t kana[CHORDIS_KANA_SLOTS],
@@ -3478,15 +3589,13 @@ static void chordis_on_char_pressed_locked(const uint32_t kana[CHORDIS_KANA_SLOT
 
     switch (sm.state) {
 
-    case CHORDIS_IDLE:
-        if (thumb_any_held()) {
-            /* A physical thumb can coexist with logical IDLE after another
-             * interaction resets the state. Recompute active_thumb from the
-             * currently-held set using the same newest-held promotion rule. */
-            int newest = thumb_newest_held();
-            if (newest >= 0) {
-                thumb_promote_active(newest);
-            }
+    case CHORDIS_IDLE: {
+        int eligible = thumb_newest_eligible();
+        if (eligible >= 0) {
+            /* A physical eligible thumb can coexist with logical IDLE after
+             * another interaction resets the state. Recompute active_thumb
+             * from the currently-eligible set. */
+            thumb_promote_active(eligible);
             LOG_DBG("re-entering THUMB_HELD (thumb still held, side=%d)",
                     sm.active_thumb);
             sm.state = CHORDIS_THUMB_HELD;
@@ -3501,6 +3610,7 @@ static void chordis_on_char_pressed_locked(const uint32_t kana[CHORDIS_KANA_SLOT
             sm.state = CHORDIS_CHAR_WAIT;
         }
         break;
+    }
 
     case CHORDIS_CHAR_WAIT: {
         cancel_timeout();
@@ -3568,10 +3678,12 @@ static void chordis_on_char_pressed_locked(const uint32_t kana[CHORDIS_KANA_SLOT
                 tracker_free(t2);
                 combo_pending_clear();
                 if (tracker_count_active_chars() == 0) {
-                    if (thumb_any_held()) {
-                        sm.state = CHORDIS_THUMB_HELD;
-                        start_watchdog();
+                    int eligible = thumb_newest_eligible();
+                    if (eligible >= 0) {
+                        thumb_activate_slot(eligible);
                     } else {
+                        sm.thumb_position = CHORDIS_NO_POSITION;
+                        sm.thumb_used = false;
                         sm.state = CHORDIS_IDLE;
                     }
                 } else {
@@ -3731,23 +3843,22 @@ static void chordis_on_char_pressed_locked(const uint32_t kana[CHORDIS_KANA_SLOT
             output_combo_result(combo_result, t1->position,
                                 t1->pressed_ts, event.timestamp);
             tracker_free(t1);
-            sm.thumb_used = true;
-            buffered_interaction_clear();
-            sm.state = CHORDIS_THUMB_HELD;
-            start_watchdog();
+            thumb_finish_shifted_interaction_locked(sm.buffered_thumb_position);
         } else {
-            int64_t d1 = sm.thumb_timestamp - t1->pressed_ts;
-            int64_t d2 = event.timestamp - sm.thumb_timestamp;
+            int64_t d1 = sm.buffered_thumb_ts - t1->pressed_ts;
+            int64_t d2 = event.timestamp - sm.buffered_thumb_ts;
 
-            LOG_DBG("5.4.2 partition: d1=%lld d2=%lld", d1, d2);
+            LOG_DBG("5.3 partition: d1=%lld d2=%lld", d1, d2);
 
             if (d1 <= d2) {
                 /* char1 + thumb = shifted, char2 → new CHAR_WAIT.
-                 * Buffered interaction resolves here — clear the captured
-                 * side so the next interaction uses active_thumb afresh. */
+                 * Buffered interaction resolves here — mark the thumb used
+                 * (and consumed in oneshot mode) so the next interaction
+                 * resolves cleanly. */
                 output_shifted_kana(t1->kana, bside, t1->pressed_ts);
                 tracker_free(t1);
-                sm.thumb_used = true;
+                thumb_mark_slot_used(sm.buffered_thumb_position,
+                                     is_oneshot_thumb_mode());
                 if (tracker_alloc_for_key_or_recover(
                         kana, event, hold, blocked_by_prior_plain) == NULL) {
                     return;
@@ -3757,12 +3868,18 @@ static void chordis_on_char_pressed_locked(const uint32_t kana[CHORDIS_KANA_SLOT
                 sm.state = CHORDIS_CHAR_WAIT;
             } else {
                 /* char1 = unshifted, char2 + thumb = shifted (spec 5.3 / 5.5).
-                 * Follow prefix-thumb rules so combo candidates enter
-                 * THUMB_CHAR_WAIT while ordinary characters emit immediately. */
+                 * Follow prefix-thumb rules so oneshot and combo candidates
+                 * enter THUMB_CHAR_WAIT while continuous ordinary characters
+                 * emit immediately. */
+                uint32_t bpos = sm.buffered_thumb_position;
+                int64_t bts = sm.buffered_thumb_ts;
+                struct zmk_behavior_binding btap = sm.buffered_thumb_tap_binding;
+                struct zmk_behavior_binding_event bev = sm.buffered_thumb_press_event;
                 output_kana(t1->kana[0], t1->pressed_ts);
                 tracker_free(t1);
                 buffered_interaction_clear();
-                handle_char_with_held_thumb_side(kana, event, bside);
+                handle_char_with_prefix_thumb(kana, event, bpos, bside, bts,
+                                              &btap, bev);
             }
         }
         break;
@@ -3774,11 +3891,12 @@ static void chordis_on_char_pressed_locked(const uint32_t kana[CHORDIS_KANA_SLOT
     }
 
     case CHORDIS_THUMB_CHAR_WAIT: {
-        /* 2nd char while thumb+char buffered — check for combo.
+        /* 2nd char while thumb+char buffered — check for shifted combo first.
          * Frozen shift source from the buffered interaction. */
         cancel_timeout();
         struct key_tracker *t1 = buffered_interaction_tracker();
         enum chordis_thumb_side bside = sm.buffered_thumb_side;
+        uint32_t bpos = sm.buffered_thumb_position;
         if (t1 == NULL) {
             LOG_ERR("invalid THUMB_CHAR_WAIT tracker state; recovering");
             chordis_engine_flush_locked(event.timestamp);
@@ -3786,7 +3904,8 @@ static void chordis_on_char_pressed_locked(const uint32_t kana[CHORDIS_KANA_SLOT
             return;
         }
         uint32_t combo_result = KANA_NONE;
-        if (combo_gap_within_limit(t1->pressed_ts, event.timestamp)) {
+        if (combo_count > 0 &&
+            combo_gap_within_limit(t1->pressed_ts, event.timestamp)) {
             combo_result = lookup_shifted_combo(t1->kana, kana, bside);
         }
 
@@ -3794,19 +3913,29 @@ static void chordis_on_char_pressed_locked(const uint32_t kana[CHORDIS_KANA_SLOT
             LOG_DBG("shifted combo: → %d", combo_result);
             output_combo_result(combo_result, t1->position,
                                 t1->pressed_ts, event.timestamp);
+            tracker_free(t1);
+            thumb_finish_shifted_interaction_locked(bpos);
+        } else if (is_oneshot_thumb_mode()) {
+            /* NICOLA S5 + M2 ON: commit M1+O1 shifted, consume O1, and enter
+             * CHAR_WAIT (S2) with M2 (preserving M2's hold-tap config). */
+            output_shifted_kana(t1->kana, bside, t1->pressed_ts);
+            tracker_free(t1);
+            thumb_mark_slot_used(bpos, true);
+            buffered_interaction_clear();
+            if (tracker_alloc_for_key_or_recover(
+                    kana, event, hold, blocked_by_prior_plain) == NULL) {
+                return;
+            }
+            start_char_timeout();
+            sm.state = CHORDIS_CHAR_WAIT;
         } else {
-            /* No combo — output buffered shifted, then new shifted.
-             * The new char is emitted with the buffered side to preserve
-             * the existing semantic (it belonged to the same thumb-active
-             * episode). Any subsequent char in THUMB_HELD will use the
-             * current active_thumb. */
+            /* continuous mode: no combo — output buffered shifted, then new
+             * char shifted with the same side, and stay in THUMB_HELD. */
             output_shifted_kana(t1->kana, bside, t1->pressed_ts);
             output_shifted_kana(kana, bside, event.timestamp);
+            tracker_free(t1);
+            thumb_finish_shifted_interaction_locked(bpos);
         }
-        tracker_free(t1);
-        buffered_interaction_clear();
-        sm.state = CHORDIS_THUMB_HELD;
-        start_watchdog();
         break;
     }
     }
@@ -3881,10 +4010,12 @@ static void chordis_on_char_released_locked(struct zmk_behavior_binding_event ev
                 return;
             }
             tracker_free(th);
-            if (tracker_count_active_chars() == 0 && !thumb_any_held()) {
+            if (tracker_count_active_chars() == 0 && !thumb_any_eligible()) {
                 cancel_timeout();
                 cancel_watchdog();
                 combo_pending_clear();
+                sm.thumb_position = CHORDIS_NO_POSITION;
+                sm.thumb_used = false;
                 sm.state = CHORDIS_IDLE;
             }
             /* Deferred auto-off dismissal: if a previous shortcut press armed
@@ -4044,10 +4175,12 @@ static void chordis_on_char_released_locked(struct zmk_behavior_binding_event ev
         tracker_free(t2);
         combo_pending_clear();
         if (tracker_count_active_chars() == 0) {
-            if (thumb_any_held()) {
-                sm.state = CHORDIS_THUMB_HELD;
-                start_watchdog();
+            int eligible = thumb_newest_eligible();
+            if (eligible >= 0) {
+                thumb_activate_slot(eligible);
             } else {
+                sm.thumb_position = CHORDIS_NO_POSITION;
+                sm.thumb_used = false;
                 sm.state = CHORDIS_IDLE;
             }
         } else {
@@ -4097,9 +4230,7 @@ combo_release_done:
             LOG_DBG("char released in THUMB_CHAR_WAIT: commit shifted");
             output_shifted_kana(t->kana, sm.buffered_thumb_side, t->pressed_ts);
             tracker_free(t);
-            buffered_interaction_clear();
-            sm.state = CHORDIS_THUMB_HELD;
-            start_watchdog();
+            thumb_finish_shifted_interaction_locked(sm.buffered_thumb_position);
             return;
         }
     }
@@ -4114,15 +4245,15 @@ combo_release_done:
         return;
     }
 
-    /* Sequential typing detection (spec 5.5.2).
+    /* Sequential typing detection (spec 5.4).
      * t1 = char ON → thumb ON
      * t2 = thumb ON → char OFF (overlap)
      * If t2 is very short or t1 >> t2, the user typed sequentially
      * (char first, then thumb for space), not simultaneously. */
-    int64_t t1 = sm.thumb_timestamp - tch->pressed_ts;
-    int64_t t2 = event.timestamp - sm.thumb_timestamp;
+    int64_t t1 = sm.buffered_thumb_ts - tch->pressed_ts;
+    int64_t t2 = event.timestamp - sm.buffered_thumb_ts;
 
-    LOG_DBG("5.5.2 sequential check: t1=%lld t2=%lld thresh=%d min=%d",
+    LOG_DBG("5.4 sequential check: t1=%lld t2=%lld thresh=%d min=%d",
             t1, t2, timing.sequential_ratio_threshold,
             timing.sequential_min_overlap_ms);
 
@@ -4137,13 +4268,19 @@ combo_release_done:
 
     if (sequential) {
         cancel_timeout();
-        LOG_DBG("5.5.2 sequential: char unshifted, thumb to THUMB_HELD");
+        LOG_DBG("5.4 sequential: char unshifted, thumb to THUMB_HELD");
+        uint32_t bpos = sm.buffered_thumb_position;
         output_kana(tch->kana[0], tch->pressed_ts);
         tracker_free(tch);
         buffered_interaction_clear();
-        sm.thumb_used = false;
-        sm.state = CHORDIS_THUMB_HELD;
-        start_watchdog();
+        int bslot = thumb_find_slot_by_position(bpos);
+        if (bslot >= 0) {
+            sm.thumb_slots[bslot].used = false;
+            sm.thumb_slots[bslot].consumed = false;
+            thumb_activate_slot(bslot);
+        } else {
+            transition_after_char_resolution_locked();
+        }
     }
 }
 
@@ -4186,18 +4323,13 @@ static void chordis_on_thumb_pressed_locked(enum chordis_thumb_side side,
         }
     }
 
+    int new_slot = thumb_find_slot_by_position(event.position);
+
     switch (sm.state) {
 
     case CHORDIS_IDLE:
         /* Thumb down — enter shift mode */
-        sm.active_thumb = side;
-        sm.thumb_timestamp = event.timestamp;
-        sm.thumb_used = false;
-        sm.thumb_tap_binding = *tap;
-        sm.thumb_press_event = event;
-        sm.thumb_position = event.position;
-        sm.state = CHORDIS_THUMB_HELD;
-        start_watchdog();
+        thumb_activate_slot(new_slot);
         break;
 
     case CHORDIS_CHAR_WAIT: {
@@ -4291,23 +4423,12 @@ static void chordis_on_thumb_pressed_locked(enum chordis_thumb_side side,
                 tracker_free(t);
             }
             combo_pending_clear();
-            sm.active_thumb       = side;
-            sm.thumb_tap_binding  = *tap;
-            sm.thumb_press_event  = event;
-            sm.thumb_position     = event.position;
-            sm.thumb_timestamp    = event.timestamp;
-            sm.thumb_used         = false;
-            sm.state              = CHORDIS_THUMB_HELD;
-            start_watchdog();
+            thumb_activate_slot(new_slot);
             break;
         }
 
         cancel_timeout();
-        sm.active_thumb = side;
-        sm.thumb_tap_binding = *tap;
-        sm.thumb_press_event = event;
-        sm.thumb_position = event.position;
-        sm.thumb_timestamp = event.timestamp;
+        thumb_promote_active(new_slot);
         if (sm.combo_pending) {
             /* Two chars buffered + thumb → resolve shifted combo */
             struct key_tracker *t1 = combo_first;
@@ -4332,33 +4453,111 @@ static void chordis_on_thumb_pressed_locked(enum chordis_thumb_side side,
             tracker_free(t1);
             tracker_free(t2);
             combo_pending_clear();
-            sm.thumb_used = true;
-            sm.state = CHORDIS_THUMB_HELD;
-            start_watchdog();
+            thumb_finish_shifted_interaction_locked(event.position);
         } else {
             /* Single char buffered + thumb → enter intermediate state.
              * Defer output until 2nd char, char release, or timeout
-             * (5.4.2/5.5.2). */
+             * (5.3/5.4). */
             struct key_tracker *t1 = postfix_target;
             tracker_resolve_as_tap(t1);
-            start_simultaneous_timeout();
-            buffered_interaction_set(t1, side);
+            buffered_interaction_set(t1, event.position, side, event.timestamp,
+                                     tap, event);
+            start_deadline_timeout(event.timestamp + (int64_t)timing.timeout_ms);
             sm.state = CHORDIS_CHAR_THUMB_WAIT;
         }
         break;
     }
 
-    case CHORDIS_CHAR_THUMB_WAIT:
-        /* Already in char+thumb wait — ignore second thumb */
+    case CHORDIS_CHAR_THUMB_WAIT: {
+        /* Spec 5.7 (NICOLA S4 + O2 ON): commit buffered char+O1 and start
+         * fresh THUMB_HELD with O2. Ignore duplicate press on same position. */
+        if (event.position == sm.buffered_thumb_position) {
+            break;
+        }
+        cancel_timeout();
+        struct key_tracker *t1 = buffered_interaction_tracker();
+        if (t1) {
+            output_shifted_kana(t1->kana, sm.buffered_thumb_side, t1->pressed_ts);
+            tracker_free(t1);
+        }
+        thumb_mark_slot_used(sm.buffered_thumb_position, is_oneshot_thumb_mode());
+        buffered_interaction_clear();
+        thumb_activate_slot(new_slot);
         break;
+    }
 
-    case CHORDIS_THUMB_HELD:
-        /* Already holding a thumb — ignore second thumb press */
+    case CHORDIS_THUMB_HELD: {
+        /* Spec 5.7 (NICOLA S3 + O2 ON & continuous last-pressed active):
+         * If the previously active thumb is still unused, emit its tap now
+         * so chronological order (Space -> shifted char, or Space x2) is
+         * preserved, then switch active shift to the newly pressed thumb. */
+        if (event.position == sm.thumb_position) {
+            break;
+        }
+        int old_slot = thumb_find_slot_by_position(sm.thumb_position);
+        if (old_slot >= 0 && !sm.thumb_slots[old_slot].used) {
+            output_thumb_tap_slot(old_slot, event.timestamp);
+            sm.thumb_slots[old_slot].used = true;
+            if (is_oneshot_thumb_mode()) {
+                sm.thumb_slots[old_slot].consumed = true;
+            }
+        }
+        thumb_activate_slot(new_slot);
         break;
+    }
 
-    case CHORDIS_THUMB_CHAR_WAIT:
-        /* Thumb+char buffered, another thumb arrives — ignore */
+    case CHORDIS_THUMB_CHAR_WAIT: {
+        /* Thumb+char buffered, another thumb arrives:
+         * - oneshot: NICOLA 5.4.2 Process B (repartition within timeout-ms).
+         * - continuous: commit buffered char+O1 and switch active thumb to O2. */
+        if (event.position == sm.buffered_thumb_position) {
+            break;
+        }
+        cancel_timeout();
+        struct key_tracker *t1 = buffered_interaction_tracker();
+        if (t1 == NULL) {
+            LOG_ERR("invalid THUMB_CHAR_WAIT tracker on 2nd thumb; recovering");
+            buffered_interaction_clear();
+            thumb_activate_slot(new_slot);
+            break;
+        }
+
+        if (is_oneshot_thumb_mode()) {
+            int64_t t1_gap = t1->pressed_ts - sm.buffered_thumb_ts;
+            int64_t t2_gap = event.timestamp - t1->pressed_ts;
+            LOG_DBG("5.6 Process B: t1=%lld t2=%lld timeout=%u",
+                    t1_gap, t2_gap, timing.timeout_ms);
+
+            if (t1_gap < (int64_t)timing.timeout_ms &&
+                t2_gap < (int64_t)timing.timeout_ms &&
+                t1_gap > t2_gap) {
+                /* t1 > t2: O1 is standalone tap, M1 pairs with O2 in S4. */
+                output_thumb_tap_for(&sm.buffered_thumb_tap_binding,
+                                     sm.buffered_thumb_press_event,
+                                     sm.buffered_thumb_position,
+                                     sm.buffered_thumb_ts,
+                                     event.timestamp);
+                thumb_mark_slot_used(sm.buffered_thumb_position, true);
+                thumb_promote_active(new_slot);
+                buffered_interaction_set(t1, event.position, side,
+                                         event.timestamp, tap, event);
+                start_deadline_timeout(event.timestamp +
+                                       (int64_t)timing.timeout_ms);
+                sm.state = CHORDIS_CHAR_THUMB_WAIT;
+                break;
+            }
+        }
+
+        /* t1 <= t2, slow prefix (t1 >= timeout-ms), late O2, or continuous:
+         * commit M1+O1 shifted and begin THUMB_HELD with O2. */
+        output_shifted_kana(t1->kana, sm.buffered_thumb_side, t1->pressed_ts);
+        tracker_free(t1);
+        thumb_mark_slot_used(sm.buffered_thumb_position,
+                             is_oneshot_thumb_mode());
+        buffered_interaction_clear();
+        thumb_activate_slot(new_slot);
         break;
+    }
     }
 }
 
@@ -4385,32 +4584,31 @@ static void chordis_on_thumb_released_locked(enum chordis_thumb_side side,
     LOG_DBG("thumb_released side=%d state=%d thumb_used=%d",
             side, sm.state, sm.thumb_used);
 
-    /* Always drop this thumb from physical tracking, regardless of whether
-     * it is the currently-active one. Without this, a non-active thumb
-     * release would leak stale "held" state into promotion and any-held
-     * checks. */
-    thumb_mark_released(event.position);
-
-    /* If the released thumb is not the logical active one, the buffered
-     * interaction (if any) keeps its captured side and the logical state
-     * machine is unaffected. */
-    if (event.position != sm.thumb_position) {
-        return;
+    /* Capture per-slot state before clearing physical tracking so we know
+     * whether this specific thumb was unused and can emit its own tap. */
+    int rel_slot = thumb_find_slot_by_position(event.position);
+    bool rel_found = rel_slot >= 0;
+    bool rel_used = rel_found ? sm.thumb_slots[rel_slot].used : true;
+    int64_t rel_pressed_ts = rel_found ? sm.thumb_slots[rel_slot].pressed_ts : 0;
+    struct zmk_behavior_binding rel_tap = {0};
+    struct zmk_behavior_binding_event rel_press_ev = event;
+    if (rel_found) {
+        rel_tap = sm.thumb_slots[rel_slot].tap_binding;
+        rel_press_ev = sm.thumb_slots[rel_slot].press_event;
     }
 
-    /* The active thumb was released. If another thumb is still physically
-     * held, promote the newest one so future input has a valid shift
-     * source. Promotion deliberately does NOT touch buffered_thumb_side —
-     * any in-flight CHAR_THUMB_WAIT / THUMB_CHAR_WAIT continues to resolve
-     * against the side it started with. thumb_used stays as-is (global
-     * per-episode), so a freshly-promoted thumb inherits used-state and
-     * will not emit a tap on its eventual release. */
-    int promoted = thumb_newest_held();
-    bool has_replacement = promoted >= 0;
+    thumb_mark_released(event.position);
 
     switch (sm.state) {
     case CHORDIS_CHAR_THUMB_WAIT: {
-        /* Thumb released while char+thumb buffered — commit as shifted
+        if (event.position != sm.buffered_thumb_position) {
+            if (rel_found && !rel_used) {
+                output_thumb_tap_for(&rel_tap, rel_press_ev, event.position,
+                                     rel_pressed_ts, event.timestamp);
+            }
+            return;
+        }
+        /* Buffered thumb released while char+thumb buffered — commit shifted
          * using the frozen buffered side. */
         cancel_timeout();
         struct key_tracker *t1 = buffered_interaction_tracker();
@@ -4418,81 +4616,104 @@ static void chordis_on_thumb_released_locked(enum chordis_thumb_side side,
             output_shifted_kana(t1->kana, sm.buffered_thumb_side, t1->pressed_ts);
             tracker_free(t1);
         }
-        buffered_interaction_clear();
-        if (has_replacement) {
-            /* Another thumb still held — stay in THUMB_HELD with the
-             * promoted thumb as the active shift source for further input. */
-            thumb_promote_active(promoted);
-            sm.thumb_used = true;
-            sm.state = CHORDIS_THUMB_HELD;
-            start_watchdog();
-        } else {
-            sm.thumb_position = CHORDIS_NO_POSITION;
-            if (tracker_count_active_chars() > 0) {
-                sm.state = CHORDIS_CHAR_WAIT;
-                start_char_timeout();
-            } else {
-                sm.state = CHORDIS_IDLE;
-            }
-        }
+        thumb_finish_shifted_interaction_locked(sm.buffered_thumb_position);
         break;
     }
 
     case CHORDIS_THUMB_CHAR_WAIT: {
-        /* Thumb released while waiting for combo partner — flush buffered */
+        if (event.position != sm.buffered_thumb_position) {
+            if (rel_found && !rel_used) {
+                output_thumb_tap_for(&rel_tap, rel_press_ev, event.position,
+                                     rel_pressed_ts, event.timestamp);
+            }
+            return;
+        }
+        /* Buffered thumb released in THUMB_CHAR_WAIT:
+         * - oneshot with t1 < timeout-ms: symmetric sequential detection (5.4 / Process D)
+         * - otherwise: commit buffered char as shifted. */
         cancel_timeout();
         struct key_tracker *t1 = buffered_interaction_tracker();
+        if (is_oneshot_thumb_mode() && t1 != NULL) {
+            int64_t t1_gap = t1->pressed_ts - sm.buffered_thumb_ts;
+            int64_t t2_overlap = event.timestamp - t1->pressed_ts;
+            bool sequential = false;
+            if (t1_gap < (int64_t)timing.timeout_ms) {
+                if (t2_overlap < (int64_t)timing.sequential_min_overlap_ms) {
+                    sequential = true;
+                } else if (t1_gap >
+                           t2_overlap * (int64_t)timing.sequential_ratio_threshold) {
+                    sequential = true;
+                }
+            }
+            if (sequential) {
+                LOG_DBG("5.4 Process D sequential: thumb tap, char to CHAR_WAIT "
+                        "(t1=%lld t2=%lld)", t1_gap, t2_overlap);
+                output_thumb_tap_for(&sm.buffered_thumb_tap_binding,
+                                     sm.buffered_thumb_press_event,
+                                     sm.buffered_thumb_position,
+                                     sm.buffered_thumb_ts,
+                                     event.timestamp);
+                buffered_interaction_clear();
+                int eligible = thumb_newest_eligible();
+                if (eligible >= 0) {
+                    thumb_promote_active(eligible);
+                } else {
+                    sm.thumb_position = CHORDIS_NO_POSITION;
+                    sm.thumb_used = false;
+                }
+                sm.state = CHORDIS_CHAR_WAIT;
+                start_char_timeout();
+                return;
+            }
+        }
         if (t1) {
             output_shifted_kana(t1->kana, sm.buffered_thumb_side, t1->pressed_ts);
             tracker_free(t1);
         }
-        buffered_interaction_clear();
-        if (has_replacement) {
-            thumb_promote_active(promoted);
-            sm.thumb_used = true;
-            sm.state = CHORDIS_THUMB_HELD;
-            start_watchdog();
-        } else {
-            sm.thumb_position = CHORDIS_NO_POSITION;
-            if (tracker_count_active_chars() > 0) {
-                sm.state = CHORDIS_CHAR_WAIT;
-                start_char_timeout();
-            } else {
-                sm.state = CHORDIS_IDLE;
-            }
-        }
+        thumb_finish_shifted_interaction_locked(sm.buffered_thumb_position);
         break;
     }
 
     case CHORDIS_THUMB_HELD:
-        if (has_replacement) {
-            /* Another thumb is still physically held — promote it. The
-             * watchdog keeps running; no tap fires because this release is
-             * not the last thumb. */
-            thumb_promote_active(promoted);
-        } else {
-            cancel_watchdog();
-            if (!sm.thumb_used) {
-                output_thumb_tap(event.timestamp);
+        if (event.position != sm.thumb_position) {
+            if (rel_found && !rel_used) {
+                output_thumb_tap_for(&rel_tap, rel_press_ev, event.position,
+                                     rel_pressed_ts, event.timestamp);
             }
-            sm.thumb_position = CHORDIS_NO_POSITION;
-            if (tracker_count_active_chars() > 0) {
-                sm.state = CHORDIS_CHAR_WAIT;
-                start_char_timeout();
+            return;
+        }
+        if (rel_found && !rel_used) {
+            output_thumb_tap_for(&rel_tap, rel_press_ev, event.position,
+                                 rel_pressed_ts, event.timestamp);
+        }
+        {
+            int promoted = thumb_newest_eligible();
+            if (promoted >= 0) {
+                thumb_promote_active(promoted);
             } else {
-                sm.state = CHORDIS_IDLE;
+                cancel_watchdog();
+                sm.thumb_position = CHORDIS_NO_POSITION;
+                sm.thumb_used = false;
+                if (tracker_count_active_chars() > 0) {
+                    sm.state = CHORDIS_CHAR_WAIT;
+                    start_char_timeout();
+                } else {
+                    sm.state = CHORDIS_IDLE;
+                }
             }
         }
         break;
 
     default:
-        /* IDLE / CHAR_WAIT — no buffered thumb interaction to disturb.
-         * Physical tracking was already updated above; promote any remaining
-         * thumb for consistency. */
-        if (has_replacement) {
-            thumb_promote_active(promoted);
-        } else {
-            sm.thumb_position = CHORDIS_NO_POSITION;
+        /* IDLE / CHAR_WAIT — physical tracking was already updated above. */
+        if (event.position == sm.thumb_position) {
+            int promoted = thumb_newest_eligible();
+            if (promoted >= 0) {
+                thumb_promote_active(promoted);
+            } else {
+                sm.thumb_position = CHORDIS_NO_POSITION;
+                sm.thumb_used = false;
+            }
         }
         break;
     }
@@ -4648,13 +4869,12 @@ static int chordis_engine_flush_locked(int64_t timestamp) {
         break;
     }
     case CHORDIS_THUMB_HELD:
-        /* Flush is an explicit abort (mode-switch / auto-off). If the episode
-         * was unused, emit the tap regardless of whether the thumb is still
-         * physically held — the flush itself ends the thumb-active episode.
-         * The tap binding in sm.thumb_tap_binding corresponds to the current
-         * active_thumb, which is always valid while in THUMB_HELD. */
-        if (!sm.thumb_used) {
-            output_thumb_tap(timestamp);
+        /* Flush is an explicit abort (mode-switch / auto-off). If the active
+         * thumb was unused, emit its tap — the flush itself ends the hold. */
+        if (!sm.thumb_used && sm.thumb_position != CHORDIS_NO_POSITION) {
+            output_thumb_tap_for(&sm.thumb_tap_binding, sm.thumb_press_event,
+                                 sm.thumb_position, sm.thumb_timestamp,
+                                 timestamp);
         }
         break;
     case CHORDIS_IDLE:
@@ -4679,6 +4899,7 @@ static int chordis_engine_flush_locked(int64_t timestamp) {
     char_clear_all_physical();
     thumb_clear_all_physical();
     sm.thumb_position = CHORDIS_NO_POSITION;
+    sm.thumb_used = false;
     sm.state = CHORDIS_IDLE;
     return 0;
 }
@@ -4715,6 +4936,7 @@ static int chordis_engine_cancel_locked(void) {
     char_clear_all_physical();
     thumb_clear_all_physical();
     sm.thumb_position = CHORDIS_NO_POSITION;
+    sm.thumb_used = false;
     sm.state = CHORDIS_IDLE;
     return 0;
 }
@@ -4771,12 +4993,12 @@ static void start_char_timeout(void) {
     k_work_reschedule(&sm.timeout_work, K_MSEC(delay_ms));
 }
 
-static void start_simultaneous_timeout(void) {
+static void start_deadline_timeout(int64_t deadline) {
     int64_t now = k_uptime_get();
-    int64_t deadline = sm.thumb_timestamp + (int64_t)timing.timeout_ms;
     uint32_t delay_ms = deadline > now ? (uint32_t)(deadline - now) : 0;
     sm.timeout_deadline = deadline;
-    LOG_DBG("start_simultaneous_timeout delay_ms=%d", delay_ms);
+    LOG_DBG("start_deadline_timeout deadline=%lld delay_ms=%d",
+            (long long)deadline, delay_ms);
     k_work_reschedule(&sm.timeout_work, K_MSEC(delay_ms));
 }
 
@@ -4915,10 +5137,12 @@ static void timeout_handler_locked(struct k_work *work) {
         }
 
         if (tracker_count_active_chars() == 0) {
-            if (thumb_any_held()) {
-                sm.state = CHORDIS_THUMB_HELD;
-                start_watchdog();
+            int eligible = thumb_newest_eligible();
+            if (eligible >= 0) {
+                thumb_activate_slot(eligible);
             } else {
+                sm.thumb_position = CHORDIS_NO_POSITION;
+                sm.thumb_used = false;
                 sm.state = CHORDIS_IDLE;
             }
         } else {
@@ -4929,33 +5153,27 @@ static void timeout_handler_locked(struct k_work *work) {
     }
 
     case CHORDIS_CHAR_THUMB_WAIT: {
-        /* No 2nd char arrived in time → commit char+thumb as shifted,
-         * transition to THUMB_HELD for further chars (NICOLA spec 5.4).
-         * Use the frozen buffered side to resolve the buffered char. */
+        /* No 2nd char arrived in time → commit char+thumb as shifted.
+         * continuous returns to THUMB_HELD; oneshot consumes thumb → IDLE. */
         struct key_tracker *t1 = buffered_interaction_tracker();
         if (t1) {
             output_shifted_kana(t1->kana, sm.buffered_thumb_side, t1->pressed_ts);
             tracker_free(t1);
         }
-        sm.thumb_used = true;
-        buffered_interaction_clear();
-        sm.state = CHORDIS_THUMB_HELD;
-        start_watchdog();
+        thumb_finish_shifted_interaction_locked(sm.buffered_thumb_position);
         break;
     }
 
     case CHORDIS_THUMB_CHAR_WAIT: {
         struct key_tracker *t1 = buffered_interaction_tracker();
-        /* No combo partner arrived → output buffered shifted kana,
-         * return to THUMB_HELD */
-        LOG_DBG("THUMB_CHAR_WAIT timeout → output shifted, back to THUMB_HELD");
+        /* No combo partner / 2nd thumb arrived → output buffered shifted kana.
+         * continuous returns to THUMB_HELD; oneshot consumes thumb → IDLE. */
+        LOG_DBG("THUMB_CHAR_WAIT timeout → output shifted");
         if (t1) {
             output_shifted_kana(t1->kana, sm.buffered_thumb_side, t1->pressed_ts);
             tracker_free(t1);
         }
-        buffered_interaction_clear();
-        sm.state = CHORDIS_THUMB_HELD;
-        start_watchdog();
+        thumb_finish_shifted_interaction_locked(sm.buffered_thumb_position);
         break;
     }
 
@@ -5000,14 +5218,12 @@ static void transition_after_char_resolution_locked(void) {
     if (tracker_count_active_chars() == 0) {
         cancel_timeout();
         combo_pending_clear();
-        if (thumb_any_held()) {
-            int newest = thumb_newest_held();
-            if (newest >= 0) {
-                thumb_promote_active(newest);
-            }
-            sm.state = CHORDIS_THUMB_HELD;
-            start_watchdog();
+        int eligible = thumb_newest_eligible();
+        if (eligible >= 0) {
+            thumb_activate_slot(eligible);
         } else {
+            sm.thumb_position = CHORDIS_NO_POSITION;
+            sm.thumb_used = false;
             sm.state = CHORDIS_IDLE;
         }
     } else if (sm.state == CHORDIS_CHAR_WAIT) {
@@ -5273,6 +5489,7 @@ static void watchdog_handler_locked(struct k_work *work) {
      */
     thumb_clear_all_physical();
     sm.thumb_position = CHORDIS_NO_POSITION;
+    sm.thumb_used = false;
     buffered_interaction_clear();
     sm.state = CHORDIS_IDLE;
 }
@@ -5535,17 +5752,29 @@ static void output_shifted_kana(const uint32_t kana[CHORDIS_KANA_SLOTS],
     output_kana(kana[idx], timestamp);
 }
 
-static void output_thumb_tap(int64_t timestamp) {
-    LOG_DBG("output_thumb_tap binding=%s param1=0x%08x",
-            sm.thumb_tap_binding.behavior_dev,
-            sm.thumb_tap_binding.param1);
+static void output_thumb_tap_for(const struct zmk_behavior_binding *tap,
+                                 struct zmk_behavior_binding_event press_ev,
+                                 uint32_t position, int64_t pressed_ts,
+                                 int64_t timestamp) {
+    LOG_DBG("output_thumb_tap binding=%s param1=0x%08x pos=%u",
+            tap->behavior_dev, tap->param1, position);
 
-    if (sm.thumb_position != CHORDIS_NO_POSITION) {
-        record_last_tapped_pos_locked(sm.thumb_position, sm.thumb_timestamp);
+    if (position != CHORDIS_NO_POSITION) {
+        record_last_tapped_pos_locked(position, pressed_ts);
     }
-    struct zmk_behavior_binding_event ev = sm.thumb_press_event;
-    ev.timestamp = timestamp;
-    enqueue_binding_tap_locked(&sm.thumb_tap_binding, ev);
+    press_ev.timestamp = timestamp;
+    enqueue_binding_tap_locked(tap, press_ev);
+}
+
+static void output_thumb_tap_slot(int slot, int64_t timestamp) {
+    if (slot < 0 || slot >= CHORDIS_MAX_TRACKERS) {
+        return;
+    }
+    output_thumb_tap_for(&sm.thumb_slots[slot].tap_binding,
+                         sm.thumb_slots[slot].press_event,
+                         sm.thumb_slots[slot].position,
+                         sm.thumb_slots[slot].pressed_ts,
+                         timestamp);
 }
 
 /* ── Deferred mode-off & host-sync layer coordination ────── */
@@ -5792,6 +6021,13 @@ void chordis_engine_set_default_combo_match_mode_for_test(
     ENGINE_UNLOCK();
 }
 
+void chordis_engine_set_thumb_shift_mode_for_test(
+    enum chordis_thumb_shift_mode mode) {
+    ENGINE_LOCK();
+    timing.thumb_shift_mode = mode;
+    ENGINE_UNLOCK();
+}
+
 void chordis_engine_reset_test_state(void) {
     ENGINE_LOCK();
     last_tapped.position = INT32_MIN;
@@ -5801,6 +6037,7 @@ void chordis_engine_reset_test_state(void) {
     ht_clear_captured_locked();
     timing.default_ht_flavor = CHORDIS_HT_FLAVOR_BALANCED;
     timing.default_hold_trigger_on_release = false;
+    timing.thumb_shift_mode = CHORDIS_THUMB_SHIFT_CONTINUOUS;
     timing.combo_timeout_ms = 300;
     timing.combo_max_gap_ms = 0;
     timing.combo_sequential_ratio_threshold = 1;

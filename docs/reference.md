@@ -293,6 +293,7 @@ Chord Input layer から `&caps_word` や `&shift_word` を起動・トグルす
 | `default-combo-match-mode` | `"any-face"` | `"any-face"` / `"unshifted-only"` / `"active-face-only"` / `"shifted-only"` |
 | `sequential-ratio-threshold` | 2 | 1–5 |
 | `sequential-min-overlap-ms` | 20 | 0–500 |
+| `thumb-shift-mode` | `"continuous"` | `"oneshot"` / `"continuous"` |
 | `thumb-watchdog-ms` | 5000 | 1000–60000 |
 | `default-hold-tap-flavor` | `"balanced"` | `"balanced"` / `"tap-preferred"` |
 | `default-hold-trigger-on-release` | `false` | boolean |
@@ -306,6 +307,7 @@ Chord Input layer から `&caps_word` や `&shift_word` を起動・トグルす
 省略時は `source-id = 0` の `keycode`（未登録なら `LANG2`）、`0` で送信を無効にする。
 `sequential-ratio-threshold`はms値ではなく、親指シフトの逐次判定でoverlap時間へ掛ける
 無次元の倍率である。
+`thumb-shift-mode` は親指先行時のシフト方式を選択する。`"oneshot"`（NICOLA プリセット既定）は NICOLA 準拠の 1 文字使い切り・S5 保留・親指→文字→親指の再配分（処理 B）・親指先行の逐次判定（処理 D）を行い、`"continuous"`（薙刀式プリセットおよび DTS 省略時既定）は SandS 型の連続シフト・即時出力を行う。
 文字コンボ用のロールオーバー抑止パラメータは次の通り：
 - `combo-max-gap-ms`: 2キーの押下差の上限（ms）。`0` のときは `combo-timeout-ms` を使う。
 - `combo-sequential-min-overlap-ms` / `combo-sequential-ratio-threshold`: 交差解放（`key1 ON → key2 ON → key1 OFF`）時に `overlap < min-overlap` または `押下差 > overlap × ratio` ならロールオーバー（逐次打鍵）として `key1` を単独確定し `key2` を残す。既定の `ratio = 1` は薙刀式相当（`overlap >= 押下差` で同時打鍵）、`0` で各判定を無効化。入れ子解放（`key2` を先に離す）は常にコンボ成立。

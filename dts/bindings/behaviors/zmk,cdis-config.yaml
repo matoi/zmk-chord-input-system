@@ -72,6 +72,23 @@ properties:
       Minimum overlap time (t2) in ms. If t2 is below this threshold,
       the input is always judged as sequential regardless of t1.
       Valid range: 0-500.
+  thumb-shift-mode:
+    type: string
+    default: "continuous"
+    enum:
+      - "continuous"
+      - "oneshot"
+    description: |
+      Prefix thumb-shift behavior model.
+      - "continuous" (default, Naginata/SandS): holding a thumb shifts
+        subsequent characters immediately until released; overlapping thumbs
+        switch active shift to the newly pressed thumb with per-thumb tap
+        tracking.
+      - "oneshot" (NICOLA-conformant): each thumb press shifts at most one
+        character (or shifted char combo), buffers prefix thumb+char in
+        THUMB_CHAR_WAIT (S5) for thumb-char-thumb repartitioning and symmetric
+        sequential rollover detection, and does not re-enter THUMB_HELD once
+        consumed.
   thumb-watchdog-ms:
     type: int
     default: 5000

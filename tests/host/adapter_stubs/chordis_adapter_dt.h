@@ -77,6 +77,7 @@ extern const struct device __test_dev_zmk_behavior_chord_input_passthrough_word_
 #define TEST_DT_HAS_cfg_0_default_hold_trigger_on_release 0
 #define TEST_DT_PROP_cfg_0_sequential_ratio_threshold    2
 #define TEST_DT_PROP_cfg_0_sequential_min_overlap_ms     20
+#define TEST_DT_HAS_cfg_0_thumb_shift_mode               0
 #define TEST_DT_PROP_cfg_0_thumb_watchdog_ms             5000
 #define TEST_DT_PROP_cfg_0_default_tapping_term_ms       200
 #define TEST_DT_PROP_cfg_0_default_quick_tap_ms          0

@@ -53,6 +53,13 @@ enum chordis_ht_flavor {
      *         CHORDIS_HT_FLAVOR_TAP_UNLESS_INTERRUPTED */
 };
 
+/* ── Thumb shift mode ─────────────────────────────────────── */
+
+enum chordis_thumb_shift_mode {
+    CHORDIS_THUMB_SHIFT_CONTINUOUS = 0, /* SandS-style continuous shift (default) */
+    CHORDIS_THUMB_SHIFT_ONESHOT = 1,    /* NICOLA-conformant one-shot shift + S5/Process B */
+};
+
 /* ── Binding classification for position listener ─────────── */
 
 enum chordis_binding_kind {
@@ -84,6 +91,7 @@ struct chordis_timing_config {
     uint32_t combo_sequential_min_overlap_ms;
     uint32_t sequential_ratio_threshold;
     uint32_t sequential_min_overlap_ms;
+    enum chordis_thumb_shift_mode thumb_shift_mode;
     uint32_t thumb_watchdog_ms;
     /* Hold-tap globals. Per-key chordis_hold_config fields with value 0 /
      * INHERIT inherit these (see tracker_apply_hold). */
@@ -329,6 +337,12 @@ void chordis_engine_set_auto_off_ime_keycode_for_test(uint32_t keycode);
  */
 void chordis_engine_set_default_combo_match_mode_for_test(
     enum chordis_combo_match_mode mode);
+
+/**
+ * Override thumb-shift-mode for host unit tests.
+ */
+void chordis_engine_set_thumb_shift_mode_for_test(
+    enum chordis_thumb_shift_mode mode);
 
 /**
  * Reset per-test release/quick-tap history and timing overrides.

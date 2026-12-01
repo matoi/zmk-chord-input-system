@@ -284,20 +284,22 @@ static void test_thumb_tracker_exhaustion_recovers(void) {
     TEST_BEGIN("thumb tracker exhaustion flushes and tracks incoming thumb");
 
     press_thumb(CHORDIS_SHIFT_0, 30, 0);
-    press_thumb(CHORDIS_SHIFT_1, 31, 1);
-    press_thumb(CHORDIS_SHIFT_2, 32, 2);
+    press_thumb(CHORDIS_SHIFT_1, 31, 1); /* emits unused SHIFT_0 tap */
+    press_thumb(CHORDIS_SHIFT_2, 32, 2); /* overflow flushes active SHIFT_1 tap */
 
-    CHECK(mock_event_count == 2,
-          "overflow recovery should flush exactly one active thumb tap");
+    CHECK(mock_event_count == 4,
+          "expected prior thumb tap on 2nd press and flushed active tap on overflow");
     CHECK(mock_event_log[0].kind == MOCK_EVT_BINDING_PRESS &&
-              mock_event_log[1].kind == MOCK_EVT_BINDING_RELEASE,
-          "recovered thumb tap must have a matched press/release");
+              mock_event_log[1].kind == MOCK_EVT_BINDING_RELEASE &&
+              mock_event_log[2].kind == MOCK_EVT_BINDING_PRESS &&
+              mock_event_log[3].kind == MOCK_EVT_BINDING_RELEASE,
+          "recovered thumb taps must have matched press/release");
 
     release_thumb(CHORDIS_SHIFT_2, 32, 10);
-    CHECK(mock_event_count == 4,
+    CHECK(mock_event_count == 6,
           "incoming thumb must remain tracked and emit its own tap");
-    CHECK(mock_event_log[2].kind == MOCK_EVT_BINDING_PRESS &&
-              mock_event_log[3].kind == MOCK_EVT_BINDING_RELEASE,
+    CHECK(mock_event_log[4].kind == MOCK_EVT_BINDING_PRESS &&
+              mock_event_log[5].kind == MOCK_EVT_BINDING_RELEASE,
           "incoming thumb tap must have a matched press/release");
     CHECK(!mock_fire_pending_timer(),
           "thumb overflow recovery must leave no stale timer");
@@ -533,38 +535,49 @@ static void test_thumb_release_after_use(void) {
 
 /*
  * 11. Releasing a non-active thumb must not clear the active thumb's
- *     physical-held state during a live thumb episode.
+ *     physical-held state during a live thumb episode (spec 5.7).
  */
 static void test_non_active_thumb_release_preserves_active_thumb(void) {
     TEST_BEGIN("non-active thumb release preserves active thumb");
-    uint32_t kana[CHORDIS_KANA_SLOTS] = { KANA_SI, KANA_KA, KANA_NONE, KANA_NONE, KANA_NONE };
+    uint32_t kana[CHORDIS_KANA_SLOTS] = { KANA_SI, KANA_KA, KANA_TO, KANA_NONE, KANA_NONE };
 
     press_thumb(CHORDIS_SHIFT_0, 30, 0);
-    press_thumb(CHORDIS_SHIFT_1, 31, 10);      /* ignored as second thumb */
-    release_thumb(CHORDIS_SHIFT_1, 31, 20);    /* must not clear active thumb */
+    press_kana(kana, 10, 5);                   /* SHIFT_0 used -> "ka" */
+    press_thumb(CHORDIS_SHIFT_1, 31, 10);      /* switches active to SHIFT_1 (no tap for used SHIFT_0) */
+    release_thumb(CHORDIS_SHIFT_0, 30, 20);    /* non-active release must not clear active SHIFT_1 */
 
-    press_kana(kana, 10, 30);
-    expect_romaji("ka");
+    press_kana(kana, 11, 30);                  /* active is SHIFT_1 -> "to" */
+    expect_romaji("kato");
+    release_thumb(CHORDIS_SHIFT_1, 31, 40);
     TEST_END();
 }
 
 /*
- * Multi-thumb overlap: active thumb released while another remains held →
- * promote newest remaining thumb. The next char must be emitted using the
- * promoted side's face.
+ * Multi-thumb overlap (continuous, spec 5.7): pressing a second thumb while
+ * the first is already used switches active shift to the newer thumb; if the
+ * second thumb is released without shifting a char, it emits its tap and
+ * restores the still-held first thumb (preserving its used=true state) so
+ * continuous shift can resume without extra taps.
  */
 static void test_overlap_promote_newest_on_active_release(void) {
-    TEST_BEGIN("overlap: active release promotes newest; next char uses promoted side");
+    TEST_BEGIN("overlap (continuous): last-pressed active, mid-hold tap, and resume");
     /* Distinct faces: unshifted, SHIFT_0 = KANA_KA, SHIFT_1 = KANA_TO */
     uint32_t kana[CHORDIS_KANA_SLOTS] = { KANA_SI, KANA_KA, KANA_TO, KANA_NONE, KANA_NONE };
 
     press_thumb(CHORDIS_SHIFT_0, 30, 0);
-    press_thumb(CHORDIS_SHIFT_1, 31, 10);    /* ignored logically; recorded physically */
-    release_thumb(CHORDIS_SHIFT_0, 30, 20);  /* active released; promote to SHIFT_1 */
-    /* Still in THUMB_HELD — promotion does not cancel the watchdog. */
-    press_kana(kana, 10, 30);
-    /* Promoted active thumb is SHIFT_1 → shift-1 face = "to" */
-    expect_romaji("to");
+    press_kana(kana, 10, 10);                /* SHIFT_0 -> "ka" (SHIFT_0 used=true) */
+    press_thumb(CHORDIS_SHIFT_1, 31, 20);    /* active switches to SHIFT_1 (used=false) */
+    release_thumb(CHORDIS_SHIFT_1, 31, 30);  /* unused SHIFT_1 taps; SHIFT_0 resumes active */
+    press_kana(kana, 11, 40);                /* resumed SHIFT_0 -> "ka" */
+    release_thumb(CHORDIS_SHIFT_0, 30, 50);  /* SHIFT_0 already used -> no tap */
+
+    int off = expect_romaji_at(0, "ka");
+    CHECK(off + 2 <= mock_event_count &&
+          mock_event_log[off].kind == MOCK_EVT_BINDING_PRESS &&
+          mock_event_log[off + 1].kind == MOCK_EVT_BINDING_RELEASE,
+          "expected mid-hold Space tap from SHIFT_1");
+    off = expect_romaji_at(off + 2, "ka");
+    CHECK(off == mock_event_count, "expected no trailing tap on SHIFT_0 release");
     TEST_END();
 }
 
@@ -575,96 +588,99 @@ static void test_overlap_same_side_positions_are_independent(void) {
     };
 
     press_thumb(CHORDIS_SHIFT_0, 30, 0);
-    press_thumb(CHORDIS_SHIFT_0, 31, 10);
-    release_thumb(CHORDIS_SHIFT_0, 30, 20);
-    press_kana(kana, 10, 30);
-    expect_romaji("ka");
-    release_thumb(CHORDIS_SHIFT_0, 31, 40);
+    press_kana(kana, 10, 5);                 /* SHIFT_0(30) used -> "ka" */
+    press_thumb(CHORDIS_SHIFT_0, 31, 10);    /* SHIFT_0(31) becomes active */
+    release_thumb(CHORDIS_SHIFT_0, 30, 20);  /* releasing pos 30 leaves pos 31 active */
+    press_kana(kana, 11, 30);                /* SHIFT_0(31) used -> "ka" */
+    expect_romaji("kaka");
+    int count_before = mock_event_count;
+    release_thumb(CHORDIS_SHIFT_0, 31, 40);  /* pos 31 used -> no tap */
+    CHECK(mock_event_count == count_before, "no tap on used second thumb release");
     TEST_END();
 }
 
 /*
- * Multi-thumb overlap: non-active thumb release does not stop the
- * tap-on-final-release semantic. A then B pressed, B released first (non-
- * active, no char pressed), then A released → A is still the sole held
- * thumb, thumb_used=false → tap fires.
+ * Multi-thumb overlap (spec 5.7): rolling two unused thumbs (e.g. Left Space
+ * then Right Space) emits the first thumb's tap on the second press and the
+ * second thumb's tap on its release, preserving both taps in order.
  */
 static void test_overlap_tap_on_last_release(void) {
-    TEST_BEGIN("overlap: non-active released first, then active alone → tap");
+    TEST_BEGIN("overlap: rolling two unused thumbs emits both taps in order");
     press_thumb(CHORDIS_SHIFT_0, 30, 0);
-    press_thumb(CHORDIS_SHIFT_1, 31, 10);
-    release_thumb(CHORDIS_SHIFT_1, 31, 20);  /* non-active, physical-only update */
-    CHECK(mock_event_count == 0, "no output yet");
-    release_thumb(CHORDIS_SHIFT_0, 30, 30);  /* last thumb, unused → tap */
-    CHECK(mock_event_count == 2, "expected tap binding (2 events)");
+    press_thumb(CHORDIS_SHIFT_1, 31, 10);    /* unused SHIFT_0 taps immediately */
+    CHECK(mock_event_count == 2, "expected first thumb tap on second thumb press");
     CHECK(mock_event_log[0].kind == MOCK_EVT_BINDING_PRESS,   "[0] BIND_PRESS");
     CHECK(mock_event_log[1].kind == MOCK_EVT_BINDING_RELEASE, "[1] BIND_RELEASE");
+    release_thumb(CHORDIS_SHIFT_0, 30, 20);  /* already tapped -> silent */
+    CHECK(mock_event_count == 2, "no duplicate tap on first thumb release");
+    release_thumb(CHORDIS_SHIFT_1, 31, 30);  /* unused SHIFT_1 -> second tap */
+    CHECK(mock_event_count == 4, "expected second thumb tap on release");
+    CHECK(mock_event_log[2].kind == MOCK_EVT_BINDING_PRESS,   "[2] BIND_PRESS");
+    CHECK(mock_event_log[3].kind == MOCK_EVT_BINDING_RELEASE, "[3] BIND_RELEASE");
     TEST_END();
 }
 
 /*
- * Multi-thumb overlap: promoted thumb inherits thumb_used=true.
- * A pressed, char emitted (thumb_used=true), B pressed, A released
- * (promotion to B with used-state preserved), B released → NO tap.
+ * Multi-thumb overlap (spec 5.7): per-thumb used tracking means a used first
+ * thumb does not suppress a newly pressed second thumb's standalone tap.
  */
 static void test_overlap_promotion_inherits_used_state(void) {
-    TEST_BEGIN("overlap: promotion inherits thumb_used; no tap on final release");
+    TEST_BEGIN("overlap: per-thumb used state allows second thumb tap after first shifted");
     uint32_t kana[CHORDIS_KANA_SLOTS] = { KANA_SI, KANA_KA, KANA_TO, KANA_NONE, KANA_NONE };
 
     press_thumb(CHORDIS_SHIFT_0, 30, 0);
-    press_kana(kana, 10, 10);               /* shifted "ka", thumb_used=true */
-    int n = mock_event_count;                /* "ka" = 4 HID events (press+release per char) */
+    press_kana(kana, 10, 10);               /* shifted "ka", SHIFT_0 used=true */
+    int n = mock_event_count;                /* "ka" = 4 HID events */
 
-    press_thumb(CHORDIS_SHIFT_1, 31, 20);    /* second thumb, ignored logically */
-    release_thumb(CHORDIS_SHIFT_0, 30, 30);  /* promote to SHIFT_1, used stays true */
-    CHECK(mock_event_count == n, "no new events on promotion (had %d, now %d)",
+    press_thumb(CHORDIS_SHIFT_1, 31, 20);    /* active switches to SHIFT_1 (used=false) */
+    release_thumb(CHORDIS_SHIFT_0, 30, 30);  /* used SHIFT_0 releases silently */
+    CHECK(mock_event_count == n, "no tap on used first thumb release (had %d, now %d)",
           n, mock_event_count);
-    release_thumb(CHORDIS_SHIFT_1, 31, 40);  /* last thumb, but thumb_used=true → no tap */
-    CHECK(mock_event_count == n, "no tap fired (thumb_used inherited) (had %d, now %d)",
+    release_thumb(CHORDIS_SHIFT_1, 31, 40);  /* unused SHIFT_1 releases -> tap fires */
+    CHECK(mock_event_count == n + 2, "expected tap for unused second thumb (had %d, now %d)",
           n, mock_event_count);
+    CHECK(mock_event_log[n].kind == MOCK_EVT_BINDING_PRESS,   "[n] BIND_PRESS");
+    CHECK(mock_event_log[n + 1].kind == MOCK_EVT_BINDING_RELEASE, "[n+1] BIND_RELEASE");
     TEST_END();
 }
 
 /*
- * Buffered-state stability (CHAR_THUMB_WAIT): the shift source is frozen at
- * buffered_thumb_side. After entering CHAR_THUMB_WAIT via A, press B then
- * release A so active_thumb is promoted to B. The timeout that resolves the
- * buffered char must still use A's face.
+ * CHAR_THUMB_WAIT + 2nd thumb (spec 5.7): pressing a second thumb while
+ * char+thumb are buffered commits the buffered char using the frozen first
+ * thumb's side and switches active shift to the second thumb.
  */
 static void test_buffered_char_thumb_wait_stable_across_promotion(void) {
-    TEST_BEGIN("CHAR_THUMB_WAIT: buffered side frozen across promotion");
+    TEST_BEGIN("CHAR_THUMB_WAIT: 2nd thumb commits frozen side and activates new thumb");
     /* SHIFT_0 face = KANA_KA ("ka"), SHIFT_1 face = KANA_TO ("to") */
     uint32_t kana[CHORDIS_KANA_SLOTS] = { KANA_SI, KANA_KA, KANA_TO, KANA_NONE, KANA_NONE };
 
-    press_kana(kana, 10, 0);                /* CHAR_WAIT */
+    press_kana(kana, 10, 0);                 /* CHAR_WAIT */
     press_thumb(CHORDIS_SHIFT_0, 30, 20);    /* enter CHAR_THUMB_WAIT with buffered=SHIFT_0 */
-    press_thumb(CHORDIS_SHIFT_1, 31, 30);    /* second thumb, ignored */
-    release_thumb(CHORDIS_SHIFT_0, 30, 40);  /* promotion to SHIFT_1; buffered stays SHIFT_0 */
-    /* Timeout (char_timeout) resolves buffered as shifted → A face "ka" */
-    CHECK(mock_fire_pending_timer(), "buffered timeout should fire");
+    press_thumb(CHORDIS_SHIFT_1, 31, 30);    /* commits "ka" with SHIFT_0, activates SHIFT_1 */
     expect_romaji("ka");
+    release_thumb(CHORDIS_SHIFT_0, 30, 40);  /* used SHIFT_0 releases silently */
+    press_kana(kana, 11, 50);                /* active SHIFT_1 -> "to" */
+    expect_romaji("kato");
+    release_thumb(CHORDIS_SHIFT_1, 31, 60);  /* used SHIFT_1 releases silently */
+    expect_romaji("kato");
     TEST_END();
 }
 
 /*
  * Buffered-state stability (CHAR_THUMB_WAIT) via thumb release: releasing
- * the active (and only buffered-source) thumb must commit the buffered char
- * using the frozen side, and if another thumb is still held, promote it
- * without re-resolving the buffered interaction.
+ * the buffered thumb commits the buffered char using its frozen side.
  */
 static void test_buffered_char_thumb_wait_release_active_with_replacement(void) {
-    TEST_BEGIN("CHAR_THUMB_WAIT: active release with replacement uses frozen side");
+    TEST_BEGIN("CHAR_THUMB_WAIT: buffered thumb release commits frozen side");
     uint32_t kana[CHORDIS_KANA_SLOTS] = { KANA_SI, KANA_KA, KANA_TO, KANA_NONE, KANA_NONE };
 
     press_kana(kana, 10, 0);
     press_thumb(CHORDIS_SHIFT_0, 30, 20);    /* CHAR_THUMB_WAIT, buffered=SHIFT_0 */
-    press_thumb(CHORDIS_SHIFT_1, 31, 30);
-    release_thumb(CHORDIS_SHIFT_0, 30, 40);  /* commit: uses SHIFT_0 face "ka"; then promote */
+    press_thumb(CHORDIS_SHIFT_1, 31, 30);    /* commits SHIFT_0 "ka", activates SHIFT_1 */
+    release_thumb(CHORDIS_SHIFT_0, 30, 40);  /* SHIFT_0 already used -> silent */
     expect_romaji("ka");
-    /* A subsequent char should use the promoted SHIFT_1 face. */
+    /* Subsequent char uses the newly active SHIFT_1 face. */
     press_kana(kana, 11, 50);
-    /* promoted active_thumb = SHIFT_1 → "to" */
-    /* expect: "ka" then "to" concatenated */
     expect_romaji("kato");
     TEST_END();
 }
@@ -698,14 +714,17 @@ static void test_watchdog_expires_stale_held_thumbs(void) {
     uint32_t kana[CHORDIS_KANA_SLOTS] = { KANA_SI, KANA_KA, KANA_TO, KANA_NONE, KANA_NONE };
 
     press_thumb(CHORDIS_SHIFT_0, 30, 0);
-    press_thumb(CHORDIS_SHIFT_1, 31, 10);    /* newer */
+    press_thumb(CHORDIS_SHIFT_1, 31, 10);    /* emits unused SHIFT_0 tap, activates SHIFT_1 */
+    int before_watchdog = mock_event_count;
+    CHECK(before_watchdog == 2, "expected SHIFT_0 tap on SHIFT_1 press");
     CHECK(mock_fire_pending_timer(), "watchdog should fire");
-    CHECK(mock_event_count == 0, "watchdog silent");
+    CHECK(mock_event_count == before_watchdog, "watchdog silent");
 
     press_kana(kana, 10, 30);
-    CHECK(mock_event_count == 0, "stale thumb must not shift the next key");
+    CHECK(mock_event_count == before_watchdog, "stale thumb must not shift the next key");
     CHECK(mock_fire_pending_timer(), "unshifted char timeout should fire");
-    expect_romaji("si");
+    int off = expect_romaji_at(before_watchdog, "si");
+    CHECK(off == mock_event_count, "expected unshifted si after watchdog");
 
     /* Late releases for the expired episode are harmless and must not tap. */
     int before_release = mock_event_count;
@@ -715,7 +734,8 @@ static void test_watchdog_expires_stale_held_thumbs(void) {
 
     press_thumb(CHORDIS_SHIFT_1, 31, 60);
     press_kana(kana, 11, 70);
-    expect_romaji("sito");
+    off = expect_romaji_at(before_watchdog, "sito");
+    CHECK(off == mock_event_count, "expected fresh SHIFT_1 shift after recovery");
     TEST_END();
 }
 
@@ -4747,6 +4767,280 @@ static void test_naginata_v18_preset_and_gairaion(void) {
     TEST_END();
 }
 
+/* ── Thumb shift mode: oneshot (NICOLA-conformant) & continuous 5.7 ── */
+
+static void test_oneshot_prefix_s5_and_no_continuous_shift(void) {
+    TEST_BEGIN("oneshot: prefix buffers in S5, consumes thumb, no continuous shift");
+    chordis_engine_set_thumb_shift_mode_for_test(CHORDIS_THUMB_SHIFT_ONESHOT);
+
+    /* Non-combo-candidate kana: unshifted="ne", shift0="so", shift1="me" */
+    uint32_t k1[CHORDIS_KANA_SLOTS] = { KANA_NE, KANA_SO, KANA_ME, KANA_NONE, KANA_NONE };
+    uint32_t k2[CHORDIS_KANA_SLOTS] = { KANA_NA, KANA_NU, KANA_NO, KANA_NONE, KANA_NONE };
+
+    press_thumb(CHORDIS_SHIFT_0, 30, 0);
+    press_kana(k1, 10, 20);
+    CHECK(mock_event_count == 0, "oneshot prefix char must buffer in S5 (not immediate)");
+
+    release_char(10, 50);
+    expect_romaji("so");
+
+    /* Thumb is STILL physically held, but consumed: next char must NOT shift. */
+    press_kana(k2, 11, 70);
+    CHECK(mock_event_count == 4, "2nd char enters CHAR_WAIT, not shifted by consumed thumb");
+    CHECK(mock_fire_pending_timer(), "2nd char timeout should fire");
+    expect_romaji("sona");
+
+    /* Releasing consumed thumb must not emit tap. */
+    int before_rel = mock_event_count;
+    release_thumb(CHORDIS_SHIFT_0, 30, 200);
+    CHECK(mock_event_count == before_rel, "consumed thumb release must be silent");
+    TEST_END();
+}
+
+static void test_oneshot_s5_second_char_and_timeout(void) {
+    TEST_BEGIN("oneshot: S5 + 2nd char commits 1st shifted and buffers 2nd in CHAR_WAIT");
+    chordis_engine_set_thumb_shift_mode_for_test(CHORDIS_THUMB_SHIFT_ONESHOT);
+
+    uint32_t k1[CHORDIS_KANA_SLOTS] = { KANA_NE, KANA_SO, KANA_ME, KANA_NONE, KANA_NONE };
+    uint32_t k2[CHORDIS_KANA_SLOTS] = { KANA_NA, KANA_NU, KANA_NO, KANA_NONE, KANA_NONE };
+
+    /* 1. S5 + M2 ON -> M1+O1 shifted, M2 enters CHAR_WAIT and can still Postfix-pair. */
+    press_thumb(CHORDIS_SHIFT_0, 30, 0);
+    press_kana(k1, 10, 20);
+    CHECK(mock_event_count == 0, "M1 buffered in S5");
+    press_kana(k2, 11, 40);
+    expect_romaji("so");
+    press_thumb(CHORDIS_SHIFT_1, 31, 60); /* Postfix on M2 while O1 still held */
+    release_thumb(CHORDIS_SHIFT_1, 31, 90);
+    expect_romaji("sono");
+    release_thumb(CHORDIS_SHIFT_0, 30, 100);
+    expect_romaji("sono");
+
+    /* 2. S5 timeout -> commits shifted and consumes thumb. */
+    mock_reset();
+    press_thumb(CHORDIS_SHIFT_0, 30, 200);
+    press_kana(k1, 10, 220);
+    CHECK(mock_event_count == 0, "M1 buffered before S5 timeout");
+    CHECK(mock_fire_pending_timer(), "S5 timeout should fire");
+    expect_romaji("so");
+    press_kana(k2, 11, 350); /* O1 still held, but consumed */
+    CHECK(mock_fire_pending_timer(), "M2 unshifted timeout should fire");
+    expect_romaji("sona");
+    release_thumb(CHORDIS_SHIFT_0, 30, 500);
+    expect_romaji("sona");
+    TEST_END();
+}
+
+static void test_oneshot_process_b_repartition_and_tiebreak(void) {
+    TEST_BEGIN("oneshot: 5.6 Process B (t1>t2 reallocates, t1<=t2 keeps M1+O1)");
+    chordis_engine_set_thumb_shift_mode_for_test(CHORDIS_THUMB_SHIFT_ONESHOT);
+
+    uint32_t k1[CHORDIS_KANA_SLOTS] = { KANA_NE, KANA_SO, KANA_ME, KANA_NONE, KANA_NONE };
+
+    /* 1. t1 > t2 (60 > 20): O1 taps, M1 pairs with O2 in CHAR_THUMB_WAIT. */
+    press_thumb(CHORDIS_SHIFT_0, 30, 0);
+    press_kana(k1, 10, 60);
+    press_thumb(CHORDIS_SHIFT_1, 31, 80);
+    CHECK(mock_event_count == 2 &&
+          mock_event_log[0].kind == MOCK_EVT_BINDING_PRESS &&
+          mock_event_log[1].kind == MOCK_EVT_BINDING_RELEASE,
+          "expected O1 tap immediately when t1 > t2");
+    release_thumb(CHORDIS_SHIFT_1, 31, 110);
+    int off = expect_romaji_at(2, "me");
+    CHECK(off == mock_event_count, "expected M1 shifted by O2");
+    release_thumb(CHORDIS_SHIFT_0, 30, 120);
+    CHECK(mock_event_count == off, "O1 already consumed -> no duplicate tap");
+
+    /* 2. Exact tie t1 == t2 (40 == 40): NICOLA 5.4.2 / spec 5.6 keeps M1+O1. */
+    mock_reset();
+    press_thumb(CHORDIS_SHIFT_0, 30, 200);
+    press_kana(k1, 10, 240);
+    press_thumb(CHORDIS_SHIFT_1, 31, 280);
+    expect_romaji("so");
+    release_thumb(CHORDIS_SHIFT_0, 30, 290);
+    expect_romaji("so");
+    release_thumb(CHORDIS_SHIFT_1, 31, 300);
+    CHECK(mock_event_count == 6 &&
+          mock_event_log[4].kind == MOCK_EVT_BINDING_PRESS &&
+          mock_event_log[5].kind == MOCK_EVT_BINDING_RELEASE,
+          "O2 remains unused and taps on release when t1 == t2");
+    TEST_END();
+}
+
+static void test_oneshot_slow_prefix_protected_from_process_b_and_d(void) {
+    TEST_BEGIN("oneshot: 6.1 slow prefix (t1>=timeout-ms) immune to Process B and D");
+    chordis_engine_set_thumb_shift_mode_for_test(CHORDIS_THUMB_SHIFT_ONESHOT);
+
+    uint32_t k1[CHORDIS_KANA_SLOTS] = { KANA_NE, KANA_SO, KANA_ME, KANA_NONE, KANA_NONE };
+
+    /* 1. Slow prefix (t1=250 >= 100) + O2 (t2=20): must NOT reallocate to O2. */
+    press_thumb(CHORDIS_SHIFT_0, 30, 0);
+    press_kana(k1, 10, 250);
+    press_thumb(CHORDIS_SHIFT_1, 31, 270);
+    expect_romaji("so");
+    release_thumb(CHORDIS_SHIFT_1, 31, 300);
+    CHECK(mock_event_count == 6 &&
+          mock_event_log[4].kind == MOCK_EVT_BINDING_PRESS &&
+          mock_event_log[5].kind == MOCK_EVT_BINDING_RELEASE,
+          "O2 starts fresh THUMB_HELD and taps");
+    release_thumb(CHORDIS_SHIFT_0, 30, 310);
+
+    /* 2. Slow prefix (t1=250 >= 100) + short O1 OFF overlap (t2=10 < 20):
+     *    must commit shifted, NOT sequential tap+unshifted. */
+    mock_reset();
+    press_thumb(CHORDIS_SHIFT_0, 30, 500);
+    press_kana(k1, 10, 750);
+    release_thumb(CHORDIS_SHIFT_0, 30, 760);
+    expect_romaji("so");
+    release_char(10, 800);
+    expect_romaji("so");
+    TEST_END();
+}
+
+static void test_oneshot_process_d_sequential_and_postfix_chain(void) {
+    TEST_BEGIN("oneshot: 5.4 Process D sequential rollover and Postfix chaining");
+    chordis_engine_set_thumb_shift_mode_for_test(CHORDIS_THUMB_SHIFT_ONESHOT);
+
+    uint32_t k1[CHORDIS_KANA_SLOTS] = { KANA_NE, KANA_SO, KANA_ME, KANA_NONE, KANA_NONE };
+
+    /* 1. O1(0) -> M1(60) -> O1 OFF(70): t1=60 < 100, t2=10 < 20 -> sequential. */
+    press_thumb(CHORDIS_SHIFT_0, 30, 0);
+    press_kana(k1, 10, 60);
+    release_thumb(CHORDIS_SHIFT_0, 30, 70);
+    CHECK(mock_event_count == 2 &&
+          mock_event_log[0].kind == MOCK_EVT_BINDING_PRESS &&
+          mock_event_log[1].kind == MOCK_EVT_BINDING_RELEASE,
+          "Process D sequential emits O1 tap immediately");
+    CHECK(mock_fire_pending_timer(), "M1 stays in CHAR_WAIT and times out unshifted");
+    int off = expect_romaji_at(2, "ne");
+    CHECK(off == mock_event_count, "expected Space then unshifted ne");
+
+    /* 2. Sequential Space -> Postfix shifted char: O1(200)->M1(260)->O1 OFF(270)->O2(290). */
+    mock_reset();
+    press_thumb(CHORDIS_SHIFT_0, 30, 200);
+    press_kana(k1, 10, 260);
+    release_thumb(CHORDIS_SHIFT_0, 30, 270); /* Space, M1 stays in CHAR_WAIT */
+    press_thumb(CHORDIS_SHIFT_1, 31, 290);   /* Postfix pairs M1+O2 */
+    release_thumb(CHORDIS_SHIFT_1, 31, 330);
+    CHECK(mock_event_log[0].kind == MOCK_EVT_BINDING_PRESS &&
+          mock_event_log[1].kind == MOCK_EVT_BINDING_RELEASE,
+          "expected Space first");
+    off = expect_romaji_at(2, "me");
+    CHECK(off == mock_event_count, "expected Space then O2-shifted me");
+
+    /* 3. Simultaneous overlap: O1(500)->M1(520)->O1 OFF(570): t1=20, t2=50 -> shifted. */
+    mock_reset();
+    press_thumb(CHORDIS_SHIFT_0, 30, 500);
+    press_kana(k1, 10, 520);
+    release_thumb(CHORDIS_SHIFT_0, 30, 570);
+    expect_romaji("so");
+    release_char(10, 600);
+    expect_romaji("so");
+    TEST_END();
+}
+
+static void test_oneshot_postfix_consumes_thumb_and_d1_gt_d2_enters_s5(void) {
+    TEST_BEGIN("oneshot: Postfix consumes thumb; 5.3 d1<=d2 and d1>d2 S5 behavior");
+    chordis_engine_set_thumb_shift_mode_for_test(CHORDIS_THUMB_SHIFT_ONESHOT);
+
+    uint32_t k1[CHORDIS_KANA_SLOTS] = { KANA_NE, KANA_SO, KANA_ME, KANA_NONE, KANA_NONE };
+    uint32_t k2[CHORDIS_KANA_SLOTS] = { KANA_NA, KANA_NU, KANA_NO, KANA_NONE, KANA_NONE };
+
+    /* 1. Postfix timeout consumes thumb: next char while thumb held is unshifted. */
+    press_kana(k1, 10, 0);
+    press_thumb(CHORDIS_SHIFT_0, 30, 30);
+    CHECK(mock_fire_pending_timer(), "CHAR_THUMB_WAIT timeout should fire");
+    expect_romaji("so");
+    press_kana(k2, 11, 150);
+    CHECK(mock_fire_pending_timer(), "next char must be unshifted after consumed Postfix thumb");
+    expect_romaji("sona");
+    release_thumb(CHORDIS_SHIFT_0, 30, 300);
+    expect_romaji("sona");
+
+    /* 2. 5.3 d1 <= d2 consumes thumb: after M2 resolves, M3 while O1 still held is unshifted. */
+    mock_reset();
+    press_kana(k1, 10, 400);
+    press_thumb(CHORDIS_SHIFT_0, 30, 420); /* d1 = 20 */
+    press_kana(k2, 11, 470);               /* d2 = 50 -> M1+O1 ("so"), M2 -> CHAR_WAIT */
+    expect_romaji("so");
+    CHECK(mock_fire_pending_timer(), "M2 commits unshifted");
+    expect_romaji("sona");
+    press_kana(k1, 12, 600);               /* O1 still held, must NOT shift */
+    CHECK(mock_fire_pending_timer(), "M3 commits unshifted");
+    expect_romaji("sonane");
+    release_thumb(CHORDIS_SHIFT_0, 30, 750);
+    expect_romaji("sonane");
+
+    /* 3. 5.3 d1 > d2 enters S5 (THUMB_CHAR_WAIT) so M2 is buffered, not immediate. */
+    mock_reset();
+    press_kana(k1, 10, 900);
+    press_thumb(CHORDIS_SHIFT_0, 30, 960); /* d1 = 60 */
+    press_kana(k2, 11, 980);               /* d2 = 20 -> M1 unshifted ("ne"), M2+O1 -> S5 */
+    expect_romaji("ne");                   /* M2 not emitted yet! */
+    release_char(11, 1010);
+    expect_romaji("nenu");
+    release_thumb(CHORDIS_SHIFT_0, 30, 1020);
+    expect_romaji("nenu");
+    TEST_END();
+}
+
+static void test_oneshot_multi_thumb_rollover(void) {
+    TEST_BEGIN("oneshot: S3+O2 and S4+O2 rollover emit expected taps and shifts");
+    chordis_engine_set_thumb_shift_mode_for_test(CHORDIS_THUMB_SHIFT_ONESHOT);
+
+    uint32_t k1[CHORDIS_KANA_SLOTS] = { KANA_NE, KANA_SO, KANA_ME, KANA_NONE, KANA_NONE };
+    uint32_t k2[CHORDIS_KANA_SLOTS] = { KANA_NA, KANA_NU, KANA_NO, KANA_NONE, KANA_NONE };
+
+    /* 1. S3 + O2 -> O1 taps immediately, O2 shifts next char. */
+    press_thumb(CHORDIS_SHIFT_0, 30, 0);
+    press_thumb(CHORDIS_SHIFT_1, 31, 20);
+    CHECK(mock_event_count == 2 &&
+          mock_event_log[0].kind == MOCK_EVT_BINDING_PRESS &&
+          mock_event_log[1].kind == MOCK_EVT_BINDING_RELEASE,
+          "S3 + O2 emits O1 tap");
+    press_kana(k1, 10, 40);
+    release_char(10, 60);
+    int off = expect_romaji_at(2, "me");
+    CHECK(off == mock_event_count, "expected Space then O2-shifted me");
+    release_thumb(CHORDIS_SHIFT_0, 30, 70);
+    release_thumb(CHORDIS_SHIFT_1, 31, 80);
+    CHECK(mock_event_count == off, "no extra taps on thumb releases");
+
+    /* 2. S4 + O2 -> commits M1+O1, O2 shifts M2 cleanly. */
+    mock_reset();
+    press_kana(k1, 10, 200);
+    press_thumb(CHORDIS_SHIFT_0, 30, 220); /* S4 */
+    press_thumb(CHORDIS_SHIFT_1, 31, 240); /* commits M1+O1 ("so"), O2 -> S3 */
+    expect_romaji("so");
+    press_kana(k2, 11, 260);               /* S5 with O2 */
+    release_char(11, 280);
+    expect_romaji("sono");
+    release_thumb(CHORDIS_SHIFT_0, 30, 290);
+    release_thumb(CHORDIS_SHIFT_1, 31, 300);
+    expect_romaji("sono");
+    TEST_END();
+}
+
+static void test_continuous_space_before_shifted_char_order(void) {
+    TEST_BEGIN("continuous: unused O1 + O2 + char preserves Space -> shifted order");
+    chordis_engine_set_thumb_shift_mode_for_test(CHORDIS_THUMB_SHIFT_CONTINUOUS);
+
+    uint32_t k1[CHORDIS_KANA_SLOTS] = { KANA_NE, KANA_SO, KANA_ME, KANA_NONE, KANA_NONE };
+
+    press_thumb(CHORDIS_SHIFT_0, 30, 0);
+    press_thumb(CHORDIS_SHIFT_1, 31, 10); /* emits O1 tap, switches active to O2 */
+    press_kana(k1, 10, 20);               /* shifted by O2 -> "me" */
+    release_thumb(CHORDIS_SHIFT_0, 30, 30);
+    release_thumb(CHORDIS_SHIFT_1, 31, 40);
+
+    CHECK(mock_event_log[0].kind == MOCK_EVT_BINDING_PRESS &&
+          mock_event_log[1].kind == MOCK_EVT_BINDING_RELEASE,
+          "expected Space first");
+    int off = expect_romaji_at(2, "me");
+    CHECK(off == mock_event_count, "expected Space then shifted me");
+    TEST_END();
+}
+
 int main(int argc, char **argv) {
     if (argc > 1 && strcmp(argv[1], "-v") == 0) {
         mock_verbose = 1;
@@ -4920,6 +5214,16 @@ int main(int argc, char **argv) {
     test_direct_triple_combo_all_orders_and_no_2key_output();
     test_direct_triple_combo_match_modes_and_shifted();
     test_naginata_v18_preset_and_gairaion();
+
+    /* Thumb shift modes: oneshot (NICOLA-conformant) & continuous 5.7 */
+    test_oneshot_prefix_s5_and_no_continuous_shift();
+    test_oneshot_s5_second_char_and_timeout();
+    test_oneshot_process_b_repartition_and_tiebreak();
+    test_oneshot_slow_prefix_protected_from_process_b_and_d();
+    test_oneshot_process_d_sequential_and_postfix_chain();
+    test_oneshot_postfix_consumes_thumb_and_d1_gt_d2_enters_s5();
+    test_oneshot_multi_thumb_rollover();
+    test_continuous_space_before_shifted_char_order();
 
     fprintf(stderr, "\n%d run, %d failed\n", tests_run, tests_failed);
     return tests_failed == 0 ? 0 : 1;

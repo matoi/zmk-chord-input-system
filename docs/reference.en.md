@@ -298,6 +298,7 @@ kana and invokes its inner binding.
 | `default-combo-match-mode` | `"any-face"` | `"any-face"` / `"unshifted-only"` / `"active-face-only"` / `"shifted-only"` |
 | `sequential-ratio-threshold` | 2 | 1–5 |
 | `sequential-min-overlap-ms` | 20 | 0–500 |
+| `thumb-shift-mode` | `"continuous"` | `"oneshot"` / `"continuous"` |
 | `thumb-watchdog-ms` | 5000 | 1000–60000 |
 | `default-hold-tap-flavor` | `"balanced"` | `"balanced"` / `"tap-preferred"` |
 | `default-hold-trigger-on-release` | `false` | boolean |
@@ -312,6 +313,11 @@ auto-off completes (defaults to `source-id = 0`'s `keycode`, or `LANG2` if
 unregistered; `0` disables emission).
 `sequential-ratio-threshold` is a dimensionless multiplier applied to the
 overlap duration in thumb-shift sequential detection; it is not a millisecond value.
+`thumb-shift-mode` selects the prefix thumb-shift model: `"oneshot"` (default in
+the NICOLA preset) implements NICOLA-conformant one-shot consumption, S5 buffering,
+thumb–char–thumb repartitioning, and symmetric sequential detection; `"continuous"`
+(default in the Naginata preset and when omitted in DTS) provides SandS-style
+continuous shift with immediate emission.
 Character-combo rollover controls:
 - `combo-max-gap-ms`: optional press-to-press gap upper bound (ms); `0` uses `combo-timeout-ms`.
 - `combo-sequential-min-overlap-ms` / `combo-sequential-ratio-threshold`: on a crossing release (`key1 ON → key2 ON → key1 OFF`), if `overlap < min-overlap` or `gap > overlap × ratio`, the engine treats it as sequential rollover (commits `key1` standalone and keeps `key2` in `CHAR_WAIT`). The default `ratio = 1` matches Naginata-style (`overlap >= gap`); `0` disables each check. Nested releases (`key2` released before `key1`) always resolve as a combo.

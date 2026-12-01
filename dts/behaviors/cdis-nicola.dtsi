@@ -32,6 +32,7 @@
         combo-timeout-ms = <300>;
         sequential-ratio-threshold = <2>;
         sequential-min-overlap-ms = <20>;
+        thumb-shift-mode = "oneshot";
         thumb-watchdog-ms = <5000>;
         /*
          * Auto-off: deactivate NICOLA when specific mod+key combos are pressed.
