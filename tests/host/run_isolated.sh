@@ -11,7 +11,7 @@ test_cc=${CC:-cc}
 compile_runner() {
     output=$1
     shift
-    "$test_cc" -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter -g -O1 \
+    "$test_cc" -std=c11 -Wall -Wextra -Werror -Wvla -Wno-unused-parameter -g -O1 \
         -fsanitize=address,undefined -fno-omit-frame-pointer \
         -DCHORDIS_HOST_TEST "$@" \
         "-I$repo_root/tests/host/stubs" "-I$repo_root/include" \
@@ -37,7 +37,7 @@ compile_runner "$test_tmp/test_tracker_overflow" \
 # Compile and run the behavior adapter + DT listener suite under the same
 # sanitizers. Uses adapter_stubs ahead of stubs so the real behavior_cdis*.c
 # files and engine listeners build unmodified against DT test fixtures.
-"$test_cc" -std=c11 -Wall -Wextra -Werror -Wno-unused-parameter -g -O1 \
+"$test_cc" -std=c11 -Wall -Wextra -Werror -Wvla -Wno-unused-parameter -g -O1 \
     -fsanitize=address,undefined -fno-omit-frame-pointer \
     -DCHORDIS_HOST_TEST -DCHORDIS_ADAPTER_HOST_TEST \
     "-I$repo_root/tests/host/adapter_stubs" \
@@ -61,6 +61,41 @@ compile_runner "$test_tmp/test_tracker_overflow" \
     "$repo_root/tests/host/mock_runtime.c" \
     "$repo_root/tests/host/test_adapters.c"
 "$test_tmp/test_adapters"
+
+# Embedded stack-frame & VLA guard (compiled without ASan so sanitizer redzones
+# do not distort stack frames). 384 B on 64-bit host corresponds to <= 256 B on
+# 32-bit ARM (which CMakeLists.txt enforces directly via -Wstack-usage=256).
+for src in \
+    "$repo_root/behaviors/behavior_cdis.c" \
+    "$repo_root/behaviors/behavior_cdis_kana.c" \
+    "$repo_root/behaviors/behavior_cdis_thumb.c" \
+    "$repo_root/behaviors/behavior_cdis_source.c" \
+    "$repo_root/behaviors/behavior_cdis_layer.c" \
+    "$repo_root/behaviors/behavior_cdis_passthrough.c" \
+    "$repo_root/behaviors/behavior_cdis_passthrough_hold.c" \
+    "$repo_root/behaviors/behavior_cdis_passthrough_word.c" \
+    "$repo_root/behaviors/chordis_char_combo.c" \
+    "$repo_root/behaviors/chordis_engine.c" \
+    "$repo_root/behaviors/chordis_host_sync.c" \
+    "$repo_root/behaviors/chordis_passthrough_state.c" \
+    "$repo_root/behaviors/chordis_release_retry.c" \
+    "$repo_root/behaviors/chordis_sources.c"
+do
+    "$test_cc" -std=c11 -O2 -Wall -Wextra -Werror -Wvla \
+        -Wframe-larger-than=384 -Wno-unused-parameter \
+        -DCHORDIS_HOST_TEST -DCHORDIS_ADAPTER_HOST_TEST \
+        "-I$repo_root/tests/host/adapter_stubs" \
+        "-I$repo_root/tests/host/stubs" \
+        "-I$repo_root/include" \
+        -c "$src" -o "$test_tmp/$(basename "$src").lint.o"
+done
+
+# Static guard: firmware sources must not use heap allocation or alloca().
+if grep -En '\b(k_malloc|k_calloc|k_aligned_alloc|malloc|calloc|realloc|alloca)\s*\(' \
+    "$repo_root"/behaviors/*.c; then
+    echo "firmware sources must not use dynamic heap allocation or alloca()" >&2
+    exit 1
+fi
 
 combo_count=$(awk '
     /compatible = "zmk,chord-input-char-combo"/ { count++ }

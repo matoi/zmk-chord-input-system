@@ -54,3 +54,17 @@ temporary directory, do not run it. Report the constraint instead.
 At the end of validation, confirm that temporary artifacts were removed and
 that the repository and any shared build environment have no unintended
 changes.
+
+## Embedded stack and memory guardrails
+
+Firmware code targets microcontrollers with small fixed Zephyr thread stacks
+(1,024 B default `main` / `SYS_INIT` stack, 2,048 B default `sysworkq` stack).
+
+- Do not place large structs or arrays on the stack (especially in `SYS_INIT`),
+  and do not use VLAs, `alloca()`, or dynamic heap allocation (`k_malloc` /
+  `malloc`) in `behaviors/*.c`.
+- Keep the per-module compiler guardrails in `CMakeLists.txt`
+  (`-Werror=stack-usage=256` on GCC, `-Wframe-larger-than=256` on Clang) and
+  the non-ASan `-Wframe-larger-than=384` / `-Wvla` / heap checks in
+  `tests/host/run_isolated.sh` passing rather than raising limits to hide
+  avoidable stack allocations.

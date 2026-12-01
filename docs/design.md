@@ -180,8 +180,9 @@ ZMK（BLE 有効時）の既定値は次の通り小さい：
 実装時は以下を徹底する：
 
 - 大きな構造体や配列をローカル変数（スタック）に確保しない。特に `SYS_INIT` 関数内では数十バイト規模に抑える。
-- 再帰呼び出しを避ける。
-- 構造体やコールチェーンを変更した際は、`arm-zephyr-eabi-gcc -fstack-usage` で生成される `.su` ファイルから関数別スタック使用量を確認する。
+- 再帰呼び出しや可変長配列（VLA）・`alloca()` を避ける。
+- 機械的ガードとして、[CMakeLists.txt](../CMakeLists.txt) でモジュール配下の `.c` に限定して `-Werror=stack-usage=256`（Clang では `-Wframe-larger-than=256 -Werror=frame-larger-than`）を強制し、[tests/host/run_isolated.sh](../tests/host/run_isolated.sh) でも非 ASan `-O2` ビルドでの `-Wframe-larger-than=384`・`-Wvla`・ヒープ確保／`alloca()` 禁止チェックを毎回実行する。
+- 構造体やコールチェーンを大きく変更した際は、`arm-zephyr-eabi-gcc -fstack-usage` で生成される `.su` ファイルから関数別スタック使用量も確認する。
 
 ### Flash / RAM 配置と永続リソース
 
