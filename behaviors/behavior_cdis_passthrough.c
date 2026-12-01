@@ -188,13 +188,20 @@ static const struct behavior_driver_api behavior_cdis_passthrough_driver_api = {
     .binding_released = cdis_pt_binding_released,
 };
 
+static int behavior_cdis_passthrough_init(const struct device *dev) {
+    (void)dev;
+    chordis_register_behavior_api(&behavior_cdis_passthrough_driver_api,
+                                  CHORDIS_BINDING_OTHER_CHORDIS, NULL);
+    return 0;
+}
+
 #define NCPT_INST(n)                                                                               \
     static const struct behavior_cdis_passthrough_config                                         \
         behavior_cdis_passthrough_config_##n = {                                                 \
             .binding = ZMK_KEYMAP_EXTRACT_BINDING(0, DT_DRV_INST(n)),                             \
             .boundary_only = DT_INST_PROP(n, boundary_only),                                      \
         };                                                                                        \
-    BEHAVIOR_DT_INST_DEFINE(n, NULL, NULL, NULL,                                                  \
+    BEHAVIOR_DT_INST_DEFINE(n, behavior_cdis_passthrough_init, NULL, NULL,                        \
                             &behavior_cdis_passthrough_config_##n, POST_KERNEL,                  \
                             CONFIG_KERNEL_INIT_PRIORITY_DEFAULT,                                   \
                             &behavior_cdis_passthrough_driver_api);

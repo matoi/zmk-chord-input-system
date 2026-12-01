@@ -43,6 +43,37 @@ enum chordis_thumb_side {
 #define CHORDIS_MAX_SHIFTS 4
 #define CHORDIS_KANA_SLOTS (CHORDIS_MAX_SHIFTS + 1)
 
+/* ── Hold-tap flavor ──────────────────────────────────────── */
+
+enum chordis_ht_flavor {
+    CHORDIS_HT_FLAVOR_INHERIT = 0,
+    CHORDIS_HT_FLAVOR_BALANCED = 1,
+    CHORDIS_HT_FLAVOR_TAP_PREFERRED = 2,
+    /* Future: CHORDIS_HT_FLAVOR_HOLD_PREFERRED,
+     *         CHORDIS_HT_FLAVOR_TAP_UNLESS_INTERRUPTED */
+};
+
+/* ── Binding classification for position listener ─────────── */
+
+enum chordis_binding_kind {
+    CHORDIS_BINDING_EXTERNAL = 0,
+    CHORDIS_BINDING_CHAR = 1,
+    CHORDIS_BINDING_THUMB = 2,
+    CHORDIS_BINDING_OTHER_CHORDIS = 3,
+};
+
+struct device;
+typedef const uint32_t *(*chordis_behavior_kana_fn_t)(const struct device *dev);
+
+/**
+ * Register a Chordis behavior driver API pointer so the position listener
+ * can classify effective bindings across layers without hard-linking
+ * optional behavior adapters. Safe to call multiple times (idempotent).
+ */
+void chordis_register_behavior_api(const void *api,
+                                   enum chordis_binding_kind kind,
+                                   chordis_behavior_kana_fn_t get_kana_fn);
+
 /* ── Configuration (read from DT cdis_config node) ──────────── */
 
 struct chordis_timing_config {
@@ -54,8 +85,10 @@ struct chordis_timing_config {
     uint32_t sequential_ratio_threshold;
     uint32_t sequential_min_overlap_ms;
     uint32_t thumb_watchdog_ms;
-    /* Hold-tap globals. Per-key chordis_hold_config fields with value 0
-     * inherit these (see tracker_apply_hold). */
+    /* Hold-tap globals. Per-key chordis_hold_config fields with value 0 /
+     * INHERIT inherit these (see tracker_apply_hold). */
+    enum chordis_ht_flavor default_ht_flavor;
+    bool     default_hold_trigger_on_release;
     uint32_t default_tapping_term_ms;
     uint32_t default_quick_tap_ms;
     uint32_t default_require_prior_idle_ms;
@@ -66,25 +99,25 @@ struct chordis_timing_config {
 
 struct chordis_hold_config {
     struct zmk_behavior_binding binding;     /* hold action, e.g. &kp LSHFT */
+    enum chordis_ht_flavor flavor;           /* INHERIT / BALANCED / TAP_PREFERRED */
     uint32_t tapping_term_ms;                /* time to confirm hold */
-    uint32_t quick_tap_ms;                   /* repeat-typing protection */
-    /* require-prior-idle-ms (rolling-input protection).
-     * If non-zero, force this key to resolve as tap when any key was
-     * released within this window prior to its press. 0 = inherit global
-     * (timing.default_require_prior_idle_ms). */
+    uint32_t quick_tap_ms;                   /* press-based repeat-typing protection */
+    /* require-prior-idle-ms (press-based rolling-input protection).
+     * 0 = inherit global (timing.default_require_prior_idle_ms),
+     * 1 = explicitly disable per key. */
     uint32_t require_prior_idle_ms;
-    /* Short grace period after a plain combo partner is released before an
-     * undecided peer commits to HOLD. 0 = inherit global
-     * (timing.hold_after_partner_release_ms). */
+    /* Short grace period after a combo- or thumb-conflicting partner is
+     * released before an undecided hold-tap commits to HOLD.
+     * 0 = inherit global (timing.hold_after_partner_release_ms),
+     * 1 = minimize (0 ms grace under balanced). */
     uint32_t hold_after_partner_release_ms;
-    /* hold-required-key-positions (Slice G).
-     * Pointer to a list of key positions that may act as hold partners.
-     * Stricter than ZMK's hold-trigger-key-positions: if the first non-self
-     * key pressed during the undecided window is NOT in this list, hold is
-     * denied immediately and the press resolves as a plain tap. NULL or
-     * count==0 disables the restriction (any partner permits hold). */
-    const int32_t *hold_required_positions;
-    uint32_t       hold_required_positions_count;
+    /* ZMK-compatible positional hold-tap trigger positions.
+     * NULL or count == 0 disables the restriction. */
+    const int32_t *hold_trigger_positions;
+    uint32_t       hold_trigger_positions_count;
+    /* Defer positional hold-tap decision until a captured key is released.
+     * Effective value is hold_trigger_on_release || timing.default_hold_trigger_on_release. */
+    bool           hold_trigger_on_release;
 };
 
 /* ── Public API ───────────────────────────────────────────── */
@@ -107,6 +140,18 @@ void chordis_engine_init(void);
 void chordis_on_char_pressed(const uint32_t kana[CHORDIS_KANA_SLOTS],
                             struct zmk_behavior_binding_event event,
                             const struct chordis_hold_config *hold);
+
+/**
+ * Attempt to handle a hold-tap character key pressed while already in
+ * modifier/hold passthrough (enabling same-hand multi-mod stacking and
+ * opposite-hand HT shortcuts regardless of default-layer bindings).
+ * Returns true if the engine accepted the key as an undecided passthrough-tap
+ * hold-tap (so release must route to chordis_on_char_released); returns false
+ * if hold was immediately suppressed and the caller should invoke the
+ * default-layer binding directly.
+ */
+bool chordis_on_char_pressed_passthrough_ht(struct zmk_behavior_binding_event event,
+                                            const struct chordis_hold_config *hold);
 
 /**
  * Returns true if any tracker has a confirmed hold action active.
@@ -285,6 +330,14 @@ void chordis_engine_reset_test_state(void);
 /* ── Character combo support ────────────────────────────────── */
 
 /**
+ * Maximum captured position_state_changed events during an undecided hold-tap.
+ * Set via Kconfig CONFIG_ZMK_CHORDIS_HT_MAX_CAPTURED_EVENTS.
+ */
+#ifndef CONFIG_ZMK_CHORDIS_HT_MAX_CAPTURED_EVENTS
+#define CONFIG_ZMK_CHORDIS_HT_MAX_CAPTURED_EVENTS 8
+#endif
+
+/**
  * Maximum number of character-character combos (e.g. き+や → きゃ).
  * Set via Kconfig CONFIG_ZMK_CHORDIS_MAX_CHAR_COMBOS.
  */
@@ -338,3 +391,10 @@ void chordis_engine_set_globals(uint32_t default_tapping_term_ms,
  * existing call sites' signatures stable.
  */
 void chordis_engine_set_require_prior_idle_global(uint32_t default_require_prior_idle_ms);
+
+/**
+ * Override hold-tap flavor and hold-trigger-on-release globals at runtime
+ * (primarily for host tests).
+ */
+void chordis_engine_set_ht_defaults(enum chordis_ht_flavor default_flavor,
+                                    bool default_hold_trigger_on_release);

@@ -107,7 +107,8 @@ bindingを持つChordisシフトキーを、文脈に応じて親指キーと呼
 
 かな面に加えて`hold-behavior`を持ち、tapなら文字入力、holdなら指定behaviorとして
 動作するChordis文字キーをいう。通常のZMK hold-tapで外側から包まず、Chordisの
-状態機械内で判定する。
+イベントキャプチャと状態機械で判定する。未確定中は後続の`position_state_changed`
+イベントを捕捉し、tapまたはholdの決着後にZMKのイベント配送経路へ再送出する。
 
 ### 2.11 tracker
 
@@ -350,9 +351,14 @@ hold-tap文字がcombo candidateでもある場合、`combo-timeout-ms`の満了
 
 #### 5.2.3 hold-tap文字
 
-hold-tap文字がholdへ確定せずOFFになった場合、tapとして単独面を出力する。ただし、
-別trackerとのcomboまたはrolling解決が保留されている場合は、その解決規則を優先
-する。
+hold-tap文字がholdへ確定せずtapとして決着した場合、hold資格を外した通常文字または
+combo candidateとして扱う。
+
+- combo candidateでない場合、単独OFFでtap確定した後も5.2.1と同じく残りの
+  `timeout-ms`窓の間は`CHAR_WAIT`に残り、後追い親指シフト（Postfix）を受理する
+  （次の文字到着またはタイムアウトで単独面を確定する）。
+- combo candidateである場合、または別trackerとのcombo・rolling・Postfix解決が
+  保留されている場合は、通常のcomboおよび親指シフトの解決規則に従う。
 
 ### 5.3 文字・親指・文字の割り当て
 
@@ -497,71 +503,162 @@ comboが成立しなければ、両キーを各単独面として出力する。
 
 ### 5.9 文字キー内蔵hold-tap
 
-#### 5.9.1 基本判定
+#### 5.9.1 基本判定・`flavor`・イベントキャプチャ
 
-hold-tap文字は、個別の`tapping-term-ms`満了までにtapへ確定しなければhold候補と
-なる。値が0ならglobal値を継承し、global既定値は200 msである。
+hold-tap文字は、押下時点で`quick-tap-ms`または`require-prior-idle-ms`により即tapへ
+固定されない限り、未確定hold-tap（`undecided_ht`）となる。同時に未確定となる
+Chordis hold-tapは最大1つとし、その間に到着する他キーの`position_state_changed`
+イベントはイベントリスナー層で捕捉（`captured_events`）する。
 
-キー単独holdでは、物理的に押され続け、rolling blockerがなければtapping termで
-hold bindingをpressする。
+ただし、`undecided_ht`の押下より前から物理的に押されていた先行キーのreleaseは捕捉
+せずそのまま下流へ通過させる（他キーのrelease判定にも含めない）。
+
+tap/holdの基本判定は`flavor`で指定する。per-keyの`"inherit"`（既定）は
+`&cdis_config`の`default-hold-tap-flavor`（既定`"balanced"`）を継承する。
+
+- **`"balanced"`（既定）**:
+  - hold-tap自身のrelease → `TAP`
+  - 捕捉した他キーのrelease → `HOLD`（割り込み確定。ただし5.9.5のpositional制約および5.9.6のChordis競合猶予を適用する）
+  - `tapping-term-ms`満了 → `HOLD`（タイマー確定。ただし5.9.4の先行plain抑止および5.9.5のpositional制約を適用する）
+  - 捕捉した他キーのpress → 未確定のまま継続（ただし5.9.6の3キーコンボ優先・猶予中割り込みを除く）
+- **`"tap-preferred"`**:
+  - hold-tap自身のrelease → `TAP`
+  - `tapping-term-ms`満了 → `HOLD`（タイマー確定。ただし5.9.4・5.9.5・5.9.6の制約を適用する）
+  - 捕捉した他キーのpress／release → 未確定のまま継続
+
+`tapping-term-ms`はper-keyの0でglobal値（既定200 ms）を継承する。
+
+決着時の処理は次のとおりとする。
+
+- **TAP決着**: hold資格を外して`undecided_ht`を解除し、捕捉していたイベント列を
+  元の押下／解放時刻を保ったままZMKのイベント配送経路（`ZMK_EVENT_RAISE_AT`）へ
+  順に再送出する。hold-tap自身のreleaseが契機の場合は、再送出後にそのrelease自身を
+  下流へ通過させ、通常のcombo・交差ロールオーバー・Postfix判定へ合流させる。
+- **HOLD決着**: 5.9.7の出力順序に従い先行plainかなを確定してから`hold-behavior`を
+  pressし、trackerを`TRK_HOLD`へ遷移させて`undecided_ht`を解除したうえで、捕捉して
+  いたイベント列を`ZMK_EVENT_RAISE_AT`で順に再送出する。
 
 #### 5.9.2 quick tap
 
-同じpositionの前回releaseからの間隔が`quick-tap-ms`未満の再押下はtapへ固定する。
-per-keyの0はglobal継承、1 msは非0 globalを実質無効化する指定として扱う。
-履歴は物理press/releaseに結び付ける。comboや親指参加によって論理trackerが
-releaseより先に解決されても、その後の物理releaseは次回のquick tap判定に使う。
+ZMK標準のhold-tapと同様に、直前の非修飾tap記録（`last_tapped`）の**押下時刻**を
+基準として判定する。直前のtapが**同一の物理position**であり、かつ
+`今回押下時刻 - last_tapped.押下時刻 < quick-tap-ms`であれば、即座にtapへ固定する。
+
+間に別キーのtapを挟んだ場合は`last_tapped`のpositionが更新されるためquick tapは
+発火しない。また、holdへ確定（`TRK_HOLD`）したキーの押下および解放は`last_tapped`
+を更新しない（`Cmd+C → Cmd+V`などの連続ショートカットを阻害しないため）。
+
+per-keyの0はglobal継承（既定0＝無効）、1 msは非0 globalを個別に実質無効化する
+指定として扱う。
 
 #### 5.9.3 prior idle
 
-hold-tapキー自身の押下と直前のいずれかのキーreleaseとの間隔が
-`require-prior-idle-ms`未満ならtapへ固定する。前回releaseは同じpositionでも
-対象とする。
+ZMK標準と同様に、直前の非修飾tap記録（`last_tapped`）の**押下時刻**とhold-tapキー
+自身の押下時刻との差が`require-prior-idle-ms`未満なら、即座にtapへ固定する。
+
+`last_tapped`は次の操作で更新する。
+
+1. 通常（非hold-tap）文字キーの押下（押下時刻を記録）
+2. hold-tap文字キーのtap確定（元の押下時刻を記録）
+3. 親指単独tapの出力（親指の押下時刻を記録）
+4. 修飾キー以外のkeycode press（現在の`last_tapped`より厳密に新しい時刻の場合のみ記録し、同一時刻のローマ字展開で`position`を上書きしない）
+
+同じpositionの直前tapも対象とする。hold確定した修飾キーや明示的modifier keycode
+では更新しない。per-keyの0はglobal継承（既定0＝無効）、1 msは非0 globalを個別に
+実質無効化する指定として扱う。
 
 #### 5.9.4 prior plain blocker
 
 先行するplain文字が物理的に押されている途中でhold-tap文字が押された場合、その
-hold-tapはtapping termだけではholdへ昇格しない。先行plainの物理release後に、
-他の条件を満たせばholdへ進める。
+hold-tapは`tapping-term-ms`満了だけでは単独holdへ昇格しない。先行plainの物理
+release後に、他の条件を満たせばholdへ進める。
 
-先行plainと後続hold-tapが登録済みcomboを作る場合は、次のように解決する。
+先行plainと後続hold-tapが登録済み文字comboを作る場合、先行plainはhold-tapより
+前に押されているためそのreleaseは捕捉されずエンジンへ直接届く。release時は次の
+ように解決する。
 
-- 後続hold-tapがtap: comboを出力
-- 後続hold-tapがhold: 先行plainをかなとしてcommitしてからhold bindingをpress
+- 交差解放ロールオーバー規則（5.2.2）により逐次打鍵と判定された場合: 先行plainを
+  単独面で確定し、後続hold-tapは未確定のまま継続する
+- 同時打鍵候補の場合: `hold-after-partner-release-ms`の猶予を適用する。`"balanced"`
+  では`先行plain release + hold-after-partner-release-ms`（1 ms以下なら即確定）、
+  `"tap-preferred"`では`max(HT押下 + tapping-term-ms, 先行plain release + hold-after-partner-release-ms)`
+  をdeadlineとする。猶予内にhold-tapがreleaseされればcomboを出力し、猶予が満了すれ
+  ば先行plainをかなとしてcommitしてからhold bindingをpressする
 
 先行文字へmodifierを遡及適用しない。
 
-#### 5.9.5 hold partnerの制限
+#### 5.9.5 positional hold-tap（`hold-trigger-key-positions` / `hold-trigger-on-release`）
 
-`hold-required-key-positions`が設定されている場合、未確定中に押された最初の
-non-self positionだけでhold許可を決める。
+ZMK標準のpositional hold-tapと同じ意味論でhold許可を判定する。`flavor`判定が
+未確定以外（`TAP` / `HOLD_INTERRUPT` / `HOLD_TIMER`）を返したときに適用する。
 
-- list内: hold資格を維持する
-- list外: holdを禁止しtapへ固定する
-- 一度決めた結果を後続partnerで反転しない
-- partnerなしの単独holdは通常どおり許可する
+1. `hold-trigger-key-positions`が空の場合: 制限なし
+2. 未確定中に他キーが押されていない（単独hold）場合: 制限なし
+3. 最初に捕捉された他キーの押下position（`first_other_pressed_pos`）が
+   `hold-trigger-key-positions`に含まれる場合: hold許可
+4. 含まれない場合:
+   - 実効`hold-trigger-on-release`が`false`なら`TAP`へ強制する
+   - 実効`hold-trigger-on-release`が`true`なら:
+     - 捕捉した他キーのrelease（`first_other_released_pos`）がまだない場合:
+       `HOLD_INTERRUPT`は未確定へ戻して解放を待つ。`HOLD_TIMER`および`TAP`はそのまま
+       維持する（同手複数修飾の単独長押し等を許可する）
+     - `first_other_released_pos`が`hold-trigger-key-positions`に含まれる場合:
+       hold許可（同手multi-mod `A(LGUI)↓ → D(LSHFT)↓ → I(右手)↓ → I↑`等を許可する）
+     - 含まれない場合: `TAP`へ強制する
 
-#### 5.9.6 partner releaseの猶予
+DTSのboolean仕様上、実効`hold-trigger-on-release`は
+`per-keyのhold-trigger-on-release || &cdis_configのdefault-hold-trigger-on-release`
+とする。
 
-plain combo partnerが先にreleaseされ、hold-tapが未確定の場合、次のdeadlineの
-遅い方まで待つ。
+#### 5.9.6 Chordisコンボ・親指競合の猶予（`hold-after-partner-release-ms`）
 
-```text
-max(HT押下 + tapping-term-ms,
-    partner release + hold-after-partner-release-ms)
-```
+未確定hold-tap中に最初の他キー`K`が捕捉されたとき、アクティブレイヤーを`&trans`
+透過しつつ走査して`K`の実効bindingを調べ、Chordis競合相手
+（`partner_is_combo_ambiguous`）であるかを判定する。
 
-猶予内にhold-tapがreleaseされればtapまたはcomboを優先する。releaseされなければ
-holdを確定する。複数hold-tapが同じplain releaseに関わる場合は、それぞれの
-effective deadlineの最大値を使う。
+1. `K`がChordis文字キーであり、`K`の押下時刻がhold-tapの`combo-timeout-ms`窓内かつ
+   `combo-max-gap-ms`以内であって、両者が登録済み2キーcomboまたは3キーcombo／
+   potential chainを構成する → 競合あり
+2. `K`がChordis親指キーであり、`Kの押下時刻 - HT押下時刻 < timeout-ms` → 競合あり
+   （Postfix親指シフトと競合）
+3. 上記以外（非コンボ文字、ギャップ超過、`timeout-ms`以降の親指、外部binding、
+   その他のChordis behavior） → 競合なし
 
-#### 5.9.7 hold確定時の出力順序
+競合ありの場合の動作は次のとおりとする。
+
+- **`"balanced"`で`HOLD_INTERRUPT`（捕捉キーのrelease）がpositional判定を通過した
+  とき**: 即座にhold確定せず、`Kのrelease時刻 + hold-after-partner-release-ms`まで
+  猶予タイマー（`hold_commit_timer`）を待つ（`tapping-term-ms`を下限にしない）。
+  `hold-after-partner-release-ms <= 1`の場合は猶予0 msで即hold確定する。
+  - 猶予内にhold-tap自身がreleaseされればTAP決着→再送出によりcomboまたはPostfix
+    シフトを出力する
+  - 猶予中にコンボを構成しない別キーのpressが到着した場合は、修飾継続意図が明確と
+    みなし即座にHOLD決着→再送出する
+  - 猶予満了までhold-tapが押され続けていればHOLD決着→再送出する
+- **`"tap-preferred"`で競合相手がreleaseされたとき**: `tapping-term-ms`境界付近の
+  解放揺れを吸収するため、`max(HT押下 + tapping-term-ms, Kのrelease時刻 + hold-after-partner-release-ms)`
+  まで待つ。
+
+また、既に1つの文字キー`K1`が捕捉済みの状態で2つ目の文字キー`K2`が押され、
+`(HT, K1, K2)`がコンボ窓内で直接3キーcomboまたはchain comboを成立させる場合は、
+3キーcomboを優先してhold-tapを即座にTAP決着・再送出する。
+
+#### 5.9.7 hold確定時の出力順序とリプレイ
 
 - hold-tapより前に押されたplain文字は、hold bindingのpressより前にかなとして
   commitする
-- hold-tapより後に押され、そのholdのpartnerとなったplainキーは、hold確定後に
-  default layerの同一positionをpress、releaseする
-- hold中の新しいChordis文字キーは、default layerへpassthroughできる
+- hold-tapより後に押され捕捉されていたイベント列は、hold bindingのpress後に
+  `ZMK_EVENT_RAISE_AT`で順に下流リスナー（`behavior_hold_tap` → `combo` → `keymap`）
+  へ再送出する
+- 再送出はZMKの通常のアクティブレイヤーおよびbehavior解決を通るため、以下が成立する
+  - 修飾キーhold中のChordis文字キー・親指キーはdefault layerへpassthroughされる
+  - 非Chordisキー（`&kp ENTER`等）はhold修飾が掛かった状態でそのまま実行される
+  - レイヤーhold（`&mo`等）ではdefault layerではなく新しく有効化されたレイヤーの
+    bindingが実行される
+  - 押下と解放が独立して再送出されるため、`tapping-term-ms`前から押し続けた相手キー
+    も物理releaseまで押下状態とリピートを維持する
+  - 捕捉列に別のhold-tap文字キーが含まれる場合、再送出先でそれが次の`undecided_ht`
+    となり、後続の捕捉イベントを連鎖的に再捕捉して解決する
 
 #### 5.9.8 behavior失敗
 
@@ -577,8 +674,9 @@ effective deadlineの最大値を使う。
   影響下へかなを出力しない。上限に達しても成功しない場合は、永久ロックアウトを防ぐ
   ためエラーを記録して該当スロットを放棄し、通常処理へ復帰する
 
-> **NICOLAとの差分:** 文字キーのmodifier-on-hold、rolling保護、partner制約、
-> quick tapおよびbase-layer replayはChordis固有の拡張である。
+> **NICOLAとの差分:** 文字キーのhold-tap、イベントキャプチャ＆リプレイ、
+> `balanced`/`tap-preferred`、positional制約、quick tapおよびprior idleはChordis
+> 固有の拡張である。
 
 ### 5.10 親指単独打鍵
 
@@ -811,22 +909,27 @@ watchdogをcancelする。
 
 ### 6.3 hold-tap timer
 
-hold-tap trackerごとにtapping-term timerを持つ。partner releaseの猶予には
-hold-commit timerを使う。いずれのdeadlineも入力eventのtimestampを基準とし、
-work queueへの到着やcallback実行の遅延によって判定窓を延長しない。
+未確定hold-tapの`tapping-term-ms`満了と、競合相手release時の`hold-after-partner-release-ms`
+猶予（`hold_commit_timer`）を管理する。いずれのdeadlineも入力eventのtimestampを
+基準とし、work queueへの到着やcallback実行の遅延によって判定窓を延長しない。
 
 ### 6.4 設定の継承
 
-hold-tap timingは次の順に解決する。
+hold-tap timingおよびflavorは次の順に解決する。
 
-1. per-keyの非0値
+1. per-keyの明示値（数値の非0値、`flavor`の`"inherit"`以外）
 2. `&cdis_config`のglobal値
 3. engine fallback
+
+`hold-trigger-on-release`はDTS booleanの制約上、`per-key || global`（どちらかが
+`true`なら有効）として解決する。
 
 fallbackは次のとおりである。
 
 | 項目 | fallback |
 |---|---:|
+| flavor | `"balanced"` |
+| hold-trigger-on-release | `false` |
 | tapping term | 200 ms |
 | quick tap | 0（無効） |
 | require prior idle | 0（無効） |
@@ -902,17 +1005,25 @@ passthroughする。したがって、modifier解放直前のロールオーバ�
 
 ## 9. 外部binding境界
 
-Chordis文法外のmodifierまたはlayer behaviorをChordis-aware wrapperから呼ぶ場合、
-保留中のChordis入力を先にcommitし、その後でinner bindingをpressする。これにより
-後発modifierが先行かなのromajiへ適用されない。
+Chord Input layerが有効であり、passthrough中でなく、かつ未確定hold-tapが存在しない
+状態で、`IDLE`以外の保留入力があるときに、Chordis以外の外部binding（`&trans`で
+下位レイヤーへ透過した結果の`&kp ENTER`、`&lt`、`&mt`、`&mo`等を含む）が押された
+場合、Chordisの`position_state_changed`リスナーは下流のbehavior実行前に保留中の
+Chordis入力を自動的にcommit（flush）する。
 
-Chord Input layer上で、保留入力の解釈を変え得る`&kp LCTRL`、`&mo`などをwrapper
-なしで直接配置する構成はサポート対象外とする。内蔵hold-tapを使うか、
-Chordis-aware wrapperを使う。
+これにより、Chord Input layer上に直接または`&trans`経由で配置した外部キーでも、
+後発のmodifierやlayer切替が先行かなのromajiへ適用されない。なお、passthrough中
+（`TRK_HOLD`や明示的modifier有効中）は自動flushを行わないため、修飾中の外部キー押下
+で保持中のmodifierを解除することはない。
+
+Chordis文法外のmodifierまたはlayer behaviorをChord Input layer独自の配置で使い、
+passthrough時にdefault layerの同位置bindingへ分岐させたい場合は、従来どおり
+`zmk,behavior-chord-input-passthrough`（`ZMK_NC_PASSTHROUGH`）で包む。
 
 passthrough、implicit modifierまたはIME modeをactiveにするbehaviorも外部binding
 境界である。active状態またはIMEを変更する前に、保留中のChordis入力をcommit
-しなければならない。
+しなければならない（`&caps_word`・`&shift_word`等の状態を持つ外部providerの起動には
+第11章の`ZMK_CDIS_BOUNDARY`を使用する）。
 
 ## 10. Passthrough Word
 
@@ -1009,11 +1120,17 @@ ZMK behaviorに従う。
 
 ## 14. 異常系と復旧
 
-### 14.1 tracker上限
+### 14.1 tracker上限およびキャプチャキュー上限
 
 文字tracker、物理文字slot、物理親指slotはそれぞれ
 `CONFIG_ZMK_CHORDIS_MAX_TRACKERS`件を保持する。既定値は10、設定範囲は2〜32である。
 上限到達時は既存状態を回収して、新しい入力を黙って捨てない経路を選ぶ。
+
+未確定hold-tap中の捕捉イベント列（`captured_events`）は
+`CONFIG_ZMK_CHORDIS_HT_MAX_CAPTURED_EVENTS`件を保持する。既定値は8、設定範囲は
+4〜32である。満杯時に新しい捕捉対象イベントが到着した場合は、イベントを黙って捨てず
+未確定hold-tapを安全側（`TAP`）へ強制決着させて捕捉済みイベントをすべて再送出し、
+新しいイベントを下流へ通過させる。
 
 ### 14.2 combo上限
 
@@ -1026,19 +1143,25 @@ combo tableは`CONFIG_ZMK_CHORDIS_MAX_CHAR_COMBOS`件を保持する。既定値
 物理親指のrelease欠落は`thumb-watchdog-ms`を復旧境界とする。watchdog後の
 遅延releaseは無視する。
 
-### 14.4 flush
+### 14.4 flushおよびcancel
 
 mode OFFまたは外部binding境界のflushは、次を行う。
 
+- 未確定hold-tapがあれば`TAP`へ決着し、捕捉済みイベントをロック外で安全に再送出または回収する
 - active hold bindingを先にreleaseする
 - 保留文字を論理押下順に回収する
 - 未使用親指tapを必要に応じて出力する
 - timerとtrackerをclearする
 - `IDLE`へ戻る
 
+外部ホスト同期等によるcancel（出力なしの破棄）では、未確定hold-tapと捕捉済み
+イベントを出力せずに破棄し、timerとtrackerをclearして`IDLE`へ戻る。
+
 ### 14.5 排他
 
 通常event、timer callback、flushおよび状態照会は同じengine lockで保護する。
+`ZMK_EVENT_RAISE_AT`による捕捉イベントの再送出はリスナーおよびエンジンへ同期的に
+再入するため、必ずengine lockを解放してから実行する。
 
 ---
 

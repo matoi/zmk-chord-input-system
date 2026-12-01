@@ -42,6 +42,16 @@ config ZMK_CHORDIS_MAX_TRACKERS
       physical-thumb tracker table. Increase this only for layouts that can
       report more than ten relevant keys of one kind simultaneously.
 
+config ZMK_CHORDIS_HT_MAX_CAPTURED_EVENTS
+    int "Maximum captured position events during an undecided hold-tap"
+    default 8
+    range 4 32
+    help
+      Maximum number of position_state_changed events buffered while a
+      Chordis built-in hold-tap key is undecided. If the buffer fills, the
+      undecided hold-tap safely resolves as tap and replays all buffered
+      events before allowing the new event to bubble.
+
 config ZMK_BEHAVIOR_CHORDIS_PASSTHROUGH
     bool
     default y

@@ -51,6 +51,8 @@ static bool        current_failed = false;
 /* Return the singleton engine to a neutral state between scenarios. The
  * explicit releases also exercise harmless late-release handling. */
 static void test_state_cleanup(void) {
+    mock_binding_release_error = 0;
+    mock_binding_press_error = 0;
     chordis_engine_flush(0);
     /* Release both sides — noop if not active, but always clears thumb_physically_held */
     struct zmk_behavior_binding_event ev = { .position = 0, .timestamp = 0 };
@@ -61,6 +63,7 @@ static void test_state_cleanup(void) {
     /* Restore HT globals to engine static defaults so tests that mutate
      * them never leak into subsequent cases. */
     chordis_engine_set_globals(200, 0, 30);
+    chordis_engine_set_ht_defaults(CHORDIS_HT_FLAVOR_BALANCED, false);
     chordis_engine_set_require_prior_idle_global(0);
     chordis_engine_reset_test_state();
     chordis_clear_active_layer();
@@ -943,14 +946,6 @@ static const struct chordis_hold_config hold_lshft_1000_quick_5000 = {
     .quick_tap_ms    = 5000,
 };
 
-static const struct chordis_hold_config hold_lshft_hapr_10 = {
-    .binding = { .behavior_dev = "hold_dummy",
-                 .param1 = HOLD_BINDING_PARAM, .param2 = 0 },
-    .tapping_term_ms = 200,
-    .quick_tap_ms    = 0,
-    .hold_after_partner_release_ms = 10,
-};
-
 static void test_postfix_thumb_selects_newest_tracker_and_keeps_identity(void) {
     TEST_BEGIN("postfix thumb selects newest tracker and ignores sidecar release");
     uint32_t older[CHORDIS_KANA_SLOTS] = {
@@ -1049,18 +1044,38 @@ static void test_held_thumb_remains_logically_active_after_char_timeout(void) {
     TEST_END();
 }
 
+/* HT-aware press helper that also provides a shifted face. */
+static void press_char_ht_shift(uint32_t k0, uint32_t kshift0, uint32_t position,
+                                int64_t ts, const struct chordis_hold_config *hold) {
+    uint32_t kana[CHORDIS_KANA_SLOTS] = { k0, kshift0, KANA_NONE, KANA_NONE, KANA_NONE };
+    press_kana_ht(kana, position, ts, hold);
+}
+
 /*
  * 15. Hold-tap key tapped (released before tapping_term) → kana output, no hold.
+ *     Per spec §5.2.3, a non-combo HT key remains in CHAR_WAIT for the
+ *     remaining timeout_ms window to accept a Postfix thumb shift, then emits
+ *     unshifted on timeout.
  */
 static void test_holdtap_tap(void) {
-    TEST_BEGIN("hold-tap: tap (release < tapping_term) → kana");
+    TEST_BEGIN("hold-tap: tap (release < tapping_term) → kana + Postfix window");
     /* Use KANA_KA which is not a combo candidate. */
     press_char_ht(KANA_KA, 10, 0, &hold_lshft_200);
     release_char(10, 50);
-    /* Release path should output unshifted "ka" and free the tracker. */
+    CHECK(mock_event_count == 0, "non-combo HT waits remaining timeout_ms for Postfix");
+    CHECK(!chordis_is_hold_active(), "no hold active after tap");
+    mock_advance_time(100);
     expect_romaji("ka");
     CHECK(mock_event_count == 4, "expected 4 events (k+a press/release), got %d", mock_event_count);
-    CHECK(!chordis_is_hold_active(), "no hold active after tap");
+
+    /* Non-combo HT released early still accepts Postfix thumb within timeout_ms. */
+    mock_reset();
+    press_char_ht_shift(KANA_KA, KANA_GA, 10, 200, &hold_lshft_200);
+    release_char(10, 240);
+    press_thumb(CHORDIS_SHIFT_0, 30, 270);
+    release_thumb(CHORDIS_SHIFT_0, 30, 310);
+    expect_romaji("ga");
+    CHECK(!chordis_is_hold_active(), "no hold active after Postfix tap");
     TEST_END();
 }
 
@@ -1138,77 +1153,14 @@ static void test_holdtap_combo_window_expires_independently(void) {
     press_char(KANA_YU, 11, 350);
     release_char(11, 360);
     release_char(10, 400);
-    expect_romaji("hiyu");
+    /* Combo window expired at 300ms so HI and YU must NOT form "hyu". */
+    expect_romaji("yuhi");
     CHECK(!chordis_is_hold_active(), "release before tapping term remains tap");
     TEST_END();
 }
 
 /*
- * 18. Slice D-1: HT + combo partner, both released within hold-after-partner-release window
- *     → combo "hyu" wins (HT release cancels hold-commit, eager combo resolve).
- *
- *     Sequence: press HI[HT], press YU, release YU, release HI.
- *     YU release schedules hold-commit (HT undecided + plain release).
- *     HI release runs combo_pending path: find_ht_undecided excludes
- *     released, YU is plain → no HT undecided remaining → combo resolves
- *     immediately. tracker_free(YU) cancels its hold_commit_timer.
- */
-static void test_holdtap_combo_partner_combo_wins(void) {
-    TEST_BEGIN("D-1: HT + partner, both released → combo");
-    press_char_ht(KANA_HI, 10, 0, &hold_lshft_200);
-    press_char(KANA_YU, 11, 30);
-    release_char(11, 50);   /* plain released first → hold-commit scheduled */
-    CHECK(mock_event_count == 0, "no output yet (hold-commit pending)");
-    release_char(10, 60);   /* HT released → eager combo resolve */
-    expect_romaji("hyu");
-    CHECK(!chordis_is_hold_active(), "no hold activated");
-    TEST_END();
-}
-
-/*
- * 19. Slice D-1: HT + combo partner, only plain released, hold-commit fires
- *     while HT still held → HT → HOLD, plain dropped (passthrough placeholder).
- *
- *     Verifies BIND_PRESS for hold binding fires from hold_commit_handler.
- *     Verifies BIND_RELEASE on HT release.
- */
-static void test_holdtap_combo_partner_hold_commit_to_hold(void) {
-    TEST_BEGIN("D-1: HT + partner, hold-commit fires → HOLD + base passthrough");
-    /* D-1.5: register base-layer binding for plain B's position so hold-commit
-     * can emit the passthrough press+release. */
-    mock_set_keymap_binding(11, "kp_dummy", BASE_BINDING_PARAM);
-    press_char_ht(KANA_HI, 10, 0, &hold_lshft_200);
-    press_char(KANA_YU, 11, 30);
-    release_char(11, 180);  /* plain released near boundary → grace extends HOLD */
-    CHECK(mock_event_count == 0, "no output yet");
-
-    CHECK(mock_fire_pending_timer(), "tapping-term should defer first");
-    CHECK(mock_event_count == 0, "still no output after defer");
-    CHECK(mock_fire_pending_timer(), "hold-commit should fire");
-    /* Expect: HT BIND_PRESS, base BIND_PRESS, base BIND_RELEASE */
-    CHECK(mock_event_count == 3, "expected 3 events, got %d", mock_event_count);
-    CHECK(mock_event_log[0].kind  == MOCK_EVT_BINDING_PRESS, "[0] BIND_PRESS");
-    CHECK(mock_event_log[0].value == HOLD_BINDING_PARAM,     "[0] hold binding");
-    CHECK(mock_event_log[0].timestamp == 210,                "[0] hold timestamp");
-    CHECK(mock_event_log[1].kind  == MOCK_EVT_BINDING_PRESS,   "[1] base BIND_PRESS");
-    CHECK(mock_event_log[1].value == BASE_BINDING_PARAM,       "[1] base binding");
-    CHECK(mock_event_log[2].kind  == MOCK_EVT_BINDING_RELEASE, "[2] base BIND_RELEASE");
-    CHECK(mock_event_log[2].value == BASE_BINDING_PARAM,       "[2] base binding");
-    CHECK(chordis_is_hold_active(), "hold should be active after hold-commit");
-
-    /* Release HT — should fire BIND_RELEASE and return to IDLE. */
-    release_char(10, 500);
-    CHECK(mock_event_count == 4, "expected 4 events, got %d", mock_event_count);
-    CHECK(mock_event_log[3].kind  == MOCK_EVT_BINDING_RELEASE, "[3] BIND_RELEASE");
-    CHECK(mock_event_log[3].value == HOLD_BINDING_PARAM,       "[3] hold binding");
-    CHECK(!chordis_is_hold_active(), "hold cleared after release");
-    TEST_END();
-}
-
-/*
- * 20. Slice D-1: HT released before partner → combo resolves immediately.
- *     This is the existing eager combo path; hold-after-partner-release window doesn't apply
- *     because the released tracker IS the HT.
+ * 20. HT released before combo partner → combo resolves immediately.
  */
 static void test_holdtap_combo_partner_ht_first(void) {
     TEST_BEGIN("D-1: HT released first → combo immediate");
@@ -1232,84 +1184,13 @@ static const struct chordis_hold_config hold_lctl_200 = {
     .quick_tap_ms    = 0,
 };
 
-static const struct chordis_hold_config hold_lctl_hapr_70 = {
-    .binding = { .behavior_dev = "hold_dummy",
-                 .param1 = HOLD_BINDING_PARAM_2, .param2 = 0 },
-    .tapping_term_ms = 200,
-    .quick_tap_ms    = 0,
-    .hold_after_partner_release_ms = 70,
-};
-
-/*
- * 21. Slice D-2: two HT-UNDECIDED keys coexist, plain combo partner B
- *     released → hold-commit resolves BOTH HTs to HOLD (multi-mod, e.g. Cmd+Shift).
- *
- *     HI[HT] → KA[HT] (no combo with HI) → YU[plain combo partner of HI]
- *     → release YU → hold-commit fires → both HTs become HOLD.
- */
-static void test_holdtap_multi_mod_hold_commit(void) {
-    TEST_BEGIN("D-2: two HT held, hold-commit resolves both → HOLD + base passthrough");
-    /* D-1.5: register base-layer binding for plain B's position. */
-    mock_set_keymap_binding(12, "kp_dummy", BASE_BINDING_PARAM);
-    press_char_ht(KANA_HI, 10,  0, &hold_lshft_200);  /* HT1 */
-    press_char_ht(KANA_KA, 11,  5, &hold_lctl_200);   /* HT2 — KA non-combo */
-    press_char(KANA_YU, 12, 10);                       /* plain combo partner of HI */
-    release_char(12, 195);                             /* hold-commit after both tapping terms */
-    CHECK(mock_event_count == 0, "no output yet");
-
-    CHECK(mock_fire_pending_timer(), "first tapping-term should defer");
-    CHECK(mock_event_count == 0, "still no output after first defer");
-    CHECK(mock_fire_pending_timer(), "second tapping-term should defer");
-    CHECK(mock_event_count == 0, "still no output after second defer");
-    CHECK(mock_fire_pending_timer(), "hold-commit should fire");
-
-    /* Expect: 2 HT BIND_PRESS + 1 base BIND_PRESS + 1 base BIND_RELEASE = 4 events. */
-    int ht_presses = 0;
-    int base_presses = 0;
-    int base_releases = 0;
-    uint32_t ht_seen[2] = { 0, 0 };
-    for (int i = 0; i < mock_event_count; i++) {
-        struct mock_event *e = &mock_event_log[i];
-        if (e->kind == MOCK_EVT_BINDING_PRESS && e->value == BASE_BINDING_PARAM) {
-            base_presses++;
-        } else if (e->kind == MOCK_EVT_BINDING_RELEASE && e->value == BASE_BINDING_PARAM) {
-            base_releases++;
-        } else if (e->kind == MOCK_EVT_BINDING_PRESS) {
-            if (ht_presses < 2) ht_seen[ht_presses] = e->value;
-            ht_presses++;
-        }
-    }
-    CHECK(ht_presses == 2, "expected 2 HT BIND_PRESS, got %d", ht_presses);
-    CHECK(mock_event_log[0].timestamp == 225, "hold-commit timestamp should be 225");
-    CHECK(base_presses == 1, "expected 1 base BIND_PRESS, got %d", base_presses);
-    CHECK(base_releases == 1, "expected 1 base BIND_RELEASE, got %d", base_releases);
-    bool got_p1 = (ht_seen[0] == HOLD_BINDING_PARAM   || ht_seen[1] == HOLD_BINDING_PARAM);
-    bool got_p2 = (ht_seen[0] == HOLD_BINDING_PARAM_2 || ht_seen[1] == HOLD_BINDING_PARAM_2);
-    CHECK(got_p1 && got_p2, "both hold bindings should fire");
-    CHECK(chordis_is_hold_active(), "hold should be active");
-
-    /* Release both HTs — each fires BIND_RELEASE, then state returns IDLE. */
-    release_char(11, 600);
-    release_char(10, 700);
-    CHECK(!chordis_is_hold_active(), "no hold after both released");
-    TEST_END();
-}
-
-/*
- * 22. Slice D-2: two HT-UNDECIDED keys, both released as taps (within
- *     tapping_term, no plain partner) → both kana output, no mod.
- *
- *     HI[HT] → KA[HT] (no combo) → release HI → release KA.
- *     Press path: KA arriving doesn't flush HI (HI is HT-UNDECIDED).
- *     HI release outputs "hi" but KA tracker remains; tracker_count > 0
- *     so state stays CHAR_WAIT. KA release outputs "ka".
- */
 static void test_holdtap_multi_mod_both_tap(void) {
     TEST_BEGIN("D-2: two HT, both tapped → both kana, no mod");
     press_char_ht(KANA_HI, 10, 0,  &hold_lshft_200);
     press_char_ht(KANA_KA, 11, 5,  &hold_lctl_200);
-    release_char(10, 30);  /* HI released first as tap */
-    release_char(11, 50);  /* KA released as tap */
+    release_char(10, 30);  /* HI (combo cand) released first → immediate tap */
+    release_char(11, 50);  /* KA (non-combo) released → waits remaining timeout_ms */
+    mock_advance_time(110);
     expect_romaji("hika");
     CHECK(!chordis_is_hold_active(), "no hold");
     TEST_END();
@@ -1328,9 +1209,10 @@ static void test_holdtap_multi_mod_combo_pair_identity(void) {
     expect_romaji("hyu");
 
     release_char(11, 60);
+    mock_advance_time(110);
     expect_romaji("hyuka");
 
-    release_char(12, 70);
+    release_char(12, 120);
     CHECK(!chordis_is_hold_active(), "no hold should remain");
     TEST_END();
 }
@@ -1355,60 +1237,8 @@ static void test_holdtap_press_failure_recovers(void) {
 }
 
 /*
- * 23. Slice D-1.5: hold-commit with no base-layer binding registered for plain B
- *     should still resolve HT → HOLD without crashing or emitting passthrough.
- */
-static void test_holdtap_hold_commit_no_base_binding(void) {
-    TEST_BEGIN("D-1.5: hold-commit with no base binding → HT only");
-    /* Note: no mock_set_keymap_binding() — keymap is empty after mock_reset */
-    press_char_ht(KANA_HI, 10, 0, &hold_lshft_200);
-    press_char(KANA_YU, 11, 30);
-    release_char(11, 180);
-    CHECK(mock_fire_pending_timer(), "tapping-term should defer first");
-    CHECK(mock_event_count == 0, "still no output");
-    CHECK(mock_fire_pending_timer(), "hold-commit should fire");
-    /* Only the HT BIND_PRESS — no base passthrough */
-    CHECK(mock_event_count == 1, "expected 1 event, got %d", mock_event_count);
-    CHECK(mock_event_log[0].kind  == MOCK_EVT_BINDING_PRESS, "[0] BIND_PRESS");
-    CHECK(mock_event_log[0].value == HOLD_BINDING_PARAM,     "[0] hold binding");
-    CHECK(chordis_is_hold_active(), "hold should be active");
-
-    release_char(10, 500);
-    CHECK(!chordis_is_hold_active(), "hold cleared");
-    TEST_END();
-}
-
-/*
- * 24. Slice D-3a: HT released after plain partner B was released but BEFORE
- *     the hold-commit timer fired. The hold-after-partner-release window should let HT escape
- *     to combo resolution rather than HOLD. Verifies tracker_free cancels
- *     the dangling hold-commit timer (no spurious hold-commit fire after combo).
- */
-static void test_holdtap_ht_release_hold_commit_recovery(void) {
-    TEST_BEGIN("D-3a: HT released within hold-commit gap → combo");
-    press_char_ht(KANA_HI, 10, 0, &hold_lshft_200);
-    press_char(KANA_YU, 11, 30);
-    release_char(11, 50);   /* plain released → hold-commit scheduled (fires at 130) */
-    CHECK(mock_event_count == 0, "no output yet (hold-commit pending)");
-    release_char(10, 70);   /* HT released BEFORE hold-commit fires → combo */
-    expect_romaji("hyu");
-    CHECK(!chordis_is_hold_active(), "no hold activated");
-    /* The hold-commit timer should have been cancelled by tracker_free.
-     * Firing pending should be a no-op (return false). */
-    CHECK(!mock_fire_pending_timer(), "no stray hold-commit timer should remain");
-    TEST_END();
-}
-
-/*
  * Globals (cdis_config fallback chain):
- *
- *   per-key tapping_term_ms == 0  → inherit timing.default_tapping_term_ms
- *   per-key quick_tap_ms    == 0  → inherit timing.default_quick_tap_ms
- *   per-key hold_after_partner_release_ms == 0
- *       → inherit timing.hold_after_partner_release_ms
  */
-
-/* Hold config with sentinel-0 timing fields → engine substitutes globals. */
 static const struct chordis_hold_config hold_lshft_inherit = {
     .binding = { .behavior_dev = "hold_dummy",
                  .param1 = HOLD_BINDING_PARAM, .param2 = 0 },
@@ -1445,9 +1275,6 @@ static void test_holdtap_globals_fallback_tapping_term_200(void) {
 static void test_holdtap_globals_per_key_overrides(void) {
     TEST_BEGIN("globals: per-key tt explicit overrides global");
     chordis_engine_set_globals(50 /* short global */, CHORDIS_KEEP, CHORDIS_KEEP);
-    /* hold_lshft_200 has tapping_term_ms=200 explicitly — must beat the
-     * 50ms global. The lone-hold path fires char_timeout first (extends),
-     * then tapping_term. */
     press_char_ht(KANA_KA, 10, 0, &hold_lshft_200);
     CHECK(mock_fire_pending_timer(), "char_timeout should fire (extend)");
     CHECK(mock_event_count == 0, "no output yet");
@@ -1457,88 +1284,8 @@ static void test_holdtap_globals_per_key_overrides(void) {
     TEST_END();
 }
 
-/* Global hold_after_partner_release_ms is consumed when scheduling the
- * hold-commit timer. Verify a non-default global value flows through. */
-static void test_holdtap_globals_hold_after_partner_release(void) {
-    TEST_BEGIN("globals: hold_after_partner_release_ms drives commit timer");
-    chordis_engine_set_globals(CHORDIS_KEEP, CHORDIS_KEEP, 40 /* short */);
-    mock_set_keymap_binding(11, "kp_dummy", BASE_BINDING_PARAM);
-    press_char_ht(KANA_HI, 10, 0, &hold_lshft_200);
-    press_char(KANA_YU, 11, 30);
-    release_char(11, 180);  /* near tapping-term: global grace extends to 220 */
-    CHECK(mock_fire_pending_timer(), "tapping-term should defer first");
-    CHECK(mock_event_count == 0, "still no output after defer");
-    CHECK(mock_fire_pending_timer(), "hold-commit timer should fire");
-    CHECK(mock_event_log[0].timestamp == 220,
-          "hold commit timestamp should be partner release + global grace");
-    CHECK(chordis_is_hold_active(), "HOLD activated via short global window");
-    release_char(10, 500);
-    TEST_END();
-}
-
-/* If the partner is released early, hold-after-partner-release must not make
- * HOLD commit before the HT key's tapping-term. The HT can still release
- * after the small grace window and before tapping-term to produce combo. */
-static void test_holdtap_hold_after_partner_release_does_not_preempt_tapping_term(void) {
-    TEST_BEGIN("globals: hold-after-partner-release never preempts tapping-term");
-    press_char_ht(KANA_HI, 10, 0, &hold_lshft_hapr_10);
-    press_char(KANA_YU, 11, 30);
-    release_char(11, 50);
-    release_char(10, 100);
-    expect_romaji("hyu");
-    CHECK(!chordis_is_hold_active(), "no hold activated");
-    TEST_END();
-}
-
-/* Near tapping-term, hold-after-partner-release may extend HOLD commit a
- * little so release-order jitter still resolves as combo. */
-static void test_holdtap_hold_after_partner_release_extends_near_tapping_term(void) {
-    TEST_BEGIN("globals: hold-after-partner-release extends near tapping-term");
-    press_char_ht(KANA_HI, 10, 0, &hold_lshft_hapr_10);
-    press_char(KANA_YU, 11, 30);
-    release_char(11, 195);
-    release_char(10, 202);
-    expect_romaji("hyu");
-    CHECK(!chordis_is_hold_active(), "no hold activated");
-    TEST_END();
-}
-
-/* Per-key hold_after_partner_release_ms beats the global default for the HT
- * that is pending on this plain partner. */
-static void test_holdtap_per_key_hold_after_partner_release(void) {
-    TEST_BEGIN("globals: per-key hold_after_partner_release_ms overrides global");
-    chordis_engine_set_globals(CHORDIS_KEEP, CHORDIS_KEEP, 50 /* global */);
-    press_char_ht(KANA_HI, 10, 0, &hold_lshft_hapr_10);
-    press_char(KANA_YU, 11, 30);
-    release_char(11, 195);
-    CHECK(mock_fire_pending_timer(), "tapping-term should defer first");
-    CHECK(mock_event_count == 0, "still no output after defer");
-    CHECK(mock_fire_pending_timer(), "hold-commit should fire at per-key deadline");
-    CHECK(mock_event_log[0].timestamp == 205,
-          "per-key grace should commit at 205ms");
-    TEST_END();
-}
-
-/* When several HTs can be resolved by the same plain partner release, use the
- * longest per-key grace so a short-window HT cannot truncate a longer one. */
-static void test_holdtap_per_key_hold_after_partner_release_max(void) {
-    TEST_BEGIN("globals: multi-HT hold_after_partner_release_ms uses max");
-    press_char_ht(KANA_HI, 10, 0, &hold_lshft_hapr_10);
-    press_char_ht(KANA_KA, 11, 5, &hold_lctl_hapr_70);
-    press_char(KANA_YU, 12, 10);
-    release_char(12, 195);
-    CHECK(mock_fire_pending_timer(), "first tapping-term should defer");
-    CHECK(mock_fire_pending_timer(), "second tapping-term should defer");
-    CHECK(mock_fire_pending_timer(), "hold-commit should finally fire");
-    CHECK(mock_event_count == 2, "expected 2 HT binds without base binding, got %d",
-          mock_event_count);
-    CHECK(mock_event_log[0].timestamp == 265,
-          "max effective deadline should commit at 265ms");
-    TEST_END();
-}
-
 /* Per-key quick_tap_ms = 0 inherits a non-zero global → repeat suppression
- * applies. */
+ * applies (press-timestamp based, matching ZMK standard). */
 static void test_holdtap_globals_inherit_quick_tap(void) {
     TEST_BEGIN("globals: per-key qt=0 inherits default_quick_tap_ms");
     chordis_engine_set_globals(CHORDIS_KEEP, 150 /* qt window */, CHORDIS_KEEP);
@@ -1546,8 +1293,7 @@ static void test_holdtap_globals_inherit_quick_tap(void) {
     release_char(10, 20);
     expect_romaji("hi");
 
-    /* Re-press 60ms after release (< inherited qt=150). Quick-tap
-     * suppression must drop has_hold even past tapping_term. */
+    /* Re-press 80ms after prior press (< inherited qt=150). */
     press_char_ht(KANA_HI, 10, 80, &hold_lshft_inherit);
     for (int i = 0; i < 4 && mock_fire_pending_timer(); i++) {
         if (chordis_is_hold_active()) break;
@@ -1611,22 +1357,19 @@ static void test_holdtap_prior_idle_gap_violated(void) {
     TEST_END();
 }
 
-/* The idle gate is based on the most recent release globally, including the
- * same physical key. This is distinct from quick-tap, which is position
- * history and can be disabled independently. */
+/* The idle gate is based on the most recent non-modifier tap press globally,
+ * including the same physical key (spec §5.9.3). */
 static void test_holdtap_prior_idle_same_key_release_counts(void) {
-    TEST_BEGIN("prior-idle: same-key prior release counts");
+    TEST_BEGIN("prior-idle: same-key prior tap counts (press-based)");
     press_char_ht(KANA_KE, 10, 0, &hold_lshft_prior_idle_100);
     release_char(10, 20);
-    expect_romaji("ke");
-
-    /* Gap 60 ms < 100 ms gate. quick_tap_ms is 0, so only prior-idle can
-     * suppress HOLD here. */
+    /* Gap 80 ms from press at 0 (< 100 ms gate). quick_tap_ms is 0. */
     press_char_ht(KANA_KE, 10, 80, &hold_lshft_prior_idle_100);
+    expect_romaji("ke");
     for (int i = 0; i < 4 && mock_fire_pending_timer(); i++) {
         if (chordis_is_hold_active()) break;
     }
-    CHECK(!chordis_is_hold_active(), "same-key prior release must suppress HOLD");
+    CHECK(!chordis_is_hold_active(), "same-key prior tap must suppress HOLD");
     release_char(10, 500);
     TEST_END();
 }
@@ -1685,14 +1428,6 @@ static void test_holdtap_chain_combo_with_ht(void) {
     CHECK(!mock_fire_pending_timer(), "no stray tapping_term timer");
     CHECK(!chordis_is_hold_active(), "still no hold after time advance");
     TEST_END();
-}
-
-/* HT-aware press helper that also provides a shifted face. Used by Slice E
- * tests where the shifted output (kana[side+1]) needs to be non-NONE. */
-static void press_char_ht_shift(uint32_t k0, uint32_t kshift0, uint32_t position,
-                                int64_t ts, const struct chordis_hold_config *hold) {
-    uint32_t kana[CHORDIS_KANA_SLOTS] = { k0, kshift0, KANA_NONE, KANA_NONE, KANA_NONE };
-    press_kana_ht(kana, position, ts, hold);
 }
 
 /*
@@ -1900,32 +1635,6 @@ static void test_holdtap_prior_plain_clears_after_tapping_term(void) {
 }
 
 /*
- * 29c. Prior plain overlap + later allowed partner: the blocked HT must
- *      still be able to resolve via the existing hold-commit path.
- */
-static void test_holdtap_prior_plain_later_partner_allows_hold(void) {
-    TEST_BEGIN("prior plain overlap still allows later partner-driven HOLD");
-    mock_set_keymap_binding(20, "kp_dummy", BASE_BINDING_PARAM);
-
-    press_char(KANA_TO,    21, 0);               /* prior plain snapshot source */
-    press_char_ht(KANA_HI, 10, 20, &hold_lshft_200);
-    expect_romaji("to");
-    press_char(KANA_YU,    20, 40);              /* later combo partner */
-
-    CHECK(!chordis_is_hold_active(), "still no hold before hold-commit");
-
-    release_char(20, 190);                       /* later partner released near boundary */
-    for (int i = 0; i < 4 && !chordis_is_hold_active(); i++) {
-        CHECK(mock_fire_pending_timer(), "timer should fire while waiting for HOLD");
-    }
-    CHECK(chordis_is_hold_active(), "hold should activate via hold-commit");
-
-    release_char(10, 300);
-    CHECK(!chordis_is_hold_active(), "hold cleared on HT release");
-    TEST_END();
-}
-
-/*
  * 29d. Prior plain overlap must not break combos that use a later partner.
  */
 static void test_holdtap_prior_plain_does_not_break_combo(void) {
@@ -2041,131 +1750,29 @@ static void test_holdtap_prior_combo_marker_key_release_unblocks_hold(void) {
     TEST_END();
 }
 
-/* ── Slice G: hold-required-key-positions ────────────────── */
+/* ── Positional hold-tap lone hold (full positional E2E in test_adapters.c) */
 
-/* HT config with hrkp restriction. Position 20 is allowed, 21 is not. */
-static const int32_t hrkp_positions_g[] = { 20 };
-static const struct chordis_hold_config hold_lshft_hrkp = {
+static const int32_t trigger_positions_g[] = { 20 };
+static const struct chordis_hold_config hold_lshft_positional = {
     .binding = { .behavior_dev = "hold_dummy",
                  .param1 = HOLD_BINDING_PARAM, .param2 = 0 },
     .tapping_term_ms = 200,
     .quick_tap_ms    = 0,
-    .hold_required_positions       = hrkp_positions_g,
-    .hold_required_positions_count = 1,
+    .hold_trigger_positions       = trigger_positions_g,
+    .hold_trigger_positions_count = 1,
 };
 
 /*
- * 30. Slice G: hrkp — HT held alone (no partner ever) still resolves to HOLD
- *     on tapping_term. Lone hold use case must keep working.
+ * 30. Positional hold-tap — HT held alone (no partner ever) still resolves to
+ *     HOLD on tapping_term (spec §5.9.5).
  */
-static void test_holdtap_hrkp_lone_hold(void) {
-    TEST_BEGIN("G: hrkp lone hold → HOLD on tapping_term");
-    /* KANA_KA: not a combo candidate */
-    press_char_ht(KANA_KA, 10, 0, &hold_lshft_hrkp);
-    /* char_timeout extends, then tapping_term fires */
+static void test_holdtap_positional_lone_hold(void) {
+    TEST_BEGIN("positional: lone hold → HOLD on tapping_term");
+    press_char_ht(KANA_KA, 10, 0, &hold_lshft_positional);
     CHECK(mock_fire_pending_timer(), "char_timeout fires");
     CHECK(mock_fire_pending_timer(), "tapping_term fires");
     CHECK(chordis_is_hold_active(), "hold should be active (no partner)");
     release_char(10, 500);
-    CHECK(!chordis_is_hold_active(), "hold cleared");
-    TEST_END();
-}
-
-/*
- * 31. Slice G: hrkp — partner position is in the allowed list → HOLD path runs
- *     normally. HT held + allowed partner B + tapping_term fires → mod active,
- *     B passes through as base layer keycode.
- */
-static void test_holdtap_hrkp_allowed_partner(void) {
-    TEST_BEGIN("G: hrkp allowed partner → HOLD activates");
-    /* Register base-layer binding for the allowed partner so hold-commit path
-     * can produce the passthrough. Use a non-combo-candidate kana for B. */
-    mock_set_keymap_binding(20, "kp_dummy", BASE_BINDING_PARAM);
-    press_char_ht(KANA_KA, 10, 0,  &hold_lshft_hrkp);
-    press_char(KANA_TO,    20, 30);   /* allowed (pos 20 in list) */
-    /* B is not a combo candidate. CHAR_WAIT logic will flush plain via
-     * tracker_first_plain (KA stays HT-UNDECIDED), buffer TO. KA's
-     * tapping_term timer is still armed. Drain timers until HOLD activates. */
-    bool got_hold = false;
-    for (int i = 0; i < 6 && mock_fire_pending_timer(); i++) {
-        if (chordis_is_hold_active()) { got_hold = true; break; }
-    }
-    CHECK(got_hold, "hold should activate (allowed partner kept has_hold)");
-    release_char(20, 400);
-    release_char(10, 500);
-    CHECK(!chordis_is_hold_active(), "hold cleared on HT release");
-    TEST_END();
-}
-
-/*
- * 32. Slice G: hrkp — partner position is NOT in the allowed list → hrkp
- *     denies hold, has_hold stripped, tapping_term timer cancelled. HT
- *     resolves as plain tap; partner outputs normally. No mod, no
- *     hold-binding events.
- */
-static void test_holdtap_hrkp_denied_partner(void) {
-    TEST_BEGIN("G: hrkp non-allowed partner → forced tap, no HOLD");
-    press_char_ht(KANA_KA, 10, 0,  &hold_lshft_hrkp);
-    press_char(KANA_TO,    21, 30);   /* pos 21 NOT in allowed list */
-    /* Drain any timers — neither hold-binding press nor hold-commit should occur. */
-    for (int i = 0; i < 6 && mock_fire_pending_timer(); i++) {}
-    CHECK(!chordis_is_hold_active(), "hold must not activate (denied partner)");
-    /* Both keys release; expected output is "ka" then "to" (or whatever the
-     * normal flush order produces). The key assertion is "no hold binding". */
-    release_char(10, 200);
-    release_char(21, 220);
-    /* Drain residuals */
-    for (int i = 0; i < 4 && mock_fire_pending_timer(); i++) {}
-    /* Verify no BIND_PRESS for HOLD_BINDING_PARAM ever occurred. */
-    for (int i = 0; i < mock_event_count; i++) {
-        CHECK(!(mock_event_log[i].kind == MOCK_EVT_BINDING_PRESS &&
-                mock_event_log[i].value == HOLD_BINDING_PARAM),
-              "no hold binding press should appear");
-    }
-    CHECK(!chordis_is_hold_active(), "no hold");
-    TEST_END();
-}
-
-/*
- * 33. Slice G: hrkp — combo partner that is NOT in the allowed list still
- *     resolves as a combo. hrkp only gates HOLD; the kana combo lookup is
- *     unaffected by has_hold being stripped (the combo runs against the
- *     now-plain tracker exactly as if hold-tap had never been configured).
- */
-static void test_holdtap_hrkp_combo_partner_not_allowed(void) {
-    TEST_BEGIN("G: hrkp non-allowed combo partner → combo wins, no HOLD");
-    /* HI is a combo candidate (HI+YU=HYU). Configure hrkp that does NOT
-     * include the YU position. The combo should still resolve. */
-    press_char_ht(KANA_HI, 10, 0, &hold_lshft_hrkp);
-    press_char(KANA_YU, 21, 30);   /* pos 21 NOT in allowed list (only 20 is) */
-    release_char(21, 50);
-    release_char(10, 70);
-    expect_romaji("hyu");
-    CHECK(!chordis_is_hold_active(), "no hold");
-    TEST_END();
-}
-
-/*
- * 34. Slice G: hrkp — order-based latching. Once an allowed partner has
- *     been seen, a subsequent non-allowed key does NOT strip has_hold.
- *     The decision is made on the FIRST partner only.
- */
-static void test_holdtap_hrkp_order_latching(void) {
-    TEST_BEGIN("G: hrkp order latching — allowed first, non-allowed later");
-    /* Allowed partner first, then non-allowed. The first partner sets
-     * hrkp_decided=true, so the second one is ignored. */
-    press_char_ht(KANA_KA, 10, 0,  &hold_lshft_hrkp);
-    press_char(KANA_TO,    20, 20);  /* allowed → hrkp_decided=true */
-    press_char(KANA_NU,    21, 40);  /* non-allowed but already decided */
-    /* Drain timers — hold should still activate. */
-    bool got_hold = false;
-    for (int i = 0; i < 8 && mock_fire_pending_timer(); i++) {
-        if (chordis_is_hold_active()) { got_hold = true; break; }
-    }
-    CHECK(got_hold, "hold should activate (allowed was first)");
-    release_char(21, 400);
-    release_char(20, 420);
-    release_char(10, 440);
     CHECK(!chordis_is_hold_active(), "hold cleared");
     TEST_END();
 }
@@ -2292,24 +1899,35 @@ static void test_equal_timestamp_tracker_order_uses_position(void) {
     TEST_END();
 }
 
-static void test_quick_tap_history_covers_all_positions(void) {
-    TEST_BEGIN("quick-tap history is not evicted after eight positions");
-    for (uint32_t pos = 30; pos < 39; pos++) {
-        int64_t ts = (int64_t)(pos - 30) * 10;
-        press_char_ht(KANA_KA, pos, ts,
-                      &hold_lshft_1000_quick_5000);
-        release_char(pos, ts + 1);
-    }
-    int count_before_repeat = mock_event_count;
+static void test_quick_tap_last_tapped_requires_same_position(void) {
+    TEST_BEGIN("quick-tap: only consecutive same-position tap triggers quick-tap (ZMK std)");
+    /* Tap pos 30, then tap pos 31 in between -> pos 30 must NOT quick-tap. */
+    press_char_ht(KANA_HI, 30, 0, &hold_lshft_1000_quick_5000);
+    release_char(30, 10);
+    press_char(KANA_KA, 31, 20);
+    release_char(31, 30);
+    mock_advance_time(125);
 
-    press_char_ht(KANA_KA, 30, 90,
-                  &hold_lshft_1000_quick_5000);
-    CHECK(mock_fire_pending_timer(), "repeat tap timeout should fire");
-    CHECK(!chordis_is_hold_active(),
-          "first position must retain quick-tap suppression");
-    CHECK(mock_event_count > count_before_repeat,
-          "suppressed hold must resolve as a tap");
-    release_char(30, 200);
+    press_char_ht(KANA_HI, 30, 130, &hold_lshft_1000_quick_5000);
+    mock_advance_time(1130);
+    CHECK(chordis_is_hold_active(),
+          "intervening different key must clear quick-tap for pos 30");
+    release_char(30, 1140);
+
+    /* Confirmed HOLD does NOT update last_tapped: immediate re-press of pos 30
+     * still allows HOLD (e.g. Cmd+C -> Cmd+V). */
+    mock_reset();
+    press_char_ht(KANA_HI, 30, 2000, &hold_lshft_qt150);
+    mock_advance_time(2200);
+    CHECK(chordis_is_hold_active(), "first hold active");
+    release_char(30, 2250);
+    CHECK(!chordis_is_hold_active(), "first hold released");
+
+    press_char_ht(KANA_HI, 30, 2280, &hold_lshft_qt150);
+    mock_advance_time(2480);
+    CHECK(chordis_is_hold_active(),
+          "confirmed HOLD must not trigger quick-tap on rapid re-press");
+    release_char(30, 2500);
     TEST_END();
 }
 
@@ -2389,119 +2007,6 @@ static void test_holdtap_hold_invisible_to_combo_iter(void) {
     TEST_END();
 }
 
-/*
- * 37. Regression: HT pressed → plain partner pressed before tapping_term →
- *     tapping_term fires (HT promoted to HOLD) → the plain partner must NOT
- *     be left buffered to emit later as kana romaji (which would be smeared
- *     by the now-active modifier, e.g. ひ → "hi" → C-h C-i). It must be
- *     flushed via the base-layer binding at promotion time so the host
- *     receives modifier+keystroke (C-x).
- */
-static void test_holdtap_plain_partner_flush_on_promotion(void) {
-    TEST_BEGIN("regression: plain partner flushed via base layer on HOLD promotion");
-    /* D-1.5: register base-layer binding for plain partner's position. */
-    mock_set_keymap_binding(11, "kp_dummy", BASE_BINDING_PARAM);
-
-    /* HT press, plain partner press before tapping_term. */
-    press_char_ht(KANA_KA, 10, 0, &hold_lshft_200);
-    press_char(KANA_HI, 11, 50);
-    CHECK(mock_event_count == 0, "no output yet (both buffered)");
-
-    /* Drive pending timers until tapping_term promotes the HT. */
-    for (int i = 0; i < 4 && !chordis_is_hold_active(); i++) {
-        CHECK(mock_fire_pending_timer(), "timer should fire before TRK_HOLD");
-    }
-
-    /* Expect: HT BIND_PRESS, then plain flushed via base BIND_PRESS+RELEASE. */
-    CHECK(mock_event_count == 3, "expected 3 events, got %d", mock_event_count);
-    CHECK(mock_event_log[0].kind  == MOCK_EVT_BINDING_PRESS, "[0] BIND_PRESS");
-    CHECK(mock_event_log[0].value == HOLD_BINDING_PARAM,     "[0] hold binding");
-    CHECK(mock_event_log[1].kind  == MOCK_EVT_BINDING_PRESS,   "[1] base BIND_PRESS");
-    CHECK(mock_event_log[1].value == BASE_BINDING_PARAM,       "[1] base binding");
-    CHECK(mock_event_log[2].kind  == MOCK_EVT_BINDING_RELEASE, "[2] base BIND_RELEASE");
-    CHECK(mock_event_log[2].value == BASE_BINDING_PARAM,       "[2] base binding");
-    CHECK(chordis_is_hold_active(), "hold active");
-
-    /* Physical release of the plain partner — tracker already freed; no-op. */
-    release_char(11, 100);
-    CHECK(mock_event_count == 3, "no extra events on partner release, got %d",
-          mock_event_count);
-
-    /* HT release → BIND_RELEASE, hold cleared. */
-    release_char(10, 200);
-    CHECK(mock_event_count == 4, "expected 4 events, got %d", mock_event_count);
-    CHECK(mock_event_log[3].kind  == MOCK_EVT_BINDING_RELEASE, "[3] BIND_RELEASE");
-    CHECK(mock_event_log[3].value == HOLD_BINDING_PARAM,       "[3] hold binding");
-    CHECK(!chordis_is_hold_active(), "hold cleared after release");
-    TEST_END();
-}
-
-/*
- * 38. Option A: HT + plain partner, plain released first, HT released
- *     within tapping_term → both are taps → both kanas emitted.
- *     The plain's output is deferred until the HT resolves (tap or hold).
- */
-static void test_holdtap_option_a_both_tap(void) {
-    TEST_BEGIN("Option A: plain released, HT tapped → both kana");
-    press_char_ht(KANA_KA, 10, 0, &hold_lshft_200);
-    press_char(KANA_SI, 11, 50);
-    CHECK(mock_event_count == 0, "no output yet (both buffered)");
-
-    /* Plain partner release at t=80 — deferred (HT still undecided). */
-    release_char(11, 80);
-    CHECK(mock_event_count == 0, "plain deferred (no emit yet)");
-
-    /* HT released at t=150, within tapping_term (200) → tap. Emits HT kana,
-     * then deferred plain flushes as kana too. */
-    release_char(10, 150);
-    /* Expect both "ka" and "si" as romaji keycode events. HT kana first
-     * (has_hold path), then deferred plain kana. */
-    CHECK(!chordis_is_hold_active(), "no hold activated");
-    CHECK(mock_event_count > 0, "expected some output");
-    /* Verify no BIND_PRESS (no hold binding). */
-    for (int i = 0; i < mock_event_count; i++) {
-        CHECK(mock_event_log[i].kind != MOCK_EVT_BINDING_PRESS,
-              "no hold binding press expected, got at idx=%d", i);
-    }
-    TEST_END();
-}
-
-/*
- * 39. Option A: HT + plain partner, plain released first, HT held past
- *     tapping_term → HOLD + deferred plain emits via base-layer binding.
- */
-static void test_holdtap_option_a_hold_base_layer(void) {
-    TEST_BEGIN("Option A: plain released, HT held → HOLD + base passthrough");
-    mock_set_keymap_binding(11, "kp_dummy", BASE_BINDING_PARAM);
-
-    press_char_ht(KANA_KA, 10, 0, &hold_lshft_200);
-    press_char(KANA_SI, 11, 50);
-    CHECK(mock_event_count == 0, "no output yet");
-
-    /* Plain release at t=80 — deferred. */
-    release_char(11, 80);
-    CHECK(mock_event_count == 0, "plain deferred");
-
-    /* Drive char_timeout + tapping_term → HOLD. */
-    CHECK(mock_fire_pending_timer(), "char_timeout fires");
-    CHECK(mock_fire_pending_timer(), "tapping_term fires → TRK_HOLD");
-
-    /* Expect: BIND_PRESS (hold), then base BIND_PRESS + BIND_RELEASE (plain). */
-    CHECK(chordis_is_hold_active(), "hold active");
-    CHECK(mock_event_count == 3, "expected 3 events, got %d", mock_event_count);
-    CHECK(mock_event_log[0].kind  == MOCK_EVT_BINDING_PRESS, "[0] hold BIND_PRESS");
-    CHECK(mock_event_log[0].value == HOLD_BINDING_PARAM,     "[0] hold binding");
-    CHECK(mock_event_log[1].kind  == MOCK_EVT_BINDING_PRESS,   "[1] base BIND_PRESS");
-    CHECK(mock_event_log[1].value == BASE_BINDING_PARAM,       "[1] base binding");
-    CHECK(mock_event_log[2].kind  == MOCK_EVT_BINDING_RELEASE, "[2] base BIND_RELEASE");
-    CHECK(mock_event_log[2].value == BASE_BINDING_PARAM,       "[2] base binding");
-
-    /* HT release → hold cleared. */
-    release_char(10, 500);
-    CHECK(!chordis_is_hold_active(), "hold cleared");
-    TEST_END();
-}
-
 /* The newest matching tracker wins even when an older unrelated HT sidecar
  * remains undecided. */
 static void test_combo_uses_newest_matching_tracker(void) {
@@ -2512,19 +2017,21 @@ static void test_combo_uses_newest_matching_tracker(void) {
     release_char(12, 20);
     release_char(11, 25);
     release_char(10, 30);
+    mock_advance_time(110);
     expect_romaji("hyuka");
     TEST_END();
 }
 
-/* Earlier plain + later HT: a tap keeps the explicit combo pair even when
- * the earlier key is released first. */
+/* Earlier plain + later HT: under balanced, releasing HT within grace forms
+ * combo; holding past grace commits prior plain as kana then activates HOLD
+ * (without clamping up to tapping-term-ms, spec §5.9.4). */
 static void test_prior_plain_later_ht_tap_forms_combo(void) {
-    TEST_BEGIN("rolling: prior plain + later HT tap → combo");
+    TEST_BEGIN("rolling: prior plain + later HT tap → combo (within balanced grace)");
     press_char(KANA_HI, 10, 0);
     press_char_ht(KANA_YU, 11, 20, &hold_lshft_200);
     release_char(10, 80);
-    CHECK(mock_event_count == 0, "prior plain must remain pending");
-    release_char(11, 120);
+    CHECK(mock_event_count == 0, "prior plain must remain pending during 30ms grace");
+    release_char(11, 100);
     expect_romaji("hyu");
     TEST_END();
 }
@@ -2676,31 +2183,6 @@ static void test_holdtap_shorter_later_term_preserves_prior_ht(void) {
     TEST_END();
 }
 
-static void test_quick_tap_history_survives_combo_thumb_resolution(void) {
-    TEST_BEGIN("quick-tap history survives combo+thumb tracker resolution");
-
-    press_char_ht(KANA_HI, 10, 0, &hold_lshft_1000_quick_5000);
-    press_char(KANA_YU, 11, 20);
-    press_thumb(CHORDIS_SHIFT_0, 30, 30);
-
-    /* The combo+thumb path resolves and frees the HI logical tracker before
-     * its physical OFF. That OFF must still establish quick-tap history. */
-    release_char(10, 50);
-    release_char(11, 51);
-    release_thumb(CHORDIS_SHIFT_0, 30, 55);
-    int before_repeat = mock_event_count;
-
-    press_char_ht(KANA_HI, 10, 60, &hold_lshft_1000_quick_5000);
-    mock_advance_time(1200);
-    CHECK(!chordis_is_hold_active(), "rapid re-press must remain a tap");
-    for (int i = before_repeat; i < mock_event_count; i++) {
-        CHECK(mock_event_log[i].kind != MOCK_EVT_BINDING_PRESS,
-              "rapid re-press must not activate the hold binding");
-    }
-    release_char(10, 1210);
-    TEST_END();
-}
-
 static void test_queued_hold_uses_absolute_deadline(void) {
     TEST_BEGIN("queued hold uses event timestamp as absolute deadline");
     uint32_t kana[CHORDIS_KANA_SLOTS] = {
@@ -2751,55 +2233,8 @@ static void test_late_release_cannot_beat_undispatched_tapping_term(void) {
     TEST_END();
 }
 
-static void test_combo_timeout_waits_for_hold_commit_deadline(void) {
-    TEST_BEGIN("combo timeout waits for hold-commit effective deadline");
-    static const struct chordis_hold_config hold_500 = {
-        .binding = {
-            .behavior_dev = "hold_dummy",
-            .param1 = HOLD_BINDING_PARAM,
-        },
-        .tapping_term_ms = 500,
-    };
-
-    mock_set_keymap_binding(11, "base_dummy", 0x1C);
-    press_char_ht(KANA_HI, 10, 0, &hold_500);
-    press_char(KANA_YU, 11, 20);
-    release_char(11, 50);
-
-    mock_advance_time(499);
-    CHECK(mock_event_count == 0,
-          "combo timeout must not truncate the hold-tap grace");
-    CHECK(!chordis_is_hold_active(),
-          "hold must remain undecided before the effective deadline");
-
-    mock_advance_time(500);
-    CHECK(chordis_is_hold_active(),
-          "hold must win when its effective deadline expires");
-    CHECK(mock_event_count == 3,
-          "expected hold press plus matched base replay, got %d",
-          mock_event_count);
-    CHECK(mock_event_log[0].kind == MOCK_EVT_BINDING_PRESS &&
-              mock_event_log[0].value == HOLD_BINDING_PARAM,
-          "hold binding must activate first");
-    CHECK(mock_event_log[1].kind == MOCK_EVT_BINDING_PRESS &&
-              mock_event_log[2].kind == MOCK_EVT_BINDING_RELEASE &&
-              mock_event_log[1].value == 0x1C &&
-              mock_event_log[2].value == 0x1C,
-          "plain partner must replay through a matched base binding");
-
-    release_char(10, 510);
-    TEST_END();
-}
-
 static void test_pending_binding_release_defers_physical_off_output(void) {
     TEST_BEGIN("pending binding release defers physical OFF output");
-    static const struct chordis_hold_config hold_100 = {
-        .binding = {
-            .behavior_dev = "hold_a",
-            .param1 = 0xA001,
-        },
-        .tapping_term_ms = 100,
-    };
     static const struct chordis_hold_config hold_1000 = {
         .binding = {
             .behavior_dev = "hold_b",
@@ -2808,49 +2243,49 @@ static void test_pending_binding_release_defers_physical_off_output(void) {
         .tapping_term_ms = 1000,
     };
 
-    mock_set_keymap_binding(12, "base_dummy", 0xC001);
-    press_char_ht(KANA_KA, 10, 0, &hold_100);
+    /* Trigger a deferred binding release via chordis_binding_release_or_defer
+     * while an HT tracker is undecided. */
     press_char_ht(KANA_TO, 11, 10, &hold_1000);
-    press_char(KANA_SI, 12, 20);
-
+    struct zmk_behavior_binding stuck_b = {
+        .behavior_dev = "base_dummy",
+        .param1 = 0xC001,
+    };
+    struct zmk_behavior_binding_event stuck_ev = {
+        .position = 12,
+        .timestamp = 100,
+    };
+    mock_set_time(100);
     mock_binding_release_error = -5;
-    mock_advance_time(100);
+    CHECK(chordis_binding_release_or_defer(&stuck_b, stuck_ev) == -5,
+          "failed release must be deferred");
     CHECK(chordis_binding_release_pending(),
-          "failed base replay release must remain pending");
-    CHECK(mock_event_count == 2 &&
-              mock_event_log[0].kind == MOCK_EVT_BINDING_PRESS &&
-              mock_event_log[0].value == 0xA001 &&
-              mock_event_log[1].kind == MOCK_EVT_BINDING_PRESS &&
-              mock_event_log[1].value == 0xC001,
-          "only hold and base presses may be visible before retry");
+          "failed binding release must remain pending");
 
     mock_set_time(105);
     chordis_on_char_released(
         (struct zmk_behavior_binding_event){ .position = 11,
                                              .timestamp = 105 });
-    CHECK(mock_event_count == 2,
+    CHECK(mock_event_count == 0,
           "deferred physical OFF must not emit kana under the stuck binding");
 
     /* Let B's tapping-term become overdue while release retries continue.
      * Its timer may wake, but must not emit under the unresolved binding. */
     mock_advance_time(1010);
-    CHECK(mock_event_count == 2,
+    CHECK(mock_event_count == 0,
           "due timers must remain output-silent while release is pending");
 
     mock_binding_release_error = 0;
     mock_advance_time(1020);
     CHECK(!chordis_binding_release_pending(),
           "successful retry must clear pending state");
-    CHECK(mock_event_count == 7,
+    CHECK(mock_event_count == 5,
           "retry release plus deferred 'to' expected, got %d",
           mock_event_count);
-    CHECK(mock_event_log[2].kind == MOCK_EVT_BINDING_RELEASE &&
-              mock_event_log[2].value == 0xC001,
+    CHECK(mock_event_log[0].kind == MOCK_EVT_BINDING_RELEASE &&
+              mock_event_log[0].value == 0xC001,
           "stuck binding must release before deferred kana");
-    CHECK(expect_romaji_at(3, "to") == 7,
+    CHECK(expect_romaji_at(1, "to") == 5,
           "deferred HT tap must emit after the binding release");
-
-    release_char(10, 1030);
     TEST_END();
 }
 
@@ -3934,25 +3369,8 @@ static void test_plain_combo_pair_not_hijacked_by_sidecar_ht(void) {
 
     release_char(12, 50);
     release_char(10, 60);
+    mock_advance_time(110);
     expect_romaji("hyuka");
-    TEST_END();
-}
-
-static void test_option_a_respects_remaining_ht_and_logical_order(void) {
-    TEST_BEGIN("B-4: Option A waits for last undecided HT and emits in logical order");
-    press_char_ht(KANA_KA, 10, 0, &hold_lshft_200);
-    press_char_ht(KANA_KE, 11, 10, &hold_lctl_200);
-    press_char(KANA_SI, 12, 20);
-    release_char(12, 30); /* deferred under HT1 and HT2 */
-    CHECK(mock_event_count == 0, "plain deferred");
-
-    /* Tap HT1 while HT2 is still undecided: SI must stay deferred for HT2. */
-    release_char(10, 40);
-    expect_romaji("ka");
-
-    /* Now tap HT2: KE emits, then deferred SI emits cleanly. */
-    release_char(11, 50);
-    expect_romaji("kakesi");
     TEST_END();
 }
 
@@ -4010,19 +3428,18 @@ static void test_tapping_term_with_held_thumb_returns_to_thumb_held(void) {
 
 static void test_rapid_same_position_repress_no_duplicate_tracker(void) {
     TEST_BEGIN("B-5: rapid re-press of same position commits older tracker first");
-    press_char_ht(KANA_KA, 10, 0, &hold_lshft_200);
     press_char(KANA_SI, 11, 20);
-    release_char(11, 30); /* Option A deferred at pos 11 */
-    CHECK(mock_event_count == 0, "SI deferred");
+    release_char(11, 30); /* non-combo remains in CHAR_WAIT for Postfix window */
+    CHECK(mock_event_count == 0, "SI waiting in Postfix window");
 
-    /* Rapidly re-press pos 11 before KA resolves: older SI must commit first
+    /* Rapidly re-press pos 11 before timeout_ms: older SI must commit first
      * so no duplicate pos 11 trackers coexist. */
     press_char(KANA_SI, 11, 40);
     expect_romaji("si");
 
     release_char(11, 50);
-    release_char(10, 60);
-    expect_romaji("sikasi");
+    mock_advance_time(150);
+    expect_romaji("sisi");
     TEST_END();
 }
 
@@ -4953,23 +4370,13 @@ int main(int argc, char **argv) {
     test_holdtap_hold();
     test_holdtap_combo_candidate_hold();
     test_holdtap_combo_window_expires_independently();
-    test_holdtap_combo_partner_combo_wins();
-    test_holdtap_combo_partner_hold_commit_to_hold();
     test_holdtap_combo_partner_ht_first();
-    test_holdtap_multi_mod_hold_commit();
     test_holdtap_multi_mod_both_tap();
     test_holdtap_multi_mod_combo_pair_identity();
     test_holdtap_press_failure_recovers();
-    test_holdtap_hold_commit_no_base_binding();
-    test_holdtap_ht_release_hold_commit_recovery();
     test_holdtap_globals_inherit_tapping_term();
     test_holdtap_globals_fallback_tapping_term_200();
     test_holdtap_globals_per_key_overrides();
-    test_holdtap_globals_hold_after_partner_release();
-    test_holdtap_hold_after_partner_release_does_not_preempt_tapping_term();
-    test_holdtap_hold_after_partner_release_extends_near_tapping_term();
-    test_holdtap_per_key_hold_after_partner_release();
-    test_holdtap_per_key_hold_after_partner_release_max();
     test_holdtap_globals_inherit_quick_tap();
     test_holdtap_prior_idle_gap_satisfied();
     test_holdtap_prior_idle_gap_violated();
@@ -4984,28 +4391,20 @@ int main(int argc, char **argv) {
     test_holdtap_prior_plain_blocks_lone_hold();
     test_holdtap_prior_plain_clears_before_tapping_term();
     test_holdtap_prior_plain_clears_after_tapping_term();
-    test_holdtap_prior_plain_later_partner_allows_hold();
     test_holdtap_prior_plain_does_not_break_combo();
     test_holdtap_prior_ht_does_not_block_lone_hold();
     test_holdtap_prior_hold_does_not_block_new_hold();
     test_holdtap_prior_combo_marker_key_release_unblocks_hold();
-    test_holdtap_hrkp_lone_hold();
-    test_holdtap_hrkp_allowed_partner();
-    test_holdtap_hrkp_denied_partner();
-    test_holdtap_hrkp_combo_partner_not_allowed();
-    test_holdtap_hrkp_order_latching();
+    test_holdtap_positional_lone_hold();
     test_holdtap_flush_releases_hold();
     test_flush_cancels_reused_tracker_timer();
     test_stale_timeout_does_not_resolve_new_interaction();
     test_combo_deadline_is_per_tracker();
     test_late_event_cannot_extend_combo_deadline();
     test_equal_timestamp_tracker_order_uses_position();
-    test_quick_tap_history_covers_all_positions();
+    test_quick_tap_last_tapped_requires_same_position();
     test_flush_failure_does_not_emit_under_stuck_hold();
     test_holdtap_hold_invisible_to_combo_iter();
-    test_holdtap_plain_partner_flush_on_promotion();
-    test_holdtap_option_a_both_tap();
-    test_holdtap_option_a_hold_base_layer();
     test_combo_uses_newest_matching_tracker();
     test_prior_plain_later_ht_tap_forms_combo();
     test_prior_plain_later_ht_hold_commits_prior_first();
@@ -5015,10 +4414,8 @@ int main(int argc, char **argv) {
     test_external_binding_boundary_commits_pending_kana();
     test_hold_release_failure_retries_without_losing_state();
     test_holdtap_shorter_later_term_preserves_prior_ht();
-    test_quick_tap_history_survives_combo_thumb_resolution();
     test_queued_hold_uses_absolute_deadline();
     test_late_release_cannot_beat_undispatched_tapping_term();
-    test_combo_timeout_waits_for_hold_commit_deadline();
     test_pending_binding_release_defers_physical_off_output();
     test_queued_hold_commit_uses_absolute_deadline();
     test_thumb_tap_release_failure_is_retried();
@@ -5064,7 +4461,6 @@ int main(int argc, char **argv) {
     test_prefix_thumb_char_wait_suppresses_hold_tap();
     test_two_ht_combo_pending_one_promotes_to_hold();
     test_plain_combo_pair_not_hijacked_by_sidecar_ht();
-    test_option_a_respects_remaining_ht_and_logical_order();
     test_postfix_thumb_combo_split_commits_earlier_ht_standalone();
     test_tapping_term_with_held_thumb_returns_to_thumb_held();
     test_rapid_same_position_repress_no_duplicate_tracker();

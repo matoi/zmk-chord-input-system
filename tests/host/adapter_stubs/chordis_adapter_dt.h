@@ -57,6 +57,7 @@ extern const struct device __test_dev_zmk_behavior_chord_input_passthrough_word_
 
 /* ── Shared phandle target devices ──────────────────────────── */
 #define TEST_DT_DEVNAME_dev_kp            "kp"
+#define TEST_DT_DEVNAME_dev_mo            "mo"
 #define TEST_DT_DEVGET_ext_pt_0           (&mock_ext_pt_provider)
 
 /* ── zmk,chord-input-config (1 instance) ────────────────────── */
@@ -68,6 +69,8 @@ extern const struct device __test_dev_zmk_behavior_chord_input_passthrough_word_
 #define TEST_DT_HAS_cfg_0_combo_sequential_ratio_threshold 0
 #define TEST_DT_HAS_cfg_0_combo_sequential_min_overlap_ms 0
 #define TEST_DT_HAS_cfg_0_default_combo_match_mode       0
+#define TEST_DT_HAS_cfg_0_default_hold_tap_flavor        0
+#define TEST_DT_HAS_cfg_0_default_hold_trigger_on_release 0
 #define TEST_DT_PROP_cfg_0_sequential_ratio_threshold    2
 #define TEST_DT_PROP_cfg_0_sequential_min_overlap_ms     20
 #define TEST_DT_PROP_cfg_0_thumb_watchdog_ms             5000
@@ -87,11 +90,24 @@ extern const struct device __test_dev_zmk_behavior_chord_input_passthrough_word_
     fn(node, prop, 0)
 #define TEST_DT_IDX_cfg_0_passthrough_behaviors_0        ext_pt_0
 
-/* ── zmk,behavior-chord-input (2 instances: plain + HT) ─────── */
-#define TEST_DT_FOREACH_zmk_behavior_chord_input(fn) fn(0) fn(1)
-#define TEST_DT_NODE_zmk_behavior_chord_input_0 cdis_0
-#define TEST_DT_NODE_zmk_behavior_chord_input_1 cdis_1
+/* ── zmk,behavior-chord-input (13 instances for adapter + E2E HT tests) */
+#define TEST_DT_FOREACH_zmk_behavior_chord_input(fn) \
+    fn(0) fn(1) fn(2) fn(3) fn(4) fn(5) fn(6) fn(7) fn(8) fn(9) fn(10) fn(11) fn(12)
+#define TEST_DT_NODE_zmk_behavior_chord_input_0  cdis_0
+#define TEST_DT_NODE_zmk_behavior_chord_input_1  cdis_1
+#define TEST_DT_NODE_zmk_behavior_chord_input_2  cdis_2
+#define TEST_DT_NODE_zmk_behavior_chord_input_3  cdis_3
+#define TEST_DT_NODE_zmk_behavior_chord_input_4  cdis_4
+#define TEST_DT_NODE_zmk_behavior_chord_input_5  cdis_5
+#define TEST_DT_NODE_zmk_behavior_chord_input_6  cdis_6
+#define TEST_DT_NODE_zmk_behavior_chord_input_7  cdis_7
+#define TEST_DT_NODE_zmk_behavior_chord_input_8  cdis_8
+#define TEST_DT_NODE_zmk_behavior_chord_input_9  cdis_9
+#define TEST_DT_NODE_zmk_behavior_chord_input_10 cdis_10
+#define TEST_DT_NODE_zmk_behavior_chord_input_11 cdis_11
+#define TEST_DT_NODE_zmk_behavior_chord_input_12 cdis_12
 
+/* 0: cdis_plain (KA / GA / KI) */
 #define TEST_DT_DEVNAME_cdis_0 "cdis_plain"
 #define TEST_DT_LEN_cdis_0_kana 3
 #define TEST_DT_HASIDX_cdis_0_kana_0 1
@@ -104,13 +120,16 @@ extern const struct device __test_dev_zmk_behavior_chord_input_passthrough_word_
 #define TEST_DT_IDX_cdis_0_kana_2 KANA_KI
 #define TEST_DT_HAS_cdis_0_hold_behavior 0
 #define TEST_DT_HAS_cdis_0_hold_param    0
+#define TEST_DT_HAS_cdis_0_flavor        0
 #define TEST_DT_HAS_cdis_0_tapping_term_ms 0
 #define TEST_DT_HAS_cdis_0_quick_tap_ms 0
 #define TEST_DT_HAS_cdis_0_require_prior_idle_ms 0
 #define TEST_DT_HAS_cdis_0_hold_after_partner_release_ms 0
-#define TEST_DT_LEN_cdis_0_hold_required_key_positions 0
-#define TEST_DT_PROP_cdis_0_hold_required_key_positions {}
+#define TEST_DT_HAS_cdis_0_hold_trigger_on_release 0
+#define TEST_DT_LEN_cdis_0_hold_trigger_key_positions 0
+#define TEST_DT_PROP_cdis_0_hold_trigger_key_positions {}
 
+/* 1: cdis_ht (SA / ZA / SI, LSHFT, tt=180, trigger={20,21}) */
 #define TEST_DT_DEVNAME_cdis_1 "cdis_ht"
 #define TEST_DT_LEN_cdis_1_kana 3
 #define TEST_DT_HASIDX_cdis_1_kana_0 1
@@ -125,13 +144,295 @@ extern const struct device __test_dev_zmk_behavior_chord_input_passthrough_word_
 #define TEST_DT_PROP_cdis_1_hold_behavior dev_kp
 #define TEST_DT_HAS_cdis_1_hold_param    1
 #define TEST_DT_PROP_cdis_1_hold_param   LSHFT
+#define TEST_DT_HAS_cdis_1_flavor        0
 #define TEST_DT_HAS_cdis_1_tapping_term_ms 1
 #define TEST_DT_PROP_cdis_1_tapping_term_ms 180
 #define TEST_DT_HAS_cdis_1_quick_tap_ms 0
 #define TEST_DT_HAS_cdis_1_require_prior_idle_ms 0
 #define TEST_DT_HAS_cdis_1_hold_after_partner_release_ms 0
-#define TEST_DT_LEN_cdis_1_hold_required_key_positions 2
-#define TEST_DT_PROP_cdis_1_hold_required_key_positions { 20, 21 }
+#define TEST_DT_HAS_cdis_1_hold_trigger_on_release 0
+#define TEST_DT_LEN_cdis_1_hold_trigger_key_positions 2
+#define TEST_DT_PROP_cdis_1_hold_trigger_key_positions { 20, 21 }
+
+/* 2: cdis_ht_tap_pref (TA / DA / TI, LCTRL, tt=200, flavor=tap-preferred) */
+#define TEST_DT_DEVNAME_cdis_2 "cdis_ht_tap_pref"
+#define TEST_DT_LEN_cdis_2_kana 3
+#define TEST_DT_HASIDX_cdis_2_kana_0 1
+#define TEST_DT_HASIDX_cdis_2_kana_1 1
+#define TEST_DT_HASIDX_cdis_2_kana_2 1
+#define TEST_DT_HASIDX_cdis_2_kana_3 0
+#define TEST_DT_HASIDX_cdis_2_kana_4 0
+#define TEST_DT_IDX_cdis_2_kana_0 KANA_TA
+#define TEST_DT_IDX_cdis_2_kana_1 KANA_DA
+#define TEST_DT_IDX_cdis_2_kana_2 KANA_TI
+#define TEST_DT_HAS_cdis_2_hold_behavior 1
+#define TEST_DT_PROP_cdis_2_hold_behavior dev_kp
+#define TEST_DT_HAS_cdis_2_hold_param    1
+#define TEST_DT_PROP_cdis_2_hold_param   LCTRL
+#define TEST_DT_HAS_cdis_2_flavor        1
+#define TEST_DT_PROP_cdis_2_flavor       2
+#define TEST_DT_HAS_cdis_2_tapping_term_ms 1
+#define TEST_DT_PROP_cdis_2_tapping_term_ms 200
+#define TEST_DT_HAS_cdis_2_quick_tap_ms 0
+#define TEST_DT_HAS_cdis_2_require_prior_idle_ms 0
+#define TEST_DT_HAS_cdis_2_hold_after_partner_release_ms 0
+#define TEST_DT_HAS_cdis_2_hold_trigger_on_release 0
+#define TEST_DT_LEN_cdis_2_hold_trigger_key_positions 0
+#define TEST_DT_PROP_cdis_2_hold_trigger_key_positions {}
+
+/* 3: cdis_ht_a_lgui (RO, LGUI, balanced, trigger_on_release, right hand={20..24,30}) */
+#define TEST_DT_DEVNAME_cdis_3 "cdis_ht_a_lgui"
+#define TEST_DT_LEN_cdis_3_kana 3
+#define TEST_DT_HASIDX_cdis_3_kana_0 1
+#define TEST_DT_HASIDX_cdis_3_kana_1 1
+#define TEST_DT_HASIDX_cdis_3_kana_2 1
+#define TEST_DT_HASIDX_cdis_3_kana_3 0
+#define TEST_DT_HASIDX_cdis_3_kana_4 0
+#define TEST_DT_IDX_cdis_3_kana_0 KANA_RO
+#define TEST_DT_IDX_cdis_3_kana_1 KANA_GA
+#define TEST_DT_IDX_cdis_3_kana_2 KANA_ZA
+#define TEST_DT_HAS_cdis_3_hold_behavior 1
+#define TEST_DT_PROP_cdis_3_hold_behavior dev_kp
+#define TEST_DT_HAS_cdis_3_hold_param    1
+#define TEST_DT_PROP_cdis_3_hold_param   LGUI
+#define TEST_DT_HAS_cdis_3_flavor        1
+#define TEST_DT_PROP_cdis_3_flavor       1
+#define TEST_DT_HAS_cdis_3_tapping_term_ms 1
+#define TEST_DT_PROP_cdis_3_tapping_term_ms 200
+#define TEST_DT_HAS_cdis_3_quick_tap_ms 0
+#define TEST_DT_HAS_cdis_3_require_prior_idle_ms 0
+#define TEST_DT_HAS_cdis_3_hold_after_partner_release_ms 0
+#define TEST_DT_HAS_cdis_3_hold_trigger_on_release 1
+#define TEST_DT_PROP_cdis_3_hold_trigger_on_release 1
+#define TEST_DT_LEN_cdis_3_hold_trigger_key_positions 6
+#define TEST_DT_PROP_cdis_3_hold_trigger_key_positions { 20, 21, 22, 23, 24, 30 }
+
+/* 4: cdis_ht_d_lshft (TO, LSHFT, balanced, trigger_on_release, right hand={20..24,30}) */
+#define TEST_DT_DEVNAME_cdis_4 "cdis_ht_d_lshft"
+#define TEST_DT_LEN_cdis_4_kana 3
+#define TEST_DT_HASIDX_cdis_4_kana_0 1
+#define TEST_DT_HASIDX_cdis_4_kana_1 1
+#define TEST_DT_HASIDX_cdis_4_kana_2 1
+#define TEST_DT_HASIDX_cdis_4_kana_3 0
+#define TEST_DT_HASIDX_cdis_4_kana_4 0
+#define TEST_DT_IDX_cdis_4_kana_0 KANA_TO
+#define TEST_DT_IDX_cdis_4_kana_1 KANA_NONE
+#define TEST_DT_IDX_cdis_4_kana_2 KANA_NONE
+#define TEST_DT_HAS_cdis_4_hold_behavior 1
+#define TEST_DT_PROP_cdis_4_hold_behavior dev_kp
+#define TEST_DT_HAS_cdis_4_hold_param    1
+#define TEST_DT_PROP_cdis_4_hold_param   LSHFT
+#define TEST_DT_HAS_cdis_4_flavor        1
+#define TEST_DT_PROP_cdis_4_flavor       1
+#define TEST_DT_HAS_cdis_4_tapping_term_ms 1
+#define TEST_DT_PROP_cdis_4_tapping_term_ms 200
+#define TEST_DT_HAS_cdis_4_quick_tap_ms 0
+#define TEST_DT_HAS_cdis_4_require_prior_idle_ms 0
+#define TEST_DT_HAS_cdis_4_hold_after_partner_release_ms 0
+#define TEST_DT_HAS_cdis_4_hold_trigger_on_release 1
+#define TEST_DT_PROP_cdis_4_hold_trigger_on_release 1
+#define TEST_DT_LEN_cdis_4_hold_trigger_key_positions 6
+#define TEST_DT_PROP_cdis_4_hold_trigger_key_positions { 20, 21, 22, 23, 24, 30 }
+
+/* 5: cdis_ht_f_lctrl (KA / GA / ZA / DAKUTEN_L, LCTRL, balanced, tt=280, grace=45, right={20..24,30}) */
+#define TEST_DT_DEVNAME_cdis_5 "cdis_ht_f_lctrl"
+#define TEST_DT_LEN_cdis_5_kana 4
+#define TEST_DT_HASIDX_cdis_5_kana_0 1
+#define TEST_DT_HASIDX_cdis_5_kana_1 1
+#define TEST_DT_HASIDX_cdis_5_kana_2 1
+#define TEST_DT_HASIDX_cdis_5_kana_3 1
+#define TEST_DT_HASIDX_cdis_5_kana_4 0
+#define TEST_DT_IDX_cdis_5_kana_0 KANA_KA
+#define TEST_DT_IDX_cdis_5_kana_1 KANA_GA
+#define TEST_DT_IDX_cdis_5_kana_2 KANA_ZA
+#define TEST_DT_IDX_cdis_5_kana_3 KANA_DAKUTEN_L
+#define TEST_DT_HAS_cdis_5_hold_behavior 1
+#define TEST_DT_PROP_cdis_5_hold_behavior dev_kp
+#define TEST_DT_HAS_cdis_5_hold_param    1
+#define TEST_DT_PROP_cdis_5_hold_param   LCTRL
+#define TEST_DT_HAS_cdis_5_flavor        1
+#define TEST_DT_PROP_cdis_5_flavor       1
+#define TEST_DT_HAS_cdis_5_tapping_term_ms 1
+#define TEST_DT_PROP_cdis_5_tapping_term_ms 280
+#define TEST_DT_HAS_cdis_5_quick_tap_ms 0
+#define TEST_DT_HAS_cdis_5_require_prior_idle_ms 0
+#define TEST_DT_HAS_cdis_5_hold_after_partner_release_ms 1
+#define TEST_DT_PROP_cdis_5_hold_after_partner_release_ms 45
+#define TEST_DT_HAS_cdis_5_hold_trigger_on_release 0
+#define TEST_DT_LEN_cdis_5_hold_trigger_key_positions 6
+#define TEST_DT_PROP_cdis_5_hold_trigger_key_positions { 20, 21, 22, 23, 24, 30 }
+
+/* 6: cdis_ht_j_rctrl (TO / DAKUTEN_R, RCTRL, balanced, left={1..5,10..13}) */
+#define TEST_DT_DEVNAME_cdis_6 "cdis_ht_j_rctrl"
+#define TEST_DT_LEN_cdis_6_kana 3
+#define TEST_DT_HASIDX_cdis_6_kana_0 1
+#define TEST_DT_HASIDX_cdis_6_kana_1 1
+#define TEST_DT_HASIDX_cdis_6_kana_2 1
+#define TEST_DT_HASIDX_cdis_6_kana_3 0
+#define TEST_DT_HASIDX_cdis_6_kana_4 0
+#define TEST_DT_IDX_cdis_6_kana_0 KANA_TO
+#define TEST_DT_IDX_cdis_6_kana_1 KANA_DAKUTEN_R
+#define TEST_DT_IDX_cdis_6_kana_2 KANA_NONE
+#define TEST_DT_HAS_cdis_6_hold_behavior 1
+#define TEST_DT_PROP_cdis_6_hold_behavior dev_kp
+#define TEST_DT_HAS_cdis_6_hold_param    1
+#define TEST_DT_PROP_cdis_6_hold_param   RCTRL
+#define TEST_DT_HAS_cdis_6_flavor        1
+#define TEST_DT_PROP_cdis_6_flavor       1
+#define TEST_DT_HAS_cdis_6_tapping_term_ms 1
+#define TEST_DT_PROP_cdis_6_tapping_term_ms 200
+#define TEST_DT_HAS_cdis_6_quick_tap_ms 0
+#define TEST_DT_HAS_cdis_6_require_prior_idle_ms 0
+#define TEST_DT_HAS_cdis_6_hold_after_partner_release_ms 0
+#define TEST_DT_HAS_cdis_6_hold_trigger_on_release 0
+#define TEST_DT_LEN_cdis_6_hold_trigger_key_positions 9
+#define TEST_DT_PROP_cdis_6_hold_trigger_key_positions { 1, 2, 3, 4, 5, 10, 11, 12, 13 }
+
+/* 7: cdis_ht_mo (SI, &mo 4, balanced, tt=200) */
+#define TEST_DT_DEVNAME_cdis_7 "cdis_ht_mo"
+#define TEST_DT_LEN_cdis_7_kana 3
+#define TEST_DT_HASIDX_cdis_7_kana_0 1
+#define TEST_DT_HASIDX_cdis_7_kana_1 1
+#define TEST_DT_HASIDX_cdis_7_kana_2 1
+#define TEST_DT_HASIDX_cdis_7_kana_3 0
+#define TEST_DT_HASIDX_cdis_7_kana_4 0
+#define TEST_DT_IDX_cdis_7_kana_0 KANA_SI
+#define TEST_DT_IDX_cdis_7_kana_1 KANA_NONE
+#define TEST_DT_IDX_cdis_7_kana_2 KANA_NONE
+#define TEST_DT_HAS_cdis_7_hold_behavior 1
+#define TEST_DT_PROP_cdis_7_hold_behavior dev_mo
+#define TEST_DT_HAS_cdis_7_hold_param    1
+#define TEST_DT_PROP_cdis_7_hold_param   4
+#define TEST_DT_HAS_cdis_7_flavor        1
+#define TEST_DT_PROP_cdis_7_flavor       1
+#define TEST_DT_HAS_cdis_7_tapping_term_ms 1
+#define TEST_DT_PROP_cdis_7_tapping_term_ms 200
+#define TEST_DT_HAS_cdis_7_quick_tap_ms 0
+#define TEST_DT_HAS_cdis_7_require_prior_idle_ms 0
+#define TEST_DT_HAS_cdis_7_hold_after_partner_release_ms 0
+#define TEST_DT_HAS_cdis_7_hold_trigger_on_release 0
+#define TEST_DT_LEN_cdis_7_hold_trigger_key_positions 0
+#define TEST_DT_PROP_cdis_7_hold_trigger_key_positions {}
+
+/* 8: cdis_ku (KU plain, combo with DAKUTEN_L -> GU) */
+#define TEST_DT_DEVNAME_cdis_8 "cdis_ku"
+#define TEST_DT_LEN_cdis_8_kana 3
+#define TEST_DT_HASIDX_cdis_8_kana_0 1
+#define TEST_DT_HASIDX_cdis_8_kana_1 1
+#define TEST_DT_HASIDX_cdis_8_kana_2 1
+#define TEST_DT_HASIDX_cdis_8_kana_3 0
+#define TEST_DT_HASIDX_cdis_8_kana_4 0
+#define TEST_DT_IDX_cdis_8_kana_0 KANA_KU
+#define TEST_DT_IDX_cdis_8_kana_1 KANA_NONE
+#define TEST_DT_IDX_cdis_8_kana_2 KANA_NONE
+#define TEST_DT_HAS_cdis_8_hold_behavior 0
+#define TEST_DT_HAS_cdis_8_hold_param    0
+#define TEST_DT_HAS_cdis_8_flavor        0
+#define TEST_DT_HAS_cdis_8_tapping_term_ms 0
+#define TEST_DT_HAS_cdis_8_quick_tap_ms 0
+#define TEST_DT_HAS_cdis_8_require_prior_idle_ms 0
+#define TEST_DT_HAS_cdis_8_hold_after_partner_release_ms 0
+#define TEST_DT_HAS_cdis_8_hold_trigger_on_release 0
+#define TEST_DT_LEN_cdis_8_hold_trigger_key_positions 0
+#define TEST_DT_PROP_cdis_8_hold_trigger_key_positions {}
+
+/* 9: cdis_si_plain (SI plain, for 3-key chain SI + YO + DAKUTEN_L -> ZYO) */
+#define TEST_DT_DEVNAME_cdis_9 "cdis_si_plain"
+#define TEST_DT_LEN_cdis_9_kana 3
+#define TEST_DT_HASIDX_cdis_9_kana_0 1
+#define TEST_DT_HASIDX_cdis_9_kana_1 1
+#define TEST_DT_HASIDX_cdis_9_kana_2 1
+#define TEST_DT_HASIDX_cdis_9_kana_3 0
+#define TEST_DT_HASIDX_cdis_9_kana_4 0
+#define TEST_DT_IDX_cdis_9_kana_0 KANA_SI
+#define TEST_DT_IDX_cdis_9_kana_1 KANA_NONE
+#define TEST_DT_IDX_cdis_9_kana_2 KANA_NONE
+#define TEST_DT_HAS_cdis_9_hold_behavior 0
+#define TEST_DT_HAS_cdis_9_hold_param    0
+#define TEST_DT_HAS_cdis_9_flavor        0
+#define TEST_DT_HAS_cdis_9_tapping_term_ms 0
+#define TEST_DT_HAS_cdis_9_quick_tap_ms 0
+#define TEST_DT_HAS_cdis_9_require_prior_idle_ms 0
+#define TEST_DT_HAS_cdis_9_hold_after_partner_release_ms 0
+#define TEST_DT_HAS_cdis_9_hold_trigger_on_release 0
+#define TEST_DT_LEN_cdis_9_hold_trigger_key_positions 0
+#define TEST_DT_PROP_cdis_9_hold_trigger_key_positions {}
+
+/* 10: cdis_yo_plain (YO plain) */
+#define TEST_DT_DEVNAME_cdis_10 "cdis_yo_plain"
+#define TEST_DT_LEN_cdis_10_kana 3
+#define TEST_DT_HASIDX_cdis_10_kana_0 1
+#define TEST_DT_HASIDX_cdis_10_kana_1 1
+#define TEST_DT_HASIDX_cdis_10_kana_2 1
+#define TEST_DT_HASIDX_cdis_10_kana_3 0
+#define TEST_DT_HASIDX_cdis_10_kana_4 0
+#define TEST_DT_IDX_cdis_10_kana_0 KANA_YO
+#define TEST_DT_IDX_cdis_10_kana_1 KANA_NONE
+#define TEST_DT_IDX_cdis_10_kana_2 KANA_NONE
+#define TEST_DT_HAS_cdis_10_hold_behavior 0
+#define TEST_DT_HAS_cdis_10_hold_param    0
+#define TEST_DT_HAS_cdis_10_flavor        0
+#define TEST_DT_HAS_cdis_10_tapping_term_ms 0
+#define TEST_DT_HAS_cdis_10_quick_tap_ms 0
+#define TEST_DT_HAS_cdis_10_require_prior_idle_ms 0
+#define TEST_DT_HAS_cdis_10_hold_after_partner_release_ms 0
+#define TEST_DT_HAS_cdis_10_hold_trigger_on_release 0
+#define TEST_DT_LEN_cdis_10_hold_trigger_key_positions 0
+#define TEST_DT_PROP_cdis_10_hold_trigger_key_positions {}
+
+/* 11: cdis_ht_no_tor (RO, LGUI, balanced, hold_trigger_on_release=false, right={20..24,30}) */
+#define TEST_DT_DEVNAME_cdis_11 "cdis_ht_no_tor"
+#define TEST_DT_LEN_cdis_11_kana 3
+#define TEST_DT_HASIDX_cdis_11_kana_0 1
+#define TEST_DT_HASIDX_cdis_11_kana_1 1
+#define TEST_DT_HASIDX_cdis_11_kana_2 1
+#define TEST_DT_HASIDX_cdis_11_kana_3 0
+#define TEST_DT_HASIDX_cdis_11_kana_4 0
+#define TEST_DT_IDX_cdis_11_kana_0 KANA_RO
+#define TEST_DT_IDX_cdis_11_kana_1 KANA_NONE
+#define TEST_DT_IDX_cdis_11_kana_2 KANA_NONE
+#define TEST_DT_HAS_cdis_11_hold_behavior 1
+#define TEST_DT_PROP_cdis_11_hold_behavior dev_kp
+#define TEST_DT_HAS_cdis_11_hold_param    1
+#define TEST_DT_PROP_cdis_11_hold_param   LGUI
+#define TEST_DT_HAS_cdis_11_flavor        1
+#define TEST_DT_PROP_cdis_11_flavor       1
+#define TEST_DT_HAS_cdis_11_tapping_term_ms 1
+#define TEST_DT_PROP_cdis_11_tapping_term_ms 200
+#define TEST_DT_HAS_cdis_11_quick_tap_ms 0
+#define TEST_DT_HAS_cdis_11_require_prior_idle_ms 0
+#define TEST_DT_HAS_cdis_11_hold_after_partner_release_ms 0
+#define TEST_DT_HAS_cdis_11_hold_trigger_on_release 0
+#define TEST_DT_LEN_cdis_11_hold_trigger_key_positions 6
+#define TEST_DT_PROP_cdis_11_hold_trigger_key_positions { 20, 21, 22, 23, 24, 30 }
+
+/* 12: cdis_ht_qt_pi (HA, LGUI, balanced, qt=150, prior_idle=120) */
+#define TEST_DT_DEVNAME_cdis_12 "cdis_ht_qt_pi"
+#define TEST_DT_LEN_cdis_12_kana 3
+#define TEST_DT_HASIDX_cdis_12_kana_0 1
+#define TEST_DT_HASIDX_cdis_12_kana_1 1
+#define TEST_DT_HASIDX_cdis_12_kana_2 1
+#define TEST_DT_HASIDX_cdis_12_kana_3 0
+#define TEST_DT_HASIDX_cdis_12_kana_4 0
+#define TEST_DT_IDX_cdis_12_kana_0 KANA_HA
+#define TEST_DT_IDX_cdis_12_kana_1 KANA_BA
+#define TEST_DT_IDX_cdis_12_kana_2 KANA_PA
+#define TEST_DT_HAS_cdis_12_hold_behavior 1
+#define TEST_DT_PROP_cdis_12_hold_behavior dev_kp
+#define TEST_DT_HAS_cdis_12_hold_param    1
+#define TEST_DT_PROP_cdis_12_hold_param   LGUI
+#define TEST_DT_HAS_cdis_12_flavor        1
+#define TEST_DT_PROP_cdis_12_flavor       1
+#define TEST_DT_HAS_cdis_12_tapping_term_ms 1
+#define TEST_DT_PROP_cdis_12_tapping_term_ms 200
+#define TEST_DT_HAS_cdis_12_quick_tap_ms 1
+#define TEST_DT_PROP_cdis_12_quick_tap_ms 150
+#define TEST_DT_HAS_cdis_12_require_prior_idle_ms 1
+#define TEST_DT_PROP_cdis_12_require_prior_idle_ms 120
+#define TEST_DT_HAS_cdis_12_hold_after_partner_release_ms 0
+#define TEST_DT_HAS_cdis_12_hold_trigger_on_release 0
+#define TEST_DT_LEN_cdis_12_hold_trigger_key_positions 0
+#define TEST_DT_PROP_cdis_12_hold_trigger_key_positions {}
 
 /* ── zmk,behavior-chord-input-thumb (2 instances) ───────────── */
 #define TEST_DT_FOREACH_zmk_behavior_chord_input_thumb(fn) fn(0) fn(1)

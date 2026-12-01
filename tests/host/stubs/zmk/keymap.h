@@ -7,12 +7,19 @@
  */
 #pragma once
 
+#include <stdbool.h>
 #include <stdint.h>
 #include <zmk/behavior.h>
 
 typedef uint8_t zmk_keymap_layer_id_t;
+typedef uint8_t zmk_keymap_layer_index_t;
+
+#define ZMK_KEYMAP_LAYER_ID_INVAL UINT8_MAX
 
 zmk_keymap_layer_id_t zmk_keymap_layer_default(void);
+zmk_keymap_layer_id_t zmk_keymap_layer_index_to_id(zmk_keymap_layer_index_t layer_index);
+bool zmk_keymap_layer_active(zmk_keymap_layer_id_t layer);
+zmk_keymap_layer_index_t zmk_keymap_highest_layer_active(void);
 
 const struct zmk_behavior_binding *
 zmk_keymap_get_layer_binding_at_idx(zmk_keymap_layer_id_t layer, uint8_t binding_idx);

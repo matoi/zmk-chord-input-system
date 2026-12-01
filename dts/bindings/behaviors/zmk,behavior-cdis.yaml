@@ -26,6 +26,20 @@ properties:
     description: |
       Parameter passed to hold-behavior (e.g. LSHFT). Required if
       hold-behavior is set.
+  flavor:
+    type: string
+    default: "inherit"
+    enum:
+      - "inherit"
+      - "balanced"
+      - "tap-preferred"
+    description: |
+      Hold-tap resolution flavor. "inherit" (default) uses &cdis_config's
+      default-hold-tap-flavor (built-in fallback "balanced").
+      "balanced" resolves to HOLD on a nested release of a non-conflicting
+      partner key (or after hold-after-partner-release-ms for combo/thumb
+      conflict partners). "tap-preferred" resolves to HOLD only when
+      tapping-term-ms expires.
   tapping-term-ms:
     type: int
     default: 0
@@ -39,46 +53,51 @@ properties:
     type: int
     default: 0
     description: |
-      Time in ms within which a repeated press forces tap (repeat-typing
-      protection). Only used when hold-behavior is set. The default
-      value 0 is an inherit sentinel: the engine substitutes
-      &cdis_config's default-quick-tap-ms (built-in fallback 0 = feature
-      off). To explicitly disable per key while a non-zero global is
-      configured, set the per-key value to 1. Valid range: 0-60000.
+      Time in ms within which a repeated press of the same position
+      (measured from the previous non-modifier tap's press timestamp,
+      matching ZMK standard hold-tap) forces tap. Only used when
+      hold-behavior is set. The default value 0 is an inherit sentinel:
+      the engine substitutes &cdis_config's default-quick-tap-ms
+      (built-in fallback 0 = feature off). To explicitly disable per key
+      while a non-zero global is configured, set the per-key value to 1.
+      Valid range: 0-60000.
   require-prior-idle-ms:
     type: int
     default: 0
     description: |
-      Force this key to resolve as tap if any key was released within
-      this many milliseconds before its press. Targets rolling typing
-      where an HT key gets caught mid-stream and would otherwise promote
-      to HOLD on tapping-term. Default 0 is the inherit
-      sentinel: the engine substitutes &cdis_config's
-      default-require-prior-idle-ms (built-in fallback 0 = feature off).
-      To explicitly disable per key while a non-zero global is
-      configured, set the per-key value to 1. Valid range: 0-60000.
+      Force this key to resolve as tap if any non-modifier tap was pressed
+      within this many milliseconds before this key's press (matching ZMK
+      standard hold-tap; confirmed HOLD actions do not update the idle
+      timer). Default 0 is the inherit sentinel: the engine substitutes
+      &cdis_config's default-require-prior-idle-ms (built-in fallback 0 =
+      feature off). To explicitly disable per key while a non-zero global
+      is configured, set the per-key value to 1. Valid range: 0-60000.
   hold-after-partner-release-ms:
     type: int
     default: 0
     description: |
-      Short grace period after a plain combo partner is released before
-      this undecided hold-tap key commits to HOLD. This absorbs small
-      release-order jitter and may delay HOLD slightly past
-      tapping-term-ms when the partner release happens near that boundary,
-      but never makes HOLD commit earlier than tapping-term-ms. Keep it
-      much smaller than tapping-term-ms. Default 0 is the inherit sentinel:
-      the engine substitutes &cdis_config's hold-after-partner-release-ms
-      (built-in fallback 30 ms). Valid range: 0-60000.
-  hold-required-key-positions:
+      Short grace period after a combo- or thumb-conflicting partner key
+      is released before this undecided hold-tap key commits to HOLD.
+      Under "balanced", this grace runs from the partner's release
+      without clamping up to tapping-term-ms (a value of 1 disables grace
+      for immediate HOLD). Under "tap-preferred", it extends past
+      tapping-term-ms when partner release occurs near that boundary.
+      Default 0 is the inherit sentinel: the engine substitutes
+      &cdis_config's hold-after-partner-release-ms (built-in fallback
+      30 ms). Valid range: 0-60000.
+  hold-trigger-key-positions:
     type: array
     required: false
     default: []
     description: |
-      Optional list of key positions that may act as hold partners. Stricter
-      than ZMK's standard hold-trigger-key-positions: HOLD only activates if
-      the FIRST non-self key pressed during the undecided window is one of
-      these positions. Any other partner forces tap immediately, even if the
-      tapping-term elapses. Holding the key alone (no partner) still resolves
-      to HOLD on tapping-term as usual. Empty list (default) disables the
-      restriction entirely (any partner permits HOLD). Renamed from
-      hold-trigger-key-positions to avoid confusion with ZMK's looser semantics.
+      Optional list of key positions that permit HOLD resolution, matching
+      ZMK standard positional hold-tap semantics. Holding the key alone
+      (no other key pressed while undecided) is always permitted. Empty
+      list (default) disables the restriction.
+  hold-trigger-on-release:
+    type: boolean
+    description: |
+      Defer positional hold-tap evaluation until a captured other key is
+      released (matching ZMK hold-trigger-on-release, enabling same-hand
+      multi-mod holds). Effective value is per-key || &cdis_config's
+      default-hold-trigger-on-release.

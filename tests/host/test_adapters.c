@@ -29,6 +29,7 @@
 #include <dt-bindings/zmk/keys.h>
 #include <dt-bindings/zmk/modifiers.h>
 #include <zmk/behavior.h>
+#include <zmk/events/position_state_changed.h>
 #include <zmk/keymap.h>
 #include <zmk/matrix.h>
 #include <zmk-chordis/chordis_engine.h>
@@ -80,6 +81,10 @@ static int invoke_behavior(const char *dev_name, uint32_t param1,
 }
 
 static void reset_all(void) {
+    mock_binding_press_error = 0;
+    mock_binding_release_error = 0;
+    mock_set_downstream_position_listener(NULL);
+    mock_e2e_behavior_effects = false;
     chordis_engine_flush(0);
     struct zmk_behavior_binding_event ev = { .position = 0, .timestamp = 0 };
     chordis_on_thumb_released(CHORDIS_SHIFT_0, ev);
@@ -87,6 +92,7 @@ static void reset_all(void) {
     chordis_on_thumb_released(CHORDIS_SHIFT_2, ev);
     chordis_on_thumb_released(CHORDIS_SHIFT_3, ev);
     chordis_engine_set_globals(200, 0, 30);
+    chordis_engine_set_ht_defaults(CHORDIS_HT_FLAVOR_BALANCED, false);
     chordis_engine_set_require_prior_idle_global(0);
     chordis_engine_reset_test_state();
     chordis_clear_active_layer();
@@ -174,9 +180,9 @@ static void expect_binding_at(int idx, enum mock_event_kind kind,
           mock_event_log[idx].value, mock_event_log[idx].layer);
 }
 
-/* ── 1. behavior_cdis.c: normal char + hold-tap + HRKP ────── */
+/* ── 1. behavior_cdis.c: normal char + hold-tap ───────────── */
 static void test_cdis_char_normal_and_ht(void) {
-    TEST_BEGIN("adapter cdis: normal char, DT hold-tap, and HRKP");
+    TEST_BEGIN("adapter cdis: normal char, DT hold-tap, and hold-trigger-key-positions");
 
     /* Plain char key: press + release + 100ms timeout -> "ka" */
     CHECK(invoke_behavior("cdis_plain", 0, 5, CHORDIS_TEST_LAYER, 10, true) ==
@@ -204,16 +210,16 @@ static void test_cdis_char_normal_and_ht(void) {
     expect_binding_at(1, MOCK_EVT_BINDING_RELEASE, "kp", LSHFT, CHORDIS_TEST_LAYER);
     CHECK(!chordis_is_hold_active(), "hold must clear after release");
 
-    /* HRKP = {20, 21}: pressing pos 5 (not in HRKP) while holding cdis_ht
-     * does not trigger balanced hold; pressing pos 20 (in HRKP) does. */
+    /* hold-trigger-key-positions = {20, 21}: pressing pos 5 (outside trigger set)
+     * while holding cdis_ht resolves both as kana tap without hold activation. */
     mock_event_count = 0;
     mock_set_keymap_binding(20, "kp", A);
     CHECK(invoke_behavior("cdis_ht", 0, 10, CHORDIS_TEST_LAYER, 500, true) ==
           ZMK_BEHAVIOR_OPAQUE, "ht press 2");
     CHECK(invoke_behavior("cdis_plain", 0, 5, CHORDIS_TEST_LAYER, 520, true) ==
-          ZMK_BEHAVIOR_OPAQUE, "non-hrkp partner press");
+          ZMK_BEHAVIOR_OPAQUE, "non-trigger partner press");
     CHECK(invoke_behavior("cdis_plain", 0, 5, CHORDIS_TEST_LAYER, 540, false) ==
-          ZMK_BEHAVIOR_OPAQUE, "non-hrkp partner release");
+          ZMK_BEHAVIOR_OPAQUE, "non-trigger partner release");
     CHECK(invoke_behavior("cdis_ht", 0, 10, CHORDIS_TEST_LAYER, 560, false) ==
           ZMK_BEHAVIOR_OPAQUE, "ht tap release");
     mock_advance_time(700);
@@ -880,14 +886,14 @@ static void test_auto_off_keycode_listener(void) {
     TEST_END();
 }
 
-/* ── 11. chordis_position_listener: require-prior-idle-ms ─── */
-static void test_position_release_listener_prior_idle(void) {
-    TEST_BEGIN("listener position_release: gates HT require-prior-idle-ms");
+/* ── 11. chordis_keycode_listener: press-based require-prior-idle-ms ── */
+static void test_keycode_press_listener_prior_idle(void) {
+    TEST_BEGIN("listener keycode_press: gates HT require-prior-idle-ms (press-based)");
 
     chordis_engine_set_require_prior_idle_global(100);
 
-    /* Non-Chordis key released at t=50 */
-    mock_dispatch_position_event(55, false, 50);
+    /* Non-modifier keycode pressed at t=50 updates last_tapped */
+    mock_dispatch_keycode_event(HID_USAGE_KEY, HID_USAGE_KEY_KEYBOARD_A, 0, true, 50);
 
     /* HT key pressed at t=100 (50ms < 100ms idle) -> forced tap (has_hold stripped),
      * so normal char timeout (100ms -> t=200) emits "sa" and never activates LSHFT. */
@@ -901,7 +907,10 @@ static void test_position_release_listener_prior_idle(void) {
     CHECK(invoke_behavior("cdis_ht", 0, 10, CHORDIS_TEST_LAYER, 310, false) ==
           ZMK_BEHAVIOR_OPAQUE, "ht release after gated hold");
 
-    /* Press again after >100ms idle (at t=600) -> hold activates at 780ms */
+    /* Modifier-only keycode press at t=580 must NOT update last_tapped */
+    mock_dispatch_keycode_event(HID_USAGE_KEY, HID_USAGE_KEY_KEYBOARD_LEFT_GUI, 0, true, 580);
+
+    /* Press again at t=600 (>100ms after last non-mod tap at t=100) -> hold activates at 780ms */
     mock_event_count = 0;
     CHECK(invoke_behavior("cdis_ht", 0, 10, CHORDIS_TEST_LAYER, 600, true) ==
           ZMK_BEHAVIOR_OPAQUE, "ht press after idle satisfied");
@@ -959,6 +968,816 @@ static void test_dt_char_combo_2key_and_3key(void) {
     TEST_END();
 }
 
+/* ── 13. E2E ZMK position-event capture/replay pipeline ──────── */
+
+struct e2e_active_slot {
+    bool active;
+    uint32_t layer;
+    struct zmk_behavior_binding binding;
+};
+
+static struct e2e_active_slot e2e_active[MOCK_KEYMAP_SIZE];
+
+static bool e2e_resolve_layer_binding(uint32_t pos, uint32_t *out_layer,
+                                      struct zmk_behavior_binding *out_binding) {
+    int top = (int)zmk_keymap_highest_layer_active();
+    for (int l = top; l >= 0; l--) {
+        if (l > 0 && !zmk_keymap_layer_active((zmk_keymap_layer_id_t)l)) {
+            continue;
+        }
+        const struct zmk_behavior_binding *b =
+            zmk_keymap_get_layer_binding_at_idx((zmk_keymap_layer_id_t)l, pos);
+        if (b == NULL || b->behavior_dev == NULL) {
+            continue;
+        }
+        if (strcmp(b->behavior_dev, "trans") == 0) {
+            continue;
+        }
+        *out_layer = (uint32_t)l;
+        *out_binding = *b;
+        return true;
+    }
+    return false;
+}
+
+static int e2e_dispatch_binding(const struct zmk_behavior_binding *binding,
+                                struct zmk_behavior_binding_event ev,
+                                bool pressed) {
+    const struct device *dev = zmk_behavior_get_binding(binding->behavior_dev);
+    if (dev != NULL && dev->api != NULL) {
+        const struct behavior_driver_api *api =
+            (const struct behavior_driver_api *)dev->api;
+        return pressed ? api->binding_pressed((struct zmk_behavior_binding *)binding, ev)
+                       : api->binding_released((struct zmk_behavior_binding *)binding, ev);
+    }
+    return zmk_behavior_invoke_binding((struct zmk_behavior_binding *)binding, ev, pressed);
+}
+
+static int e2e_position_listener(const zmk_event_t *eh) {
+    const struct zmk_position_state_changed *ev = as_zmk_position_state_changed(eh);
+    if (ev == NULL || ev->position >= MOCK_KEYMAP_SIZE) {
+        return ZMK_EV_EVENT_BUBBLE;
+    }
+    uint32_t pos = ev->position;
+    if (ev->state) {
+        uint32_t layer = 0;
+        struct zmk_behavior_binding binding;
+        if (!e2e_resolve_layer_binding(pos, &layer, &binding)) {
+            return ZMK_EV_EVENT_BUBBLE;
+        }
+        e2e_active[pos].active = true;
+        e2e_active[pos].layer = layer;
+        e2e_active[pos].binding = binding;
+        struct zmk_behavior_binding_event bev = {
+            .layer = layer,
+            .position = pos,
+            .timestamp = ev->timestamp,
+        };
+        (void)e2e_dispatch_binding(&binding, bev, true);
+    } else {
+        if (!e2e_active[pos].active) {
+            return ZMK_EV_EVENT_BUBBLE;
+        }
+        uint32_t layer = e2e_active[pos].layer;
+        struct zmk_behavior_binding binding = e2e_active[pos].binding;
+        e2e_active[pos].active = false;
+        struct zmk_behavior_binding_event bev = {
+            .layer = layer,
+            .position = pos,
+            .timestamp = ev->timestamp,
+        };
+        (void)e2e_dispatch_binding(&binding, bev, false);
+    }
+    return ZMK_EV_EVENT_HANDLED;
+}
+
+static void e2e_press(uint32_t pos, int64_t ts) {
+    mock_set_time(ts);
+    mock_dispatch_position_event(pos, true, ts);
+}
+
+static void e2e_release(uint32_t pos, int64_t ts) {
+    mock_set_time(ts);
+    mock_dispatch_position_event(pos, false, ts);
+}
+
+static void e2e_register_combos_once(void) {
+    static bool registered = false;
+    if (registered) {
+        return;
+    }
+    registered = true;
+    /* Naginata-style combos:
+     *   KU + DAKUTEN_L -> GU
+     *   SI + YO -> SYO, SYO + DAKUTEN_L -> ZYO (3-key chain) */
+    chordis_register_char_combo(KANA_KU, KANA_DAKUTEN_L, KANA_GU);
+    chordis_register_char_combo(KANA_SI, KANA_YO, KANA_SYO);
+    chordis_register_char_combo(KANA_SYO, KANA_DAKUTEN_L, KANA_ZYO);
+}
+
+/* Shared E2E keymap positions */
+enum e2e_pos {
+    POS_W        = 1,   /* Left: cdis_plain (KA) / base W */
+    POS_E        = 2,   /* Left: cdis_si_plain (SI) / base E */
+    POS_R        = 3,   /* Left: cdis_yo_plain (YO) / base R */
+    POS_V        = 4,   /* Left: cdis_ku (KU) / base V — same-hand combo with F */
+    POS_X        = 5,   /* Left: cdis_plain (KA) / base X */
+    POS_A        = 10,  /* Left: cdis_ht_a_lgui (RO/GA/ZA, LGUI, balanced, tor, R) */
+    POS_D        = 11,  /* Left: cdis_ht_d_lshft (TO, LSHFT, balanced, tor, R) */
+    POS_F        = 12,  /* Left: cdis_ht_f_lctrl (KA/GA/ZA/DAKU_L, LCTRL, balanced, tt=280, grace=45, R) */
+    POS_S        = 13,  /* Left: cdis_ht_tap_pref (TA, LCTRL, tap-preferred, tt=200) */
+    POS_G_MO     = 14,  /* Left: cdis_ht_mo (SI, &mo 4, balanced, tt=200) */
+    POS_A_NOTOR  = 15,  /* Left: cdis_ht_no_tor (RO, LGUI, balanced, tor=false, R) */
+    POS_H_QT_PI  = 16,  /* cdis_ht_qt_pi (HA, LGUI, balanced, qt=150, pi=120) */
+
+    POS_H        = 20,  /* Right: cdis_ku (KU) / base H / L4 N1 */
+    POS_J        = 21,  /* Right: cdis_ht_j_rctrl (TO/DAKU_R, RCTRL, balanced, L) / base J / L4 N2 */
+    POS_I        = 22,  /* Right: cdis_plain (KA) / base I / L4 N3 */
+    POS_K        = 23,  /* Right: cdis_plain (KA) / base K */
+    POS_ENTER    = 24,  /* Right: &trans -> base kp ENTER */
+
+    POS_THUMB_L  = 29,  /* Left thumb (OUTSIDE R trigger set): cdis_thumb_l / base SPACE */
+    POS_THUMB_R  = 30,  /* Right thumb (INSIDE R trigger set): cdis_thumb_r / base SPACE */
+    POS_LT_EXT   = 31,  /* External &trans -> base lt 4 */
+};
+
+static void e2e_setup_keymap(void) {
+    e2e_register_combos_once();
+    memset(e2e_active, 0, sizeof(e2e_active));
+
+    mock_active_layers_mask = 1u | (1u << CHORDIS_TEST_LAYER);
+    chordis_set_active_layer(CHORDIS_TEST_LAYER);
+    mock_e2e_behavior_effects = true;
+    mock_dispatch_emitted_keycodes = true;
+    mock_set_downstream_position_listener(e2e_position_listener);
+
+    /* Layer 0 (base) */
+    mock_set_keymap_binding(POS_W,       "kp", W);
+    mock_set_keymap_binding(POS_E,       "kp", E);
+    mock_set_keymap_binding(POS_R,       "kp", R);
+    mock_set_keymap_binding(POS_V,       "kp", V);
+    mock_set_keymap_binding(POS_X,       "kp", X);
+    mock_set_keymap_binding(POS_A,       "kp", A);
+    mock_set_keymap_binding(POS_D,       "kp", D);
+    mock_set_keymap_binding(POS_F,       "kp", F);
+    mock_set_keymap_binding(POS_S,       "kp", S);
+    mock_set_keymap_binding(POS_G_MO,    "kp", G);
+    mock_set_keymap_binding(POS_A_NOTOR, "kp", A);
+    mock_set_keymap_binding(POS_H_QT_PI, "kp", H);
+    mock_set_keymap_binding(POS_H,       "kp", H);
+    mock_set_keymap_binding(POS_J,       "kp", J);
+    mock_set_keymap_binding(POS_I,       "kp", I);
+    mock_set_keymap_binding(POS_K,       "kp", K);
+    mock_set_keymap_binding(POS_ENTER,   "kp", ENTER);
+    mock_set_keymap_binding(POS_THUMB_L, "kp", SPACE);
+    mock_set_keymap_binding(POS_THUMB_R, "kp", SPACE);
+    mock_set_keymap_binding(POS_LT_EXT,  "lt", 4);
+
+    /* Layer 2 (Chordis) */
+    mock_set_layer_keymap_binding(CHORDIS_TEST_LAYER, POS_W,       "cdis_plain", 0);
+    mock_set_layer_keymap_binding(CHORDIS_TEST_LAYER, POS_E,       "cdis_si_plain", 0);
+    mock_set_layer_keymap_binding(CHORDIS_TEST_LAYER, POS_R,       "cdis_yo_plain", 0);
+    mock_set_layer_keymap_binding(CHORDIS_TEST_LAYER, POS_V,       "cdis_ku", 0);
+    mock_set_layer_keymap_binding(CHORDIS_TEST_LAYER, POS_X,       "cdis_plain", 0);
+    mock_set_layer_keymap_binding(CHORDIS_TEST_LAYER, POS_A,       "cdis_ht_a_lgui", 0);
+    mock_set_layer_keymap_binding(CHORDIS_TEST_LAYER, POS_D,       "cdis_ht_d_lshft", 0);
+    mock_set_layer_keymap_binding(CHORDIS_TEST_LAYER, POS_F,       "cdis_ht_f_lctrl", 0);
+    mock_set_layer_keymap_binding(CHORDIS_TEST_LAYER, POS_S,       "cdis_ht_tap_pref", 0);
+    mock_set_layer_keymap_binding(CHORDIS_TEST_LAYER, POS_G_MO,    "cdis_ht_mo", 0);
+    mock_set_layer_keymap_binding(CHORDIS_TEST_LAYER, POS_A_NOTOR, "cdis_ht_no_tor", 0);
+    mock_set_layer_keymap_binding(CHORDIS_TEST_LAYER, POS_H_QT_PI, "cdis_ht_qt_pi", 0);
+    mock_set_layer_keymap_binding(CHORDIS_TEST_LAYER, POS_H,       "cdis_ku", 0);
+    mock_set_layer_keymap_binding(CHORDIS_TEST_LAYER, POS_J,       "cdis_ht_j_rctrl", 0);
+    mock_set_layer_keymap_binding(CHORDIS_TEST_LAYER, POS_I,       "cdis_plain", 0);
+    mock_set_layer_keymap_binding(CHORDIS_TEST_LAYER, POS_K,       "cdis_plain", 0);
+    mock_set_layer_keymap_binding(CHORDIS_TEST_LAYER, POS_ENTER,   "trans", 0);
+    mock_set_layer_keymap_binding(CHORDIS_TEST_LAYER, POS_THUMB_L, "cdis_thumb_l", SPACE);
+    mock_set_layer_keymap_binding(CHORDIS_TEST_LAYER, POS_THUMB_R, "cdis_thumb_r", SPACE);
+    mock_set_layer_keymap_binding(CHORDIS_TEST_LAYER, POS_LT_EXT,  "trans", 0);
+
+    /* Layer 4 (Num/Nav layer activated by &mo 4) */
+    mock_set_layer_keymap_binding(4, POS_H, "kp", N1);
+    mock_set_layer_keymap_binding(4, POS_J, "kp", N2);
+    mock_set_layer_keymap_binding(4, POS_I, "kp", N3);
+}
+
+/* ── E2E 1: Basic flavors (balanced vs tap-preferred) ──────── */
+static void test_e2e_ht_flavors_balanced_and_tap_preferred(void) {
+    TEST_BEGIN("E2E flavor: balanced nested/crossing & tap-preferred nested/timeout");
+    e2e_setup_keymap();
+
+    /* 1a. balanced nested release < tapping-term -> immediate HOLD + Mod+I */
+    e2e_press(POS_A, 10);
+    e2e_press(POS_I, 30);
+    CHECK(mock_event_count == 0, "events captured while A undecided");
+    e2e_release(POS_I, 60);
+    CHECK(chordis_is_hold_active(), "balanced nested release resolves HOLD immediately");
+    CHECK(mock_event_count == 3, "LGUI press + I press + I release, got %d", mock_event_count);
+    expect_binding_at(0, MOCK_EVT_BINDING_PRESS, "kp", LGUI, CHORDIS_TEST_LAYER);
+    expect_binding_at(1, MOCK_EVT_BINDING_PRESS, "kp", I, 0);
+    expect_binding_at(2, MOCK_EVT_BINDING_RELEASE, "kp", I, 0);
+    e2e_release(POS_A, 90);
+    expect_binding_at(3, MOCK_EVT_BINDING_RELEASE, "kp", LGUI, CHORDIS_TEST_LAYER);
+    CHECK(!chordis_is_hold_active(), "LGUI released");
+
+    /* 1b. balanced crossing release (A up before I up) -> TAP "ro" + "ka" */
+    mock_event_count = 0;
+    e2e_press(POS_A, 300);
+    e2e_press(POS_I, 320);
+    e2e_release(POS_A, 340);
+    e2e_release(POS_I, 360);
+    mock_advance_time(500);
+    CHECK(!chordis_is_hold_active(), "crossing release must be TAP");
+    CHECK(mock_event_count == 8, "expected ro + ka (8 events), got %d", mock_event_count);
+    expect_romaji_at(0, "ro");
+    expect_romaji_at(4, "ka");
+
+    /* 1c. tap-preferred nested release < tapping-term -> TAP "ta" + "ka" */
+    mock_event_count = 0;
+    e2e_press(POS_S, 700);
+    e2e_press(POS_I, 720);
+    e2e_release(POS_I, 750);
+    e2e_release(POS_S, 780);
+    mock_advance_time(1000);
+    CHECK(!chordis_is_hold_active(), "tap-preferred nested < tt must be TAP");
+    CHECK(mock_event_count == 8, "expected ta + ka (8 events), got %d", mock_event_count);
+    expect_romaji_at(0, "ta");
+    expect_romaji_at(4, "ka");
+
+    /* 1d. tap-preferred nested held past tapping-term -> HOLD LCTRL + I */
+    mock_event_count = 0;
+    e2e_press(POS_S, 1200);
+    e2e_press(POS_I, 1220);
+    e2e_release(POS_I, 1250);
+    mock_advance_time(1399);
+    CHECK(mock_event_count == 0, "tap-preferred waits until tapping-term");
+    mock_advance_time(1400);
+    CHECK(chordis_is_hold_active(), "tap-preferred promotes on tapping-term");
+    CHECK(mock_event_count == 3, "LCTRL press + I press/release, got %d", mock_event_count);
+    expect_binding_at(0, MOCK_EVT_BINDING_PRESS, "kp", LCTRL, CHORDIS_TEST_LAYER);
+    expect_binding_at(1, MOCK_EVT_BINDING_PRESS, "kp", I, 0);
+    expect_binding_at(2, MOCK_EVT_BINDING_RELEASE, "kp", I, 0);
+    e2e_release(POS_S, 1450);
+    expect_binding_at(3, MOCK_EVT_BINDING_RELEASE, "kp", LCTRL, CHORDIS_TEST_LAYER);
+
+    /* 1e. Global defaults: cdis_ht (flavor=inherit, trigger={20,21}, tor=false)
+     * inherits default-hold-tap-flavor=tap-preferred and default-hold-trigger-on-release=true */
+    mock_event_count = 0;
+    mock_set_layer_keymap_binding(CHORDIS_TEST_LAYER, POS_X, "cdis_ht", 0);
+    chordis_engine_set_ht_defaults(CHORDIS_HT_FLAVOR_TAP_PREFERRED, true);
+    e2e_press(POS_X, 1700);
+    e2e_press(POS_H, 1720); /* pos 20 is in cdis_ht trigger set */
+    e2e_release(POS_H, 1740);
+    e2e_release(POS_X, 1760); /* < tt=180, inherited tap-preferred -> TAP "sa" + "ku" */
+    mock_advance_time(2000);
+    CHECK(!chordis_is_hold_active(), "inherited tap-preferred nested < tt must be TAP");
+    CHECK(mock_event_count == 8, "expected sa + ku (8 events), got %d", mock_event_count);
+    expect_romaji_at(0, "sa");
+    expect_romaji_at(4, "ku");
+
+    TEST_END();
+}
+
+/* ── E2E 2: Naginata char combo coexistence (balanced) ─────── */
+static void test_e2e_naginata_combo_vs_hold_balanced(void) {
+    TEST_BEGIN("E2E Naginata: same-hand combo, cross-hand grace vs HOLD, max-gap, 3rd key");
+    e2e_setup_keymap();
+
+    /* 2a. Same-hand combo (F pos 12 + V pos 4, outside R trigger set): 0ms grace -> "gu" */
+    e2e_press(POS_F, 0);
+    e2e_press(POS_V, 15);
+    e2e_release(POS_V, 40);
+    CHECK(!chordis_is_hold_active(), "same-hand partner forces immediate TAP");
+    CHECK(mock_event_count == 4, "same-hand combo emits gu immediately, got %d", mock_event_count);
+    expect_romaji_at(0, "gu");
+    e2e_release(POS_F, 80);
+
+    /* 2b. Cross-hand combo (F + H): F released within 45ms grace -> combo "gu" */
+    mock_event_count = 0;
+    e2e_press(POS_F, 300);
+    e2e_press(POS_H, 320);
+    e2e_release(POS_H, 360);
+    CHECK(mock_event_count == 0, "ambiguous cross-hand combo waits 45ms grace");
+    e2e_release(POS_F, 390); /* 30ms < 45ms grace */
+    CHECK(!chordis_is_hold_active(), "F released within grace -> TAP");
+    CHECK(mock_event_count == 4, "combo gu emitted, got %d", mock_event_count);
+    expect_romaji_at(0, "gu");
+
+    /* 2c. Cross-hand combo (F + H): F held past 45ms grace (< tt 280ms!) -> LCTRL + H */
+    mock_event_count = 0;
+    e2e_press(POS_F, 600);
+    e2e_press(POS_H, 620);
+    e2e_release(POS_H, 660);
+    mock_advance_time(704);
+    CHECK(mock_event_count == 0, "still in grace at 44ms");
+    mock_advance_time(705); /* 660 + 45 = 705 < 600 + 280 */
+    CHECK(chordis_is_hold_active(), "grace expiry resolves balanced HOLD before tt");
+    CHECK(mock_event_count == 3, "LCTRL + H press/release, got %d", mock_event_count);
+    expect_binding_at(0, MOCK_EVT_BINDING_PRESS, "kp", LCTRL, CHORDIS_TEST_LAYER);
+    expect_binding_at(1, MOCK_EVT_BINDING_PRESS, "kp", H, 0);
+    expect_binding_at(2, MOCK_EVT_BINDING_RELEASE, "kp", H, 0);
+    e2e_release(POS_F, 740);
+    expect_binding_at(3, MOCK_EVT_BINDING_RELEASE, "kp", LCTRL, CHORDIS_TEST_LAYER);
+
+    /* 2d. H↓ - F↓ > combo-max-gap-ms -> NOT combo-ambiguous, immediate LCTRL+H on H↑ */
+    mock_event_count = 0;
+    chordis_engine_set_combo_rollover_for_test(50, 2, 20);
+    e2e_press(POS_F, 1000);
+    e2e_press(POS_H, 1080); /* gap=80 > 50 */
+    e2e_release(POS_H, 1110);
+    CHECK(chordis_is_hold_active(), "gap > combo_max_gap skips grace -> immediate HOLD");
+    CHECK(mock_event_count == 3, "immediate LCTRL + H, got %d", mock_event_count);
+    expect_binding_at(0, MOCK_EVT_BINDING_PRESS, "kp", LCTRL, CHORDIS_TEST_LAYER);
+    expect_binding_at(1, MOCK_EVT_BINDING_PRESS, "kp", H, 0);
+    expect_binding_at(2, MOCK_EVT_BINDING_RELEASE, "kp", H, 0);
+    e2e_release(POS_F, 1150);
+    chordis_engine_set_combo_rollover_for_test(0, 2, 20);
+
+    /* 2e. Crossing release (F↑ first): simultaneous -> "gu", rollover -> "ka" + "ku" */
+    mock_event_count = 0;
+    e2e_press(POS_F, 1500);
+    e2e_press(POS_H, 1515);
+    e2e_release(POS_F, 1545);
+    e2e_release(POS_H, 1560);
+    CHECK(mock_event_count == 4, "simultaneous crossing -> gu, got %d", mock_event_count);
+    expect_romaji_at(0, "gu");
+
+    mock_event_count = 0;
+    e2e_press(POS_F, 2000);
+    e2e_press(POS_H, 2090); /* long solo before overlap (90ms) */
+    e2e_release(POS_F, 2105); /* tiny overlap (15ms) -> rollover */
+    e2e_release(POS_H, 2160);
+    mock_advance_time(2500);
+    CHECK(mock_event_count == 8, "rollover crossing -> ka + ku, got %d", mock_event_count);
+    expect_romaji_at(0, "ka");
+    expect_romaji_at(4, "ku");
+
+    /* 2f. Non-combo 3rd key pressed during grace -> immediate LCTRL + H + 3rd key */
+    mock_event_count = 0;
+    e2e_press(POS_F, 3000);
+    e2e_press(POS_H, 3020);
+    e2e_release(POS_H, 3050); /* enters 45ms grace (until 3095) */
+    CHECK(mock_event_count == 0, "in grace before 3rd key");
+    e2e_press(POS_I, 3065); /* non-combo 3rd key interrupts grace */
+    CHECK(chordis_is_hold_active(), "non-combo 3rd key forces immediate HOLD");
+    CHECK(mock_event_count == 4, "LCTRL + H(down/up) + I(down), got %d", mock_event_count);
+    expect_binding_at(0, MOCK_EVT_BINDING_PRESS, "kp", LCTRL, CHORDIS_TEST_LAYER);
+    expect_binding_at(1, MOCK_EVT_BINDING_PRESS, "kp", H, 0);
+    expect_binding_at(2, MOCK_EVT_BINDING_RELEASE, "kp", H, 0);
+    expect_binding_at(3, MOCK_EVT_BINDING_PRESS, "kp", I, 0);
+    e2e_release(POS_I, 3080);
+    e2e_release(POS_F, 3100);
+    expect_binding_at(4, MOCK_EVT_BINDING_RELEASE, "kp", I, 0);
+    expect_binding_at(5, MOCK_EVT_BINDING_RELEASE, "kp", LCTRL, CHORDIS_TEST_LAYER);
+
+    TEST_END();
+}
+
+/* ── E2E 3: 3-key chain combo + prior plain + later HT combo ─ */
+static void test_e2e_naginata_3key_chain_and_prior_plain(void) {
+    TEST_BEGIN("E2E Naginata: 3-key chain combo with HT & prior plain + later HT");
+    e2e_setup_keymap();
+
+    /* 3a. 3-key chain combo: F(HT DAKUTEN_L) -> E(SI) -> R(YO) -> TAP wins, "zyo" */
+    e2e_press(POS_F, 0);
+    e2e_press(POS_E, 15);
+    e2e_press(POS_R, 30);
+    CHECK(!chordis_is_hold_active(), "3-key chain resolves HT as TAP");
+    CHECK(mock_event_count == 6, "expected zyo (6 events), got %d", mock_event_count);
+    expect_romaji_at(0, "zyo");
+    e2e_release(POS_R, 50);
+    e2e_release(POS_E, 60);
+    e2e_release(POS_F, 70);
+    mock_advance_time(400);
+    CHECK(!chordis_is_hold_active(), "no stray hold after 3-key chain");
+
+    /* 3b. Prior plain H(KU) + later HT F(LCTRL/DAKUTEN_L): F↑ within grace -> "gu" */
+    mock_event_count = 0;
+    e2e_press(POS_H, 500);
+    e2e_press(POS_F, 520);
+    e2e_release(POS_H, 550); /* starts 45ms grace (until 595) */
+    e2e_release(POS_F, 575); /* within grace -> combo "gu" */
+    CHECK(!chordis_is_hold_active(), "prior plain + F tap -> combo");
+    CHECK(mock_event_count == 4, "expected gu, got %d", mock_event_count);
+    expect_romaji_at(0, "gu");
+
+    /* 3c. Prior plain H(KU) + later HT F(LCTRL): F held past grace -> "ku" BEFORE LCTRL */
+    mock_event_count = 0;
+    e2e_press(POS_H, 800);
+    e2e_press(POS_F, 820);
+    e2e_release(POS_H, 850); /* starts 45ms grace until 895 */
+    mock_advance_time(894);
+    CHECK(mock_event_count == 0, "waiting prior-plain grace");
+    mock_advance_time(895);
+    CHECK(chordis_is_hold_active(), "F promoted to LCTRL after committing prior ku");
+    CHECK(mock_event_count == 5, "expected ku (4) + LCTRL press (1), got %d", mock_event_count);
+    expect_romaji_at(0, "ku");
+    expect_binding_at(4, MOCK_EVT_BINDING_PRESS, "kp", LCTRL, CHORDIS_TEST_LAYER);
+    e2e_release(POS_F, 950);
+    expect_binding_at(5, MOCK_EVT_BINDING_RELEASE, "kp", LCTRL, CHORDIS_TEST_LAYER);
+
+    TEST_END();
+}
+
+/* ── E2E 4: Home-row cross-hand, same-hand multi-mod & rolls ─ */
+static void test_e2e_home_row_cross_hand_and_multimod(void) {
+    TEST_BEGIN("E2E home-row: cross-hand HT shortcut, same-hand multi-mod, HT roll, tor");
+    e2e_setup_keymap();
+
+    /* 4a. Cross-hand HT shortcut: F(LCTRL)↓ -> J(RCTRL)↓ -> J↑ -> F↑ => LCTRL + J (no romaji!) */
+    e2e_press(POS_F, 0);
+    e2e_press(POS_J, 20);
+    e2e_release(POS_J, 50);
+    CHECK(chordis_is_hold_active(), "F resolved HOLD on J nested release");
+    CHECK(mock_event_count == 3, "LCTRL + J press/release only, got %d", mock_event_count);
+    expect_binding_at(0, MOCK_EVT_BINDING_PRESS, "kp", LCTRL, CHORDIS_TEST_LAYER);
+    expect_binding_at(1, MOCK_EVT_BINDING_PRESS, "kp", J, 0);
+    expect_binding_at(2, MOCK_EVT_BINDING_RELEASE, "kp", J, 0);
+    e2e_release(POS_F, 80);
+    expect_binding_at(3, MOCK_EVT_BINDING_RELEASE, "kp", LCTRL, CHORDIS_TEST_LAYER);
+
+    /* 4b. Same-hand multi-mod: A(LGUI)↓ -> D(LSHFT)↓ -> I↓ -> I↑ with hold-trigger-on-release */
+    mock_event_count = 0;
+    e2e_press(POS_A, 300);
+    e2e_press(POS_D, 320);
+    e2e_press(POS_I, 340);
+    CHECK(mock_event_count == 0, "all captured until release");
+    e2e_release(POS_I, 370);
+    CHECK(chordis_is_hold_active(), "both A(LGUI) and D(LSHFT) resolved to HOLD");
+    CHECK((mock_explicit_mods & (MOD_LGUI | MOD_LSFT)) == (MOD_LGUI | MOD_LSFT),
+          "both LGUI and LSHFT must be active, mods=0x%x", mock_explicit_mods);
+    CHECK(mock_event_count == 4, "LGUI + LSHFT + I press + I release, got %d", mock_event_count);
+    expect_binding_at(0, MOCK_EVT_BINDING_PRESS, "kp", LGUI, CHORDIS_TEST_LAYER);
+    expect_binding_at(1, MOCK_EVT_BINDING_PRESS, "kp", LSHFT, CHORDIS_TEST_LAYER);
+    expect_binding_at(2, MOCK_EVT_BINDING_PRESS, "kp", I, 0);
+    expect_binding_at(3, MOCK_EVT_BINDING_RELEASE, "kp", I, 0);
+    e2e_release(POS_D, 400);
+    e2e_release(POS_A, 410);
+    expect_binding_at(4, MOCK_EVT_BINDING_RELEASE, "kp", LSHFT, CHORDIS_TEST_LAYER);
+    expect_binding_at(5, MOCK_EVT_BINDING_RELEASE, "kp", LGUI, CHORDIS_TEST_LAYER);
+    CHECK(!chordis_is_hold_active() && mock_explicit_mods == 0, "all mods cleared");
+
+    /* 4c. Continuous HT roll: A(TAP) -> D(HOLD) + I: A↓ -> D↓ -> A↑ -> I↓ -> I↑ => "ro" then LSHFT+I */
+    mock_event_count = 0;
+    e2e_press(POS_A, 700);
+    e2e_press(POS_D, 720);
+    e2e_release(POS_A, 740); /* A resolves TAP, replays D↓ -> D becomes undecided_ht */
+    e2e_press(POS_I, 760);
+    e2e_release(POS_I, 790); /* D resolves HOLD (LSHFT), commits pending "ro" first, then LSHFT+I! */
+    CHECK(chordis_is_hold_active(), "D resolved to LSHFT HOLD");
+    CHECK(mock_event_count == 7, "expected ro (4) + LSHFT (1) + I down/up (2), got %d", mock_event_count);
+    expect_romaji_at(0, "ro");
+    expect_binding_at(4, MOCK_EVT_BINDING_PRESS, "kp", LSHFT, CHORDIS_TEST_LAYER);
+    expect_binding_at(5, MOCK_EVT_BINDING_PRESS, "kp", I, 0);
+    expect_binding_at(6, MOCK_EVT_BINDING_RELEASE, "kp", I, 0);
+    e2e_release(POS_D, 820);
+    expect_binding_at(7, MOCK_EVT_BINDING_RELEASE, "kp", LSHFT, CHORDIS_TEST_LAYER);
+
+    /* 4d. Without hold-trigger-on-release: same-hand press D forces A_NOTOR to TAP immediately */
+    mock_event_count = 0;
+    e2e_press(POS_A_NOTOR, 1100);
+    e2e_press(POS_D, 1120); /* pos 11 not in trigger set & tor=false -> forced TAP */
+    e2e_press(POS_I, 1140);
+    e2e_release(POS_I, 1170);
+    /* A_NOTOR became TAP ("ro"), while D (which HAS tor) became HOLD (LSHFT) + I */
+    CHECK(mock_event_count == 7, "expected ro (4) + LSHFT (1) + I down/up (2), got %d", mock_event_count);
+    expect_romaji_at(0, "ro");
+    expect_binding_at(4, MOCK_EVT_BINDING_PRESS, "kp", LSHFT, CHORDIS_TEST_LAYER);
+    expect_binding_at(5, MOCK_EVT_BINDING_PRESS, "kp", I, 0);
+    expect_binding_at(6, MOCK_EVT_BINDING_RELEASE, "kp", I, 0);
+    e2e_release(POS_D, 1190);
+    e2e_release(POS_A_NOTOR, 1200);
+
+    /* 4e. With hold-trigger-on-release: same-hand 2-key nested A↓ -> W↓ -> W↑ -> TAP */
+    mock_event_count = 0;
+    e2e_press(POS_A, 1500);
+    e2e_press(POS_W, 1520);
+    e2e_release(POS_W, 1550); /* first_other_released_pos = POS_W (not in trigger) -> forced TAP */
+    e2e_release(POS_A, 1580);
+    mock_advance_time(1700);
+    CHECK(!chordis_is_hold_active(), "same-hand 2-key nested must be TAP even with tor");
+    CHECK(mock_event_count == 8, "expected ro + ka (8 events), got %d", mock_event_count);
+    expect_romaji_at(0, "ro");
+    expect_romaji_at(4, "ka");
+
+    TEST_END();
+}
+
+/* ── E2E 5: Non-Chordis partner, Layer-Tap (&mo), key repeat ─ */
+static void test_e2e_non_chordis_layer_tap_and_repeat(void) {
+    TEST_BEGIN("E2E HT: non-Chordis ENTER, Layer-Tap &mo 4, and key-repeat hold");
+    e2e_setup_keymap();
+
+    /* 5a. HT(LGUI)↓ -> &trans(&kp ENTER)↓ -> ENTER↑ => LGUI + ENTER */
+    e2e_press(POS_A, 0);
+    e2e_press(POS_ENTER, 20);
+    e2e_release(POS_ENTER, 50);
+    CHECK(chordis_is_hold_active(), "LGUI activated");
+    CHECK(mock_event_count == 3, "LGUI + ENTER down/up, got %d", mock_event_count);
+    expect_binding_at(0, MOCK_EVT_BINDING_PRESS, "kp", LGUI, CHORDIS_TEST_LAYER);
+    expect_binding_at(1, MOCK_EVT_BINDING_PRESS, "kp", ENTER, 0);
+    expect_binding_at(2, MOCK_EVT_BINDING_RELEASE, "kp", ENTER, 0);
+    e2e_release(POS_A, 80);
+    expect_binding_at(3, MOCK_EVT_BINDING_RELEASE, "kp", LGUI, CHORDIS_TEST_LAYER);
+
+    /* 5b. HT(&mo 4)↓ -> H(pos 20)↓ -> H↑ => layer 4 activated, emits N1 (NOT base H!) */
+    mock_event_count = 0;
+    e2e_press(POS_G_MO, 300);
+    e2e_press(POS_H, 320);
+    e2e_release(POS_H, 350);
+    CHECK(zmk_keymap_layer_active(4), "layer 4 activated by &mo 4");
+    CHECK(mock_event_count == 3, "mo 4 + layer-4 N1 down/up, got %d", mock_event_count);
+    expect_binding_at(0, MOCK_EVT_BINDING_PRESS, "mo", 4, CHORDIS_TEST_LAYER);
+    expect_binding_at(1, MOCK_EVT_BINDING_PRESS, "kp", N1, 4);
+    expect_binding_at(2, MOCK_EVT_BINDING_RELEASE, "kp", N1, 4);
+    e2e_release(POS_G_MO, 390);
+    expect_binding_at(3, MOCK_EVT_BINDING_RELEASE, "mo", 4, CHORDIS_TEST_LAYER);
+    CHECK(!zmk_keymap_layer_active(4), "layer 4 deactivated on release");
+
+    /* 5c. Key repeat: F(LCTRL)↓ -> I↓ held past tapping-term -> I stays pressed until physical I↑ */
+    mock_event_count = 0;
+    e2e_press(POS_F, 600);
+    e2e_press(POS_I, 630);
+    mock_advance_time(879);
+    CHECK(mock_event_count == 0, "still undecided before tt=280");
+    mock_advance_time(880);
+    CHECK(chordis_is_hold_active(), "F resolved HOLD at tt=280");
+    CHECK(mock_event_count == 2, "LCTRL press + I press (still held!), got %d", mock_event_count);
+    expect_binding_at(0, MOCK_EVT_BINDING_PRESS, "kp", LCTRL, CHORDIS_TEST_LAYER);
+    expect_binding_at(1, MOCK_EVT_BINDING_PRESS, "kp", I, 0);
+    e2e_release(POS_I, 1000);
+    expect_binding_at(2, MOCK_EVT_BINDING_RELEASE, "kp", I, 0);
+    e2e_release(POS_F, 1050);
+    expect_binding_at(3, MOCK_EVT_BINDING_RELEASE, "kp", LCTRL, CHORDIS_TEST_LAYER);
+
+    TEST_END();
+}
+
+/* ── E2E 6: Thumb key coexistence ──────────────────────────── */
+static void test_e2e_thumb_coexistence(void) {
+    TEST_BEGIN("E2E thumb: after timeout -> Mod+Space, outside/inside trigger within timeout");
+    e2e_setup_keymap();
+
+    /* 6a. After timeout-ms (100ms): F(LCTRL)↓(0) -> Thumb_R↓(120) -> Thumb_R↑(150) => immediate LCTRL+SPACE */
+    e2e_press(POS_F, 0);
+    e2e_press(POS_THUMB_R, 120);
+    e2e_release(POS_THUMB_R, 150);
+    CHECK(chordis_is_hold_active(), "thumb after timeout-ms triggers immediate HOLD");
+    CHECK(mock_event_count == 3, "LCTRL + SPACE down/up, got %d", mock_event_count);
+    expect_binding_at(0, MOCK_EVT_BINDING_PRESS, "kp", LCTRL, CHORDIS_TEST_LAYER);
+    expect_binding_at(1, MOCK_EVT_BINDING_PRESS, "kp", SPACE, 0);
+    expect_binding_at(2, MOCK_EVT_BINDING_RELEASE, "kp", SPACE, 0);
+    e2e_release(POS_F, 180);
+    expect_binding_at(3, MOCK_EVT_BINDING_RELEASE, "kp", LCTRL, CHORDIS_TEST_LAYER);
+
+    /* 6b. Within timeout-ms, thumb OUTSIDE trigger set (POS_THUMB_L): immediate Postfix "ga" */
+    mock_event_count = 0;
+    e2e_press(POS_A, 400);
+    e2e_press(POS_THUMB_L, 440);
+    e2e_release(POS_THUMB_L, 470);
+    CHECK(!chordis_is_hold_active(), "thumb outside trigger set forces Postfix TAP");
+    CHECK(mock_event_count == 4, "expected Postfix ga, got %d", mock_event_count);
+    expect_romaji_at(0, "ga");
+    e2e_release(POS_A, 500);
+
+    /* 6c. Within timeout-ms, thumb INSIDE trigger set (POS_THUMB_R): F↑ first -> Postfix "za" */
+    mock_event_count = 0;
+    e2e_press(POS_F, 700);
+    e2e_press(POS_THUMB_R, 740);
+    e2e_release(POS_F, 760);
+    e2e_release(POS_THUMB_R, 790);
+    CHECK(!chordis_is_hold_active(), "F↑ before Thumb_R↑ -> Postfix TAP");
+    CHECK(mock_event_count == 4, "expected Postfix za, got %d", mock_event_count);
+    expect_romaji_at(0, "za");
+
+    /* 6d. Within timeout-ms, thumb INSIDE trigger set: Thumb_R↑ first, F↑ within 45ms -> Postfix "za" */
+    mock_event_count = 0;
+    e2e_press(POS_F, 1000);
+    e2e_press(POS_THUMB_R, 1040);
+    e2e_release(POS_THUMB_R, 1070); /* enters 45ms grace until 1115 */
+    CHECK(mock_event_count == 0, "waiting thumb-conflict grace");
+    e2e_release(POS_F, 1095); /* within 45ms grace -> Postfix "za" */
+    CHECK(!chordis_is_hold_active(), "F↑ within grace -> Postfix TAP");
+    CHECK(mock_event_count == 4, "expected Postfix za, got %d", mock_event_count);
+    expect_romaji_at(0, "za");
+
+    /* 6e. Within timeout-ms, thumb INSIDE trigger set: Thumb_R↑ first, F held past 45ms -> LCTRL+SPACE */
+    mock_event_count = 0;
+    e2e_press(POS_F, 1300);
+    e2e_press(POS_THUMB_R, 1340);
+    e2e_release(POS_THUMB_R, 1370); /* grace until 1415 < tt 1580 */
+    mock_advance_time(1414);
+    CHECK(mock_event_count == 0, "still in grace");
+    mock_advance_time(1415);
+    CHECK(chordis_is_hold_active(), "grace expiry -> LCTRL + SPACE");
+    CHECK(mock_event_count == 3, "LCTRL + SPACE down/up, got %d", mock_event_count);
+    expect_binding_at(0, MOCK_EVT_BINDING_PRESS, "kp", LCTRL, CHORDIS_TEST_LAYER);
+    expect_binding_at(1, MOCK_EVT_BINDING_PRESS, "kp", SPACE, 0);
+    expect_binding_at(2, MOCK_EVT_BINDING_RELEASE, "kp", SPACE, 0);
+    e2e_release(POS_F, 1460);
+    expect_binding_at(3, MOCK_EVT_BINDING_RELEASE, "kp", LCTRL, CHORDIS_TEST_LAYER);
+
+    TEST_END();
+}
+
+/* ── E2E 7: External key auto-flush across &trans ──────────── */
+static void test_e2e_external_key_auto_flush(void) {
+    TEST_BEGIN("E2E external key: &trans -> kp/&lt flushes CHAR_WAIT, preserves TRK_HOLD");
+    e2e_setup_keymap();
+
+    /* 7a. CHAR_WAIT + &trans -> &kp ENTER flushes "ka" BEFORE ENTER press */
+    e2e_press(POS_W, 10);
+    e2e_release(POS_W, 30);
+    CHECK(mock_event_count == 0, "ka still waiting in CHAR_WAIT");
+    e2e_press(POS_ENTER, 50);
+    CHECK(mock_event_count == 5, "ka (4) flushed before ENTER press (1), got %d", mock_event_count);
+    expect_romaji_at(0, "ka");
+    expect_binding_at(4, MOCK_EVT_BINDING_PRESS, "kp", ENTER, 0);
+    e2e_release(POS_ENTER, 70);
+    expect_binding_at(5, MOCK_EVT_BINDING_RELEASE, "kp", ENTER, 0);
+
+    /* 7b. CHAR_WAIT + &trans -> &lt 4 flushes "ka" BEFORE &lt press */
+    mock_event_count = 0;
+    e2e_press(POS_W, 200);
+    e2e_press(POS_LT_EXT, 220);
+    CHECK(mock_event_count == 5, "ka (4) flushed before lt press (1), got %d", mock_event_count);
+    expect_romaji_at(0, "ka");
+    expect_binding_at(4, MOCK_EVT_BINDING_PRESS, "lt", 4, 0);
+    e2e_release(POS_LT_EXT, 240);
+    e2e_release(POS_W, 250);
+
+    /* 7c. TRK_HOLD + &trans -> &kp ENTER does NOT flush/release LGUI */
+    mock_event_count = 0;
+    e2e_press(POS_A, 400);
+    mock_advance_time(600);
+    CHECK(chordis_is_hold_active(), "LGUI held");
+    e2e_press(POS_ENTER, 620);
+    CHECK(chordis_is_hold_active(), "external key under TRK_HOLD must NOT release hold");
+    CHECK(mock_event_count == 2, "LGUI press + ENTER press, got %d", mock_event_count);
+    expect_binding_at(0, MOCK_EVT_BINDING_PRESS, "kp", LGUI, CHORDIS_TEST_LAYER);
+    expect_binding_at(1, MOCK_EVT_BINDING_PRESS, "kp", ENTER, 0);
+    e2e_release(POS_ENTER, 640);
+    e2e_release(POS_A, 660);
+    expect_binding_at(2, MOCK_EVT_BINDING_RELEASE, "kp", ENTER, 0);
+    expect_binding_at(3, MOCK_EVT_BINDING_RELEASE, "kp", LGUI, CHORDIS_TEST_LAYER);
+
+    TEST_END();
+}
+
+/* ── E2E 8: Press-based require-prior-idle & quick-tap ─────── */
+static void test_e2e_prior_idle_and_quick_tap_press_based(void) {
+    TEST_BEGIN("E2E timing: press-based prior-idle, Cmd+C->Cmd+V hold, quick-tap");
+    e2e_setup_keymap();
+
+    /* 8a. Plain char press at t=10 -> HT(prior_idle=120, qt=150) at t=80 -> forced TAP */
+    e2e_press(POS_W, 10);
+    e2e_release(POS_W, 30);
+    e2e_press(POS_H_QT_PI, 80); /* 70ms < 120ms prior-idle -> TAP */
+    mock_advance_time(300);
+    CHECK(!chordis_is_hold_active(), "prior-idle forced TAP");
+    CHECK(mock_event_count == 8, "ka + ha (8 events), got %d", mock_event_count);
+    expect_romaji_at(0, "ka");
+    expect_romaji_at(4, "ha");
+    e2e_release(POS_H_QT_PI, 320);
+
+    /* 8b. Confirmed HOLD (Cmd+I) followed immediately by Cmd+K:
+     * Neither quick-tap nor prior-idle blocks consecutive shortcuts! */
+    mock_event_count = 0;
+    e2e_press(POS_H_QT_PI, 600); /* 520ms after last tap -> HOLD allowed */
+    e2e_press(POS_I, 620);
+    e2e_release(POS_I, 650); /* balanced HOLD -> LGUI + I (I updates last_tapped to 620) */
+    CHECK(chordis_is_hold_active(), "first Cmd+I active");
+    e2e_release(POS_H_QT_PI, 750); /* release LGUI at 750 (130ms after I press at 620!) */
+    CHECK(!chordis_is_hold_active(), "first LGUI released");
+
+    /* Immediately re-press same HT key at 760 (10ms after release, 140ms > 120ms prior-idle):
+     * HOLD release did NOT record quick-tap, so Cmd+K works! */
+    mock_event_count = 0;
+    e2e_press(POS_H_QT_PI, 760);
+    e2e_press(POS_K, 780);
+    e2e_release(POS_K, 810);
+    CHECK(chordis_is_hold_active(), "second Cmd+K must NOT be blocked by quick-tap");
+    CHECK(mock_event_count == 3, "LGUI + K down/up, got %d", mock_event_count);
+    expect_binding_at(0, MOCK_EVT_BINDING_PRESS, "kp", LGUI, CHORDIS_TEST_LAYER);
+    expect_binding_at(1, MOCK_EVT_BINDING_PRESS, "kp", K, 0);
+    expect_binding_at(2, MOCK_EVT_BINDING_RELEASE, "kp", K, 0);
+    e2e_release(POS_H_QT_PI, 840);
+
+    /* 8c. Same HT key TAP followed by re-press within quick-tap-ms (150ms) -> forced TAP */
+    mock_event_count = 0;
+    e2e_press(POS_H_QT_PI, 1200);
+    e2e_release(POS_H_QT_PI, 1230); /* TAP, last_tapped = {POS_H_QT_PI, 1200} */
+    e2e_press(POS_H_QT_PI, 1340); /* 140ms: >= prior_idle(120), < quick_tap(150) -> forced TAP! */
+    mock_advance_time(1600);
+    CHECK(!chordis_is_hold_active(), "quick-tap forced TAP on consecutive same key");
+    CHECK(mock_event_count == 8, "ha + ha (8 events), got %d", mock_event_count);
+    expect_romaji_at(0, "ha");
+    expect_romaji_at(4, "ha");
+    e2e_release(POS_H_QT_PI, 1620);
+
+    /* 8d. Intervening different key clears quick-tap (140ms > prior_idle=120, < qt=150) */
+    mock_event_count = 0;
+    e2e_press(POS_H_QT_PI, 2000);
+    e2e_release(POS_H_QT_PI, 2010);
+    e2e_press(POS_W, 2015);
+    e2e_release(POS_W, 2025); /* last_tapped now POS_W @ 2015 */
+    e2e_press(POS_H_QT_PI, 2145); /* 130ms after W (>= 120 prior-idle), 145ms after H (< 150 qt) */
+    mock_advance_time(2350);
+    CHECK(chordis_is_hold_active(), "intervening key clears quick-tap -> HOLD allowed");
+    e2e_release(POS_H_QT_PI, 2360);
+
+    TEST_END();
+}
+
+/* ── E2E 9: Edge cases (buffer full, flush/cancel, prior release) ─ */
+static void test_e2e_edge_cases_buffer_full_flush_and_prior_release(void) {
+    TEST_BEGIN("E2E edge cases: capture overflow, flush/cancel, prior-key release");
+    e2e_setup_keymap();
+
+    /* 9a. Release of a key pressed BEFORE undecided_ht (!have_captured_keydown)
+     * must NOT trigger HT_OTHER_KEY_UP or resolve balanced HT to HOLD! */
+    e2e_press(POS_I, 10); /* pressed BEFORE A */
+    e2e_press(POS_A, 30); /* A becomes undecided_ht */
+    e2e_release(POS_I, 50); /* release of pre-existing key -> must NOT trigger A HOLD */
+    CHECK(!chordis_is_hold_active(), "pre-existing key release must not trigger HOLD");
+    e2e_release(POS_A, 70);
+    mock_advance_time(200);
+    CHECK(!chordis_is_hold_active(), "A resolved as TAP");
+    CHECK(mock_event_count == 8, "ka + ro (8 events), got %d", mock_event_count);
+    expect_romaji_at(0, "ka");
+    expect_romaji_at(4, "ro");
+
+    /* 9b. Capture buffer full (> CONFIG_ZMK_CHORDIS_HT_MAX_CAPTURED_EVENTS=8):
+     * Press tap-preferred S (which stays undecided on presses/releases < tt),
+     * send 5 full taps (10 events > 8 cap) -> 9th event forces S to TAP and
+     * replays all buffered events cleanly without losing or sticking any key! */
+    mock_event_count = 0;
+    e2e_press(POS_S, 400);
+    for (int i = 0; i < 5; i++) {
+        e2e_press(POS_I, 410 + i * 10);
+        e2e_release(POS_I, 415 + i * 10);
+    }
+    e2e_release(POS_S, 480);
+    mock_advance_time(700);
+    CHECK(!chordis_is_hold_active(), "overflow forced safe TAP");
+    /* Expected: 1x "ta" + 5x "ka" = 12 chars = 24 keycode events */
+    CHECK(mock_event_count == 24, "expected ta + 5*ka (24 events, zero dropped), got %d",
+          mock_event_count);
+    expect_romaji_at(0, "takakakakaka");
+
+    /* 9c. Flush while undecided_ht has captured events: commits S as TAP and replays captured */
+    mock_event_count = 0;
+    e2e_press(POS_S, 1000);
+    e2e_press(POS_I, 1020);
+    e2e_release(POS_I, 1030);
+    CHECK(mock_event_count == 0, "captured before flush");
+    CHECK(chordis_engine_flush(1040) == 0, "flush succeeds");
+    e2e_release(POS_S, 1050);
+    mock_advance_time(1200);
+    CHECK(!chordis_is_hold_active(), "flush resolved S as TAP");
+    CHECK(mock_event_count == 8, "expected ta + ka after flush replay, got %d", mock_event_count);
+    expect_romaji_at(0, "ta");
+    expect_romaji_at(4, "ka");
+
+    /* 9d. Cancel while undecided_ht has captured events: emits nothing, leaves clean state */
+    mock_event_count = 0;
+    e2e_press(POS_S, 1500);
+    e2e_press(POS_I, 1520);
+    chordis_engine_cancel(1530);
+    e2e_release(POS_I, 1540);
+    e2e_release(POS_S, 1550);
+    mock_advance_time(1800);
+    CHECK(mock_event_count == 0, "cancel emits nothing and clears captured events, got %d",
+          mock_event_count);
+    /* Subsequent input works cleanly */
+    e2e_press(POS_W, 1900);
+    e2e_release(POS_W, 1920);
+    mock_advance_time(2050);
+    CHECK(mock_event_count == 4, "normal input recovers after cancel");
+    expect_romaji_at(0, "ka");
+
+    /* 9e. binding_release_pending during undecided_ht: input suppressed until retry clears */
+    mock_event_count = 0;
+    struct zmk_behavior_binding stuck = { .behavior_dev = "kp", .param1 = X };
+    struct zmk_behavior_binding_event sev = { .position = 45, .timestamp = 2200 };
+    mock_binding_release_error = -EAGAIN;
+    CHECK(chordis_binding_release_or_defer(&stuck, sev) == -EAGAIN, "arm release retry");
+    e2e_press(POS_A, 2205); /* suppressed while release pending */
+    e2e_release(POS_A, 2208);
+    CHECK(mock_event_count == 0, "no output while binding release pending");
+    mock_binding_release_error = 0;
+    mock_advance_time(2220); /* retry succeeds */
+    CHECK(!chordis_binding_release_pending(), "retry cleared");
+    mock_event_count = 0;
+    e2e_press(POS_A, 2300);
+    e2e_press(POS_I, 2320);
+    e2e_release(POS_I, 2350);
+    CHECK(chordis_is_hold_active(), "HT works cleanly after release-retry recovery");
+    e2e_release(POS_A, 2380);
+
+    TEST_END();
+}
+
 int main(void) {
     test_cdis_char_normal_and_ht();
     test_cdis_char_passthrough_and_errors();
@@ -971,8 +1790,19 @@ int main(void) {
     test_cdis_kana_behavior();
     test_external_passthrough_provider_abi();
     test_auto_off_keycode_listener();
-    test_position_release_listener_prior_idle();
+    test_keycode_press_listener_prior_idle();
     test_dt_char_combo_2key_and_3key();
+
+    /* E2E Hold-Tap Redesign tests (full position_state_changed capture/replay) */
+    test_e2e_ht_flavors_balanced_and_tap_preferred();
+    test_e2e_naginata_combo_vs_hold_balanced();
+    test_e2e_naginata_3key_chain_and_prior_plain();
+    test_e2e_home_row_cross_hand_and_multimod();
+    test_e2e_non_chordis_layer_tap_and_repeat();
+    test_e2e_thumb_coexistence();
+    test_e2e_external_key_auto_flush();
+    test_e2e_prior_idle_and_quick_tap_press_based();
+    test_e2e_edge_cases_buffer_full_flush_and_prior_release();
 
     fprintf(stderr, "\n=== Adapter test results: %d run, %d failed ===\n",
             tests_run, tests_failed);

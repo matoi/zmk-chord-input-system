@@ -151,12 +151,20 @@ static const struct behavior_driver_api behavior_cdis_thumb_driver_api = {
     .binding_released = cdis_thumb_binding_released,
 };
 
+static int behavior_cdis_thumb_init(const struct device *dev) {
+    (void)dev;
+    chordis_register_behavior_api(&behavior_cdis_thumb_driver_api,
+                                  CHORDIS_BINDING_THUMB, NULL);
+    return 0;
+}
+
 #define NCT_INST(n)                                                                                \
     static const struct behavior_cdis_thumb_config behavior_cdis_thumb_config_##n = {           \
         .side = DT_ENUM_IDX(DT_DRV_INST(n), side),                                                \
         .tap_behavior_dev = DEVICE_DT_NAME(DT_INST_PHANDLE_BY_IDX(n, bindings, 0)),               \
     };                                                                                             \
-    BEHAVIOR_DT_INST_DEFINE(n, NULL, NULL, NULL, &behavior_cdis_thumb_config_##n, POST_KERNEL,   \
+    BEHAVIOR_DT_INST_DEFINE(n, behavior_cdis_thumb_init, NULL, NULL,                              \
+                            &behavior_cdis_thumb_config_##n, POST_KERNEL,                         \
                             CONFIG_KERNEL_INIT_PRIORITY_DEFAULT,                                   \
                             &behavior_cdis_thumb_driver_api);
 

@@ -49,6 +49,26 @@ engine がイベントを消費するか、通常の binding を invoke する�
 を直接検証できる。物理キーと論理文字の tracker は分離され、press/release の対応は
 position で保持される。
 
+## Hold-Tap イベントキャプチャとリスナー順序
+
+文字キー内蔵 hold-tap（`zmk,behavior-chord-input` の `hold-behavior`）は、ZMK 本体の
+`behavior_hold_tap` と同じ `position_state_changed` イベントキャプチャ＋`ZMK_EVENT_RAISE_AT`
+リプレイ方式を採用する。
+
+- **リンク順による前段配置**: ZMK v0.3 の `zmk-events.ld` は `.event_subscription`
+  セクションをリンク順で配送し、Zephyr モジュールである `chordis_engine.c` は ZMK 本体の
+  `behavior_hold_tap.c`・`combo.c`・`keymap.c` より前にリンクされる。これにより、ZMK 本体へ
+  パッチを当てずに未確定 hold-tap 中のイベント捕捉と外部キー押下時の自動 flush を実現できる。
+- **共存と再入安全性**: 未確定 hold-tap が存在しないときリスナーはイベントを捕捉せず
+  `ZMK_EV_EVENT_BUBBLE` を返すため、ZMK 標準の `combos` や default layer の `&hm` / `&lt`
+  を妨げない。捕捉イベントの再送出（`ZMK_EVENT_RAISE_AT`）は同期的にリスナー・エンジンへ
+  再入するため、必ず捕捉列をローカルへ退避してグローバル配列をクリアし、`chordis_engine_mutex`
+  を解放してから送出する。これにより連続 hold-tap（`HT1 → HT2 → K`）でも再入バグなく
+  次の未確定 hold-tap へ引き継げる。
+- **実効 binding の事前参照**: アクティブレイヤーを上位から走査し、`zmk_behavior_transparent`
+  （`&trans`）を透過して実効 binding を解決することで、コンボ／親指競合判定と外部キー自動
+  flush の対象判別を副作用なしで行う。
+
 ## Devicetree の設計
 
 文字 behavior は `#binding-cells = <0>` とし、かな面や hold 設定を behavior instance
@@ -152,6 +172,7 @@ compatible が存在する場合に対応する Kconfig symbol が有効にな�
 
 - `CONFIG_ZMK_CHORDIS_MAX_CHAR_COMBOS`
 - `CONFIG_ZMK_CHORDIS_MAX_TRACKERS`
+- `CONFIG_ZMK_CHORDIS_HT_MAX_CAPTURED_EVENTS`
 
 値と既定値は [Reference](reference.md)に記載する。
 

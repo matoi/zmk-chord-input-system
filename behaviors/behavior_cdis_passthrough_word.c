@@ -211,9 +211,13 @@ static void pt_word_deactivate_all_silent(void) {
     }
 }
 
+static const struct behavior_driver_api behavior_cdis_pt_word_driver_api;
+
 static int pt_word_init(const struct device *dev) {
     (void)dev;
     chordis_pt_word_register_silent_deactivate(pt_word_deactivate_all_silent);
+    chordis_register_behavior_api(&behavior_cdis_pt_word_driver_api,
+                                  CHORDIS_BINDING_OTHER_CHORDIS, NULL);
     return 0;
 }
 

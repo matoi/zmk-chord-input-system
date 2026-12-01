@@ -51,13 +51,29 @@ struct behavior_cdis_config {
     uint32_t kana_count;               /* actual number of elements from DT */
     bool                       has_hold;
     struct chordis_hold_config  hold;   /* valid when has_hold == true */
-    /* hold-required-key-positions (Slice G). Flexible array member trailing
+    /* ZMK-compatible hold-trigger-key-positions. Flexible array member trailing
      * the struct, mirroring ZMK's behavior_hold_tap_config layout. */
-    uint32_t                   hold_required_positions_len;
-    int32_t                    hold_required_positions[];
+    uint32_t                   hold_trigger_positions_len;
+    int32_t                    hold_trigger_positions[];
 };
 
 static const struct behavior_driver_api behavior_cdis_driver_api;
+
+static const uint32_t *behavior_cdis_get_kana(const struct device *dev) {
+    if (dev == NULL || dev->config == NULL) {
+        return NULL;
+    }
+    const struct behavior_cdis_config *cfg = dev->config;
+    return cfg->kana;
+}
+
+static int behavior_cdis_init(const struct device *dev) {
+    (void)dev;
+    chordis_register_behavior_api(&behavior_cdis_driver_api,
+                                  CHORDIS_BINDING_CHAR,
+                                  behavior_cdis_get_kana);
+    return 0;
+}
 
 static int cdis_binding_pressed(struct zmk_behavior_binding *binding,
                                   struct zmk_behavior_binding_event event) {
@@ -86,6 +102,21 @@ static int cdis_binding_pressed(struct zmk_behavior_binding *binding,
      *      modifier state to also cover non-modifier hold bindings.
      *   3. deferred transition just switched to default or another layer. */
     bool should_pt = chordis_should_passthrough();
+    if (completed_layer < 0 && should_pt && !chordis_is_passthrough_behavior_active()) {
+        const struct device *dev = zmk_behavior_get_binding(binding->behavior_dev);
+        const struct behavior_cdis_config *cfg = dev != NULL ? dev->config : NULL;
+        if (cfg != NULL && cfg->has_hold) {
+            struct chordis_hold_config hold = cfg->hold;
+            hold.hold_trigger_positions       = cfg->hold_trigger_positions_len > 0
+                                                    ? cfg->hold_trigger_positions
+                                                    : NULL;
+            hold.hold_trigger_positions_count = cfg->hold_trigger_positions_len;
+            if (chordis_on_char_pressed_passthrough_ht(event, &hold)) {
+                passthrough_state[pos] = PT_NONE;
+                return ZMK_BEHAVIOR_OPAQUE;
+            }
+        }
+    }
     if (completed_layer >= 0 || should_pt) {
         zmk_keymap_layer_id_t target_layer =
             (completed_layer > 0 && !should_pt)
@@ -147,13 +178,13 @@ handle_chord_char:
     const struct behavior_cdis_config *cfg = dev->config;
 
     if (cfg->has_hold) {
-        /* Build a local hold config so the engine sees the hrkp pointer
-         * (which references the flex array tail of cfg). */
+        /* Build a local hold config so the engine sees the trigger-positions
+         * pointer (which references the flex array tail of cfg). */
         struct chordis_hold_config hold = cfg->hold;
-        hold.hold_required_positions       = cfg->hold_required_positions_len > 0
-                                                ? cfg->hold_required_positions
+        hold.hold_trigger_positions       = cfg->hold_trigger_positions_len > 0
+                                                ? cfg->hold_trigger_positions
                                                 : NULL;
-        hold.hold_required_positions_count = cfg->hold_required_positions_len;
+        hold.hold_trigger_positions_count = cfg->hold_trigger_positions_len;
         chordis_on_char_pressed(cfg->kana, event, &hold);
     } else {
         chordis_on_char_pressed(cfg->kana, event, NULL);
@@ -220,6 +251,11 @@ static const struct behavior_driver_api behavior_cdis_driver_api = {
     COND_CODE_1(DT_INST_NODE_HAS_PROP(n, hold_param), \
         (DT_INST_PROP(n, hold_param)), (0))
 
+#define _NC_HOLD_FLAVOR(n)                                                                         \
+    COND_CODE_1(DT_INST_NODE_HAS_PROP(n, flavor),                                                  \
+        ((enum chordis_ht_flavor)DT_ENUM_IDX(DT_DRV_INST(n), flavor)),                             \
+        (CHORDIS_HT_FLAVOR_INHERIT))
+
 #define _NC_ASSERT_TIMING_RANGE(n, prop)                                                          \
     BUILD_ASSERT(DT_INST_PROP_OR(n, prop, 0) >= 0 &&                                             \
                      DT_INST_PROP_OR(n, prop, 0) <= 60000,                                       \
@@ -243,17 +279,20 @@ static const struct behavior_driver_api behavior_cdis_driver_api = {
         .hold = {                                                                                  \
             .binding = { .behavior_dev = _NC_HOLD_DEV(n),                                          \
                          .param1 = _NC_HOLD_PARAM(n) },                                            \
+            .flavor                = _NC_HOLD_FLAVOR(n),                                           \
             /* 0 = inherit from cdis_config global (resolved in engine). */                       \
             .tapping_term_ms       = DT_INST_PROP_OR(n, tapping_term_ms, 0),                       \
             .quick_tap_ms          = DT_INST_PROP_OR(n, quick_tap_ms, 0),                          \
             .require_prior_idle_ms = DT_INST_PROP_OR(n, require_prior_idle_ms, 0),                 \
             .hold_after_partner_release_ms = DT_INST_PROP_OR(n, hold_after_partner_release_ms, 0), \
+            .hold_trigger_on_release = DT_INST_PROP_OR(n, hold_trigger_on_release, false),         \
         },                                                                                         \
-        .hold_required_positions_len = DT_INST_PROP_LEN(n, hold_required_key_positions),           \
-        .hold_required_positions     = DT_INST_PROP(n, hold_required_key_positions),               \
+        .hold_trigger_positions_len = DT_INST_PROP_LEN(n, hold_trigger_key_positions),             \
+        .hold_trigger_positions     = DT_INST_PROP(n, hold_trigger_key_positions),                 \
     };                                                                                             \
-    BEHAVIOR_DT_INST_DEFINE(n, NULL, NULL, NULL, &behavior_cdis_config_##n, POST_KERNEL,         \
-                            CONFIG_KERNEL_INIT_PRIORITY_DEFAULT, &behavior_cdis_driver_api);
+    BEHAVIOR_DT_INST_DEFINE(n, behavior_cdis_init, NULL, NULL, &behavior_cdis_config_##n,         \
+                            POST_KERNEL, CONFIG_KERNEL_INIT_PRIORITY_DEFAULT,                      \
+                            &behavior_cdis_driver_api);
 
 DT_INST_FOREACH_STATUS_OKAY(NC_INST)
 

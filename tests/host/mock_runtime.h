@@ -45,6 +45,7 @@ extern uint32_t          mock_active_layers_mask;
 extern int               mock_layer_activate_count;
 extern int               mock_layer_deactivate_count;
 extern bool              mock_dispatch_emitted_keycodes;
+extern bool              mock_e2e_behavior_effects;
 
 void mock_reset(void);
 void mock_set_time(int64_t now_ms);
@@ -96,8 +97,10 @@ void        mock_dump_log(void);
 #include <zmk/event_manager.h>
 
 void mock_register_device(const struct device *dev);
-void mock_register_zmk_keycode_state_changed_listener(zmk_listener_cb_t cb);
-void mock_register_zmk_position_state_changed_listener(zmk_listener_cb_t cb);
+void mock_register_zmk_keycode_state_changed_listener(const struct zmk_listener *l);
+void mock_register_zmk_position_state_changed_listener(const struct zmk_listener *l);
+void mock_set_downstream_position_listener(zmk_listener_cb_t cb);
+int  mock_zmk_event_raise_at(zmk_event_t *eh, const struct zmk_listener *l);
 void mock_dispatch_keycode_event(uint8_t usage_page, uint32_t keycode,
                                  uint8_t implicit_modifiers, bool state,
                                  int64_t timestamp);

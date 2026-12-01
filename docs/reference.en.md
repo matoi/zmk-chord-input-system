@@ -162,11 +162,13 @@ Character-node hold-tap properties:
 | --- | ---: | --- |
 | `hold-behavior` | absent | behavior invoked on hold |
 | `hold-param` | absent | parameter passed to the hold behavior |
+| `flavor` | `"inherit"` | `"inherit"` / `"balanced"` / `"tap-preferred"`; `"inherit"` uses `default-hold-tap-flavor` (default `"balanced"`) |
 | `tapping-term-ms` | `0` | per-key value; `0` inherits global |
-| `quick-tap-ms` | `0` | per-key value; `0` inherits global |
-| `require-prior-idle-ms` | `0` | per-key value; `0` inherits global |
-| `hold-after-partner-release-ms` | `0` | per-key value; `0` inherits global |
-| `hold-required-key-positions` | empty | positions allowed as hold partners |
+| `quick-tap-ms` | `0` | per-key value (press-timestamp based, same prior position); `0` inherits global, `1` disables per key |
+| `require-prior-idle-ms` | `0` | per-key value (press-timestamp based); `0` inherits global, `1` disables per key |
+| `hold-after-partner-release-ms` | `0` | grace period after combo/thumb conflict partner release (ms); `0` inherits global, `1` minimizes |
+| `hold-trigger-key-positions` | empty | ZMK-compatible positional hold-tap trigger positions |
+| `hold-trigger-on-release` | `false` | defer positional check until partner release (effective value is `per-key \|\| default-hold-trigger-on-release`) |
 
 The decision rules, inheritance, and boundary cases are defined in the
 [Chordis Input Specification](chordis-spec.md).
@@ -175,7 +177,15 @@ The decision rules, inheritance, and boundary cases are defined in the
 
 ### Explicit behaviors
 
-Wrap modifiers and layer behaviors with `ZMK_NC_PASSTHROUGH`:
+Non-Chordis keys placed on the chord-input layer directly or reached via
+`&trans` (such as `&kp ENTER`, `&lt`, `&mt`, `&mo`) automatically flush any
+pending kana via the position event listener before invoking the external
+behavior. Using `&trans` to expose default-layer external keys therefore works
+out of the box.
+
+To place a chord-input-layer-specific modifier or layer behavior that falls
+through to the default layer when passthrough is active, wrap it with
+`ZMK_NC_PASSTHROUGH`:
 
 ```dts
 #include <zmk-chordis/helpers.h>
@@ -183,8 +193,7 @@ Wrap modifiers and layer behaviors with `ZMK_NC_PASSTHROUGH`:
 ZMK_NC_PASSTHROUGH(cdis_lctrl, bindings = <&kp LCTRL>;)
 ```
 
-Place `&cdis_lctrl` in the keymap. A naked `&kp LCTRL` on the chord-input
-layer is outside the supported configuration.
+Place `&cdis_lctrl` in the keymap.
 The generated node's `bindings` property selects the inner binding invoked
 when passthrough is inactive.
 
@@ -245,6 +254,8 @@ kana and invokes its inner binding.
     sequential-min-overlap-ms = <20>;
     thumb-watchdog-ms = <5000>;
 
+    default-hold-tap-flavor = "balanced";
+    default-hold-trigger-on-release;
     default-tapping-term-ms = <180>;
     default-quick-tap-ms = <120>;
     default-require-prior-idle-ms = <100>;
@@ -271,6 +282,8 @@ kana and invokes its inner binding.
 | `sequential-ratio-threshold` | 2 | 1–5 |
 | `sequential-min-overlap-ms` | 20 | 0–500 |
 | `thumb-watchdog-ms` | 5000 | 1000–60000 |
+| `default-hold-tap-flavor` | `"balanced"` | `"balanced"` / `"tap-preferred"` |
+| `default-hold-trigger-on-release` | `false` | boolean |
 | `default-tapping-term-ms` | 200 | 1–60000 |
 | `default-quick-tap-ms` | 0 | 0–60000 |
 | `default-require-prior-idle-ms` | 0 | 0–60000 |
@@ -327,6 +340,7 @@ unshifted; active shift face + active shift face when shifted), or
 | --- | ---: | ---: | --- |
 | `CONFIG_ZMK_CHORDIS_MAX_CHAR_COMBOS` | 128 | 1–512 | registered character combos |
 | `CONFIG_ZMK_CHORDIS_MAX_TRACKERS` | 10 | 2–32 | entries in each tracker table |
+| `CONFIG_ZMK_CHORDIS_HT_MAX_CAPTURED_EVENTS` | 8 | 4–32 | max captured events during undecided hold-tap |
 | `CONFIG_ZMK_CHORDIS_HOST_SYNC` | `n` | `y`/`n` | enable opt-in host IME sync over vendor HID (central only) |
 | `CONFIG_ZMK_CHORDIS_HOST_SYNC_USB_DEVICE` | `"HID_1"` | string | USB HID device claimed for host IME sync (when `CONFIG_ZMK_USB=y`) |
 

@@ -40,6 +40,7 @@ uint32_t                mock_active_layers_mask = 1u; /* layer 0 default */
 int                     mock_layer_activate_count = 0;
 int                     mock_layer_deactivate_count = 0;
 bool                    mock_dispatch_emitted_keycodes = false;
+bool                    mock_e2e_behavior_effects = false;
 
 struct mock_timer_slot  mock_timers[MOCK_MAX_TIMERS];
 
@@ -63,8 +64,10 @@ void mock_reset(void) {
     mock_layer_activate_count = 0;
     mock_layer_deactivate_count = 0;
     mock_dispatch_emitted_keycodes = false;
+    mock_e2e_behavior_effects = false;
 #ifdef CHORDIS_ADAPTER_HOST_TEST
     mock_ext_pt_provider_state.active = false;
+    mock_set_downstream_position_listener(NULL);
 #endif
     memset(mock_event_log, 0, sizeof(mock_event_log));
     memset(mock_keymap,    0, sizeof(mock_keymap));
@@ -112,6 +115,32 @@ void mock_clear_keymap_bindings(void) {
 }
 
 zmk_keymap_layer_id_t zmk_keymap_layer_default(void) { return 0; }
+
+zmk_keymap_layer_id_t zmk_keymap_layer_index_to_id(zmk_keymap_layer_index_t layer_index) {
+    if (layer_index >= MOCK_KEYMAP_LAYERS) {
+        return ZMK_KEYMAP_LAYER_ID_INVAL;
+    }
+    return layer_index;
+}
+
+bool zmk_keymap_layer_active(zmk_keymap_layer_id_t layer) {
+    if (layer == 0) {
+        return true;
+    }
+    if (layer >= MOCK_KEYMAP_LAYERS) {
+        return false;
+    }
+    return (mock_active_layers_mask & (1u << layer)) != 0;
+}
+
+zmk_keymap_layer_index_t zmk_keymap_highest_layer_active(void) {
+    for (int i = MOCK_KEYMAP_LAYERS - 1; i >= 0; i--) {
+        if (zmk_keymap_layer_active((zmk_keymap_layer_id_t)i)) {
+            return (zmk_keymap_layer_index_t)i;
+        }
+    }
+    return 0;
+}
 
 int zmk_keymap_layer_activate(zmk_keymap_layer_id_t layer) {
     if (mock_layer_activate_error < 0) {
@@ -206,6 +235,17 @@ int raise_zmk_keycode_state_changed_from_encoded(uint32_t encoded, bool pressed,
     return 0;
 }
 
+static uint8_t mock_mod_bit_for_keycode(uint32_t encoded) {
+    switch (encoded) {
+    case LCTRL: return MOD_LCTL;
+    case LSHFT: return MOD_LSFT;
+    case LGUI:  return MOD_LGUI;
+    case RCTRL: return MOD_RCTL;
+    case RSHFT: return MOD_RSFT;
+    default:    return 0;
+    }
+}
+
 int zmk_behavior_invoke_binding(const struct zmk_behavior_binding *binding,
                                 struct zmk_behavior_binding_event event,
                                 bool pressed) {
@@ -226,6 +266,32 @@ int zmk_behavior_invoke_binding(const struct zmk_behavior_binding *binding,
                   event.timestamp,
                   binding ? binding->behavior_dev : NULL,
                   event.layer);
+    if (mock_e2e_behavior_effects && binding != NULL && binding->behavior_dev != NULL) {
+        if (strcmp(binding->behavior_dev, "kp") == 0) {
+            uint8_t mod_bit = mock_mod_bit_for_keycode(binding->param1);
+            if (mod_bit != 0) {
+                if (pressed) {
+                    mock_explicit_mods |= mod_bit;
+                } else {
+                    mock_explicit_mods &= (uint8_t)~mod_bit;
+                }
+            }
+#ifdef CHORDIS_ADAPTER_HOST_TEST
+            if (mock_dispatch_emitted_keycodes) {
+                mock_dispatch_keycode_event((uint8_t)ZMK_HID_USAGE_PAGE(binding->param1),
+                                            ZMK_HID_USAGE_ID(binding->param1),
+                                            (uint8_t)SELECT_MODS(binding->param1),
+                                            pressed, event.timestamp);
+            }
+#endif
+        } else if (strcmp(binding->behavior_dev, "mo") == 0) {
+            if (pressed) {
+                (void)zmk_keymap_layer_activate((zmk_keymap_layer_id_t)binding->param1);
+            } else {
+                (void)zmk_keymap_layer_deactivate((zmk_keymap_layer_id_t)binding->param1);
+            }
+        }
+    }
     return 0;
 }
 
@@ -330,11 +396,12 @@ bool mock_fire_timer_slot(int idx) {
 static const struct device *mock_devices[MOCK_MAX_DEVICES];
 static int mock_device_count = 0;
 
-static zmk_listener_cb_t mock_keycode_listeners[MOCK_MAX_LISTENERS];
+static const struct zmk_listener *mock_keycode_listeners[MOCK_MAX_LISTENERS];
 static int mock_keycode_listener_count = 0;
 
-static zmk_listener_cb_t mock_position_listeners[MOCK_MAX_LISTENERS];
+static const struct zmk_listener *mock_position_listeners[MOCK_MAX_LISTENERS];
 static int mock_position_listener_count = 0;
+static zmk_listener_cb_t mock_downstream_position_listener = NULL;
 
 struct mock_ext_pt_provider_data mock_ext_pt_provider_state = {
     .active = false,
@@ -367,18 +434,57 @@ const struct device *zmk_behavior_get_binding(const char *name) {
     return NULL;
 }
 
-void mock_register_zmk_keycode_state_changed_listener(zmk_listener_cb_t cb) {
-    if (cb == NULL || mock_keycode_listener_count >= MOCK_MAX_LISTENERS) {
+void mock_register_zmk_keycode_state_changed_listener(const struct zmk_listener *l) {
+    if (l == NULL || mock_keycode_listener_count >= MOCK_MAX_LISTENERS) {
         return;
     }
-    mock_keycode_listeners[mock_keycode_listener_count++] = cb;
+    mock_keycode_listeners[mock_keycode_listener_count++] = l;
 }
 
-void mock_register_zmk_position_state_changed_listener(zmk_listener_cb_t cb) {
-    if (cb == NULL || mock_position_listener_count >= MOCK_MAX_LISTENERS) {
+void mock_register_zmk_position_state_changed_listener(const struct zmk_listener *l) {
+    if (l == NULL || mock_position_listener_count >= MOCK_MAX_LISTENERS) {
         return;
     }
-    mock_position_listeners[mock_position_listener_count++] = cb;
+    mock_position_listeners[mock_position_listener_count++] = l;
+}
+
+void mock_set_downstream_position_listener(zmk_listener_cb_t cb) {
+    mock_downstream_position_listener = cb;
+}
+
+static int dispatch_position_from(zmk_event_t *eh, int start_idx) {
+    for (int i = start_idx; i < mock_position_listener_count; i++) {
+        if (mock_position_listeners[i] != NULL &&
+            mock_position_listeners[i]->callback != NULL) {
+            int ret = mock_position_listeners[i]->callback(eh);
+            if (ret != ZMK_EV_EVENT_BUBBLE) {
+                return ret;
+            }
+        }
+    }
+    if (mock_downstream_position_listener != NULL) {
+        return mock_downstream_position_listener(eh);
+    }
+    return ZMK_EV_EVENT_BUBBLE;
+}
+
+int mock_zmk_event_raise_at(zmk_event_t *eh, const struct zmk_listener *l) {
+    if (eh == NULL) {
+        return 0;
+    }
+    if (eh->kind == MOCK_ZMK_EVENT_POSITION) {
+        int start_idx = 0;
+        if (l != NULL) {
+            for (int i = 0; i < mock_position_listener_count; i++) {
+                if (mock_position_listeners[i] == l) {
+                    start_idx = i;
+                    break;
+                }
+            }
+        }
+        return dispatch_position_from(eh, start_idx);
+    }
+    return 0;
 }
 
 void mock_dispatch_keycode_event(uint8_t usage_page, uint32_t keycode,
@@ -396,28 +502,30 @@ void mock_dispatch_keycode_event(uint8_t usage_page, uint32_t keycode,
         .data = &ev,
     };
     for (int i = 0; i < mock_keycode_listener_count; i++) {
-        if (mock_keycode_listeners[i] != NULL) {
-            (void)mock_keycode_listeners[i](&holder);
+        if (mock_keycode_listeners[i] != NULL &&
+            mock_keycode_listeners[i]->callback != NULL) {
+            int ret = mock_keycode_listeners[i]->callback(&holder);
+            if (ret != ZMK_EV_EVENT_BUBBLE) {
+                break;
+            }
         }
     }
 }
 
 void mock_dispatch_position_event(uint32_t position, bool state,
                                   int64_t timestamp) {
-    struct zmk_position_state_changed ev = {
-        .position = position,
-        .state = state,
-        .timestamp = timestamp,
+    struct zmk_position_state_changed_event ev = {
+        .header = {
+            .kind = MOCK_ZMK_EVENT_POSITION,
+            .data = NULL,
+        },
+        .data = {
+            .position = position,
+            .state = state,
+            .timestamp = timestamp,
+        },
     };
-    zmk_event_t holder = {
-        .kind = MOCK_ZMK_EVENT_POSITION,
-        .data = &ev,
-    };
-    for (int i = 0; i < mock_position_listener_count; i++) {
-        if (mock_position_listeners[i] != NULL) {
-            (void)mock_position_listeners[i](&holder);
-        }
-    }
+    (void)dispatch_position_from(&ev.header, 0);
 }
 
 #endif /* CHORDIS_ADAPTER_HOST_TEST */

@@ -49,8 +49,15 @@ static const struct behavior_driver_api behavior_cdis_kana_driver_api = {
     .binding_released = nicola_kana_binding_released,
 };
 
+static int behavior_cdis_kana_init(const struct device *dev) {
+    (void)dev;
+    chordis_register_behavior_api(&behavior_cdis_kana_driver_api,
+                                  CHORDIS_BINDING_OTHER_CHORDIS, NULL);
+    return 0;
+}
+
 #define NCK_INST(n)                                                                                \
-    BEHAVIOR_DT_INST_DEFINE(n, NULL, NULL, NULL, NULL, POST_KERNEL,                                \
+    BEHAVIOR_DT_INST_DEFINE(n, behavior_cdis_kana_init, NULL, NULL, NULL, POST_KERNEL,            \
                             CONFIG_KERNEL_INIT_PRIORITY_DEFAULT,                                   \
                             &behavior_cdis_kana_driver_api);
 

@@ -36,8 +36,11 @@
 #include <zmk/event_manager.h>
 #include <zmk/events/keycode_state_changed.h>
 #if !defined(CHORDIS_HOST_TEST) || defined(CHORDIS_ADAPTER_HOST_TEST)
+#define CHORDIS_HAS_POSITION_LISTENER 1
 #include <zephyr/init.h>
 #include <zmk/events/position_state_changed.h>
+#else
+#define CHORDIS_HAS_POSITION_LISTENER 0
 #endif
 #include <zmk-chordis/chordis_engine.h>
 #include <zmk-chordis/keys.h>
@@ -63,38 +66,157 @@ static struct chordis_timing_config timing = {
     .sequential_ratio_threshold = 2,
     .sequential_min_overlap_ms = 20,
     .thumb_watchdog_ms = 5000,
+    .default_ht_flavor = CHORDIS_HT_FLAVOR_BALANCED,
+    .default_hold_trigger_on_release = false,
     .default_tapping_term_ms = 200,
     .default_quick_tap_ms    = 0,
     .default_require_prior_idle_ms = 0,
     .hold_after_partner_release_ms = 30,
 };
 
-/* Most recent release timestamp across char + thumb trackers. Used by
- * require-prior-idle-ms gating: an HT pressed within this window after
- * the previous release is forced to tap. -1 means "no prior release yet
- * in this session" (and therefore always satisfies the gate). */
-static int64_t last_key_release_ts = -1;
+/* ── ZMK-compatible last_tapped (press-timestamp based) ──── */
 
-static void record_last_key_release_ts_locked(int64_t ts) {
-    if (ts > last_key_release_ts) {
-        last_key_release_ts = ts;
+struct chordis_last_tapped {
+    int32_t position;   /* INT32_MIN for non-position / raw keycode */
+    int64_t timestamp;  /* press timestamp */
+    bool    valid;
+};
+
+static struct chordis_last_tapped last_tapped = {
+    .position = INT32_MIN,
+    .timestamp = 0,
+    .valid = false,
+};
+
+static void record_last_tapped_pos_locked(uint32_t position, int64_t press_ts) {
+    if (!last_tapped.valid || press_ts >= last_tapped.timestamp) {
+        last_tapped.position = (int32_t)position;
+        last_tapped.timestamp = press_ts;
+        last_tapped.valid = true;
     }
 }
 
-#if !defined(CHORDIS_HOST_TEST) || defined(CHORDIS_ADAPTER_HOST_TEST)
-static int chordis_position_listener(const zmk_event_t *eh) {
-    const struct zmk_position_state_changed *ev = as_zmk_position_state_changed(eh);
-    if (ev != NULL && !ev->state) {
-        ENGINE_LOCK();
-        record_last_key_release_ts_locked(ev->timestamp);
-        ENGINE_UNLOCK();
+#if CHORDIS_HAS_POSITION_LISTENER
+static void record_last_tapped_keycode_locked(int64_t press_ts) {
+    /* Strict '>' matches ZMK behavior_hold_tap.c: romaji keycodes emitted at
+     * t->pressed_ts do not clobber last_tapped.position for quick-tap checks. */
+    if (!last_tapped.valid || press_ts > last_tapped.timestamp) {
+        last_tapped.position = INT32_MIN;
+        last_tapped.timestamp = press_ts;
+        last_tapped.valid = true;
     }
-    return ZMK_EV_EVENT_BUBBLE;
 }
-
-ZMK_LISTENER(chordis_position_release, chordis_position_listener);
-ZMK_SUBSCRIPTION(chordis_position_release, zmk_position_state_changed);
 #endif
+
+/* ── Registered Chordis behavior API table ───────────────── */
+
+#define CHORDIS_MAX_BEHAVIOR_APIS 8
+
+struct chordis_behavior_api_entry {
+    const void *api;
+    enum chordis_binding_kind kind;
+    chordis_behavior_kana_fn_t get_kana_fn;
+};
+
+static struct chordis_behavior_api_entry behavior_api_table[CHORDIS_MAX_BEHAVIOR_APIS];
+static size_t behavior_api_count = 0;
+
+void chordis_register_behavior_api(const void *api,
+                                   enum chordis_binding_kind kind,
+                                   chordis_behavior_kana_fn_t get_kana_fn) {
+    if (api == NULL) {
+        return;
+    }
+    ENGINE_LOCK();
+    for (size_t i = 0; i < behavior_api_count; i++) {
+        if (behavior_api_table[i].api == api) {
+            behavior_api_table[i].kind = kind;
+            behavior_api_table[i].get_kana_fn = get_kana_fn;
+            ENGINE_UNLOCK();
+            return;
+        }
+    }
+    if (behavior_api_count < CHORDIS_MAX_BEHAVIOR_APIS) {
+        behavior_api_table[behavior_api_count++] = (struct chordis_behavior_api_entry){
+            .api = api,
+            .kind = kind,
+            .get_kana_fn = get_kana_fn,
+        };
+    }
+    ENGINE_UNLOCK();
+}
+
+#if CHORDIS_HAS_POSITION_LISTENER
+static bool is_transparent_behavior(const char *behavior_dev) {
+    if (behavior_dev == NULL) {
+        return false;
+    }
+#if defined(CHORDIS_ADAPTER_HOST_TEST)
+    return strcmp(behavior_dev, "trans") == 0;
+#elif DT_HAS_COMPAT_STATUS_OKAY(zmk_behavior_transparent)
+    return strcmp(behavior_dev,
+                  DEVICE_DT_NAME(DT_INST(0, zmk_behavior_transparent))) == 0;
+#else
+    return false;
+#endif
+}
+
+static enum chordis_binding_kind
+resolve_effective_binding_kind_locked(uint32_t position,
+                                      const uint32_t **kana_out,
+                                      bool *has_binding_out) {
+    if (kana_out != NULL) {
+        *kana_out = NULL;
+    }
+    if (has_binding_out != NULL) {
+        *has_binding_out = false;
+    }
+
+    zmk_keymap_layer_id_t default_layer = zmk_keymap_layer_default();
+    int highest_idx = (int)zmk_keymap_highest_layer_active();
+    const struct zmk_behavior_binding *effective = NULL;
+
+    for (int idx = highest_idx; idx >= 0; idx--) {
+        zmk_keymap_layer_id_t layer_id =
+            zmk_keymap_layer_index_to_id((zmk_keymap_layer_index_t)idx);
+        if (layer_id == ZMK_KEYMAP_LAYER_ID_INVAL ||
+            !zmk_keymap_layer_active(layer_id)) {
+            continue;
+        }
+        const struct zmk_behavior_binding *b =
+            zmk_keymap_get_layer_binding_at_idx(layer_id, (uint8_t)position);
+        if (b != NULL && b->behavior_dev != NULL &&
+            !is_transparent_behavior(b->behavior_dev)) {
+            effective = b;
+            break;
+        }
+        if (layer_id == default_layer) {
+            break;
+        }
+    }
+
+    if (effective == NULL || effective->behavior_dev == NULL) {
+        return CHORDIS_BINDING_EXTERNAL;
+    }
+    if (has_binding_out != NULL) {
+        *has_binding_out = true;
+    }
+
+    const struct device *dev = zmk_behavior_get_binding(effective->behavior_dev);
+    if (dev == NULL || dev->api == NULL) {
+        return CHORDIS_BINDING_EXTERNAL;
+    }
+    for (size_t i = 0; i < behavior_api_count; i++) {
+        if (behavior_api_table[i].api == dev->api) {
+            if (kana_out != NULL && behavior_api_table[i].get_kana_fn != NULL) {
+                *kana_out = behavior_api_table[i].get_kana_fn(dev);
+            }
+            return behavior_api_table[i].kind;
+        }
+    }
+    return CHORDIS_BINDING_EXTERNAL;
+}
+#endif /* CHORDIS_HAS_POSITION_LISTENER */
 
 /* ── Active layer & deferred mode-off state ──────────────── */
 
@@ -275,6 +397,26 @@ enum tracker_resolution {
     TRK_HOLD,         /* hold confirmed, hold_binding active */
 };
 
+enum ht_hold_source {
+    HT_HOLD_NONE = 0,
+    HT_HOLD_TIMER,
+    HT_HOLD_INTERRUPT,
+};
+
+enum ht_decision_moment {
+    HT_OTHER_KEY_DOWN,
+    HT_OTHER_KEY_UP,
+    HT_TIMER_EVENT,
+    HT_COMBO_GRACE_TIMER_EVENT,
+};
+
+enum ht_decision_status {
+    HT_STATUS_UNDECIDED = 0,
+    HT_STATUS_TAP,
+    HT_STATUS_HOLD_TIMER,
+    HT_STATUS_HOLD_INTERRUPT,
+};
+
 #define CHORDIS_HOLD_RELEASE_RETRY_MAX_ATTEMPTS 100
 
 struct key_tracker {
@@ -293,10 +435,8 @@ struct key_tracker {
 
     /* hold-tap fields (valid when has_hold == true) */
     bool                          has_hold;
-    /* True if this press had a hold-tap config attached, even if quick_tap
-     * suppressed has_hold. Used to record the release timestamp for future
-     * quick_tap_ms checks (Slice F repeat protection). */
     bool                          ht_configured;
+    enum chordis_ht_flavor        ht_flavor;
     uint32_t                      tapping_term_ms;
     uint32_t                      quick_tap_ms;
     uint32_t                      hold_after_partner_release_ms;
@@ -307,11 +447,10 @@ struct key_tracker {
     bool                          tapping_term_timer_inited;
     int64_t                       tapping_term_deadline;
 
-    /* Hold-after-partner-release balanced resolution (Slice D-1).
-     * Set when a plain combo partner is released while an HT-UNDECIDED
-     * tracker is still held. The hold_commit_timer waits
-     * hold_after_partner_release_ms for the HT to also be released
-     * (→ combo) or fires (→ HT becomes HOLD). */
+    /* Prior-plain + HT combo hold-commit grace (spec §5.9.4) AND undecided HT
+     * combo/thumb conflict grace (spec §5.9.6). On plain trackers, used when
+     * a prior plain combo partner releases while an HT is undecided; on HT
+     * trackers, hold_commit_timer drives combo_grace_deadline. */
     bool                          awaiting_hold_commit;
     int64_t                       released_ts;
     uint32_t                      hold_commit_delay_ms;
@@ -322,21 +461,27 @@ struct key_tracker {
 
     /* Snapshot taken when this HT key was pressed: true if a plain
      * (non-HT, non-HOLD) tracker was already active. Such a tracker must
-     * not lone-promote to HOLD on tapping_term alone; only post-press
-     * partners may still drive combo / hold-commit resolution. */
+     * not lone-promote to HOLD on tapping_term alone. */
     bool                          blocked_by_prior_plain;
 
-    /* hold-required-key-positions gating (Slice G).
-     * When the tracker has an hrkp list configured, the FIRST non-self key
-     * pressed during the undecided window decides hold eligibility:
-     *   - position in list  → tracker keeps has_hold (hrkp_decided = true)
-     *   - position not in list → has_hold stripped, timer cancelled
-     * hrkp_decided latches after the first decision; subsequent partners do
-     * not flip the result. Lone hold (no partner ever) still resolves via
-     * tapping_term_timer as usual. */
-    const int32_t                *hrkp_positions;
-    uint32_t                      hrkp_positions_count;
-    bool                          hrkp_decided;
+    /* ZMK-compatible positional hold-tap (spec §5.9.5). */
+    const int32_t                *hold_trigger_positions;
+    uint32_t                      hold_trigger_positions_count;
+    bool                          hold_trigger_on_release;
+    enum ht_hold_source           hold_source;
+    int32_t                       first_other_pressed_pos;
+    int32_t                       first_other_released_pos;
+    bool                          partner_is_combo_ambiguous;
+    bool                          waiting_combo_grace;
+    int64_t                       combo_grace_deadline;
+
+    /* Passthrough-tap HT mode: when an HT char key is pressed while a
+     * modifier/hold is already active (e.g. same-hand multi-mod or opposite-hand
+     * HT shortcut), TAP invokes the default-layer binding instead of kana. */
+    bool                          passthrough_tap;
+    bool                          pt_tap_active;
+    uint8_t                       pt_tap_layer;
+    struct zmk_behavior_binding   pt_tap_binding;
 };
 
 enum deferred_release_type {
@@ -691,29 +836,81 @@ static void thumb_promote_active(int slot) {
     sm.thumb_position     = sm.thumb_slots[slot].position;
 }
 
-/* Quick-tap history is keyed by physical position. A fixed-size recent-entry
- * cache would make correctness depend on how many distinct hold-tap keys were
- * used between repetitions. */
-static bool quick_tap_valid[ZMK_KEYMAP_LEN];
-static int64_t quick_tap_release_ts[ZMK_KEYMAP_LEN];
+/* ── Hold-tap event capture queue (ZMK separator-array pattern) ─ */
 
-/** Record a release timestamp for quick-tap suppression. */
-static void quick_tap_record(uint32_t position, int64_t ts) {
-    if (position >= ZMK_KEYMAP_LEN) {
-        LOG_WRN("quick-tap position out of range: %u", position);
-        return;
+static struct key_tracker *undecided_ht = NULL;
+
+#if CHORDIS_HAS_POSITION_LISTENER
+struct chordis_captured_event {
+    bool active;
+    struct zmk_position_state_changed_event ev;
+};
+
+static struct chordis_captured_event
+    ht_captured_events[CONFIG_ZMK_CHORDIS_HT_MAX_CAPTURED_EVENTS];
+static const uint32_t *ht_captured_char_kana[2];
+static int64_t         ht_captured_char_ts[2];
+static size_t          ht_captured_char_count = 0;
+
+static int chordis_position_listener(const zmk_event_t *eh);
+ZMK_LISTENER(chordis_ht_listener, chordis_position_listener);
+ZMK_SUBSCRIPTION(chordis_ht_listener, zmk_position_state_changed);
+
+static int ht_capture_event_locked(const struct zmk_position_state_changed_event *ev) {
+    for (size_t i = 0; i < CONFIG_ZMK_CHORDIS_HT_MAX_CAPTURED_EVENTS; i++) {
+        if (!ht_captured_events[i].active) {
+            ht_captured_events[i].active = true;
+            ht_captured_events[i].ev = *ev;
+            return 0;
+        }
     }
-    quick_tap_valid[position] = true;
-    quick_tap_release_ts[position] = ts;
+    return -ENOMEM;
 }
 
-/** Look up the last release timestamp for a position. Returns -1 if none. */
-static int64_t quick_tap_lookup(uint32_t position) {
-    if (position >= ZMK_KEYMAP_LEN || !quick_tap_valid[position]) {
-        return -1;
+static bool ht_have_captured_keydown_locked(uint32_t position) {
+    for (size_t i = 0; i < CONFIG_ZMK_CHORDIS_HT_MAX_CAPTURED_EVENTS; i++) {
+        if (!ht_captured_events[i].active) {
+            return false;
+        }
+        if (ht_captured_events[i].ev.data.position == position &&
+            ht_captured_events[i].ev.data.state) {
+            return true;
+        }
     }
-    return quick_tap_release_ts[position];
+    return false;
 }
+
+static void ht_clear_captured_locked(void) {
+    for (size_t i = 0; i < CONFIG_ZMK_CHORDIS_HT_MAX_CAPTURED_EVENTS; i++) {
+        ht_captured_events[i].active = false;
+    }
+    ht_captured_char_count = 0;
+}
+
+/* Replay all events captured for the just-resolved undecided_ht.
+ * Uses ZMK's separator-gap technique: popping index i clears slot i before
+ * raising the event so any nested undecided_ht created during replay captures
+ * subsequent events starting at slot 0 without colliding with un-replayed
+ * events at index > i. MUST be called with chordis_engine_mutex unlocked. */
+static void ht_replay_captured_unlocked(void) {
+    for (size_t i = 0; i < CONFIG_ZMK_CHORDIS_HT_MAX_CAPTURED_EVENTS; i++) {
+        ENGINE_LOCK();
+        if (!ht_captured_events[i].active) {
+            ENGINE_UNLOCK();
+            return;
+        }
+        struct zmk_position_state_changed_event ev = ht_captured_events[i].ev;
+        ht_captured_events[i].active = false;
+        ENGINE_UNLOCK();
+
+        LOG_DBG("chordis_ht: replay pos=%u state=%d ts=%lld",
+                ev.data.position, ev.data.state, (long long)ev.data.timestamp);
+        ZMK_EVENT_RAISE_AT(ev, chordis_ht_listener);
+    }
+}
+#else
+static void ht_clear_captured_locked(void) {}
+#endif /* CHORDIS_HAS_POSITION_LISTENER */
 
 /* ── Tracker helpers ──────────────────────────────────────── */
 
@@ -732,6 +929,11 @@ static void hold_commit_handler(struct k_work *work) {
 }
 static struct key_tracker *tracker_find_by_position(uint32_t position);
 
+static inline bool tracker_is_kana_active(const struct key_tracker *t) {
+    return t != NULL && t->in_use && t->resolution != TRK_HOLD &&
+           !t->passthrough_tap;
+}
+
 /** Allocate a free tracker slot. Returns NULL if all slots are in use. */
 static struct key_tracker *tracker_alloc(void) {
     for (int i = 0; i < CHORDIS_MAX_TRACKERS; i++) {
@@ -745,6 +947,7 @@ static struct key_tracker *tracker_alloc(void) {
             t->char_timeout_expired = false;
             t->has_hold        = false;
             t->ht_configured   = false;
+            t->ht_flavor       = CHORDIS_HT_FLAVOR_BALANCED;
             t->hold_release_pending = false;
             t->hold_release_attempts = 0;
             t->awaiting_hold_commit = false;
@@ -753,9 +956,19 @@ static struct key_tracker *tracker_alloc(void) {
             t->hold_commit_ht_mask = 0;
             t->tapping_term_deadline = 0;
             t->blocked_by_prior_plain = false;
-            t->hrkp_positions       = NULL;
-            t->hrkp_positions_count = 0;
-            t->hrkp_decided         = false;
+            t->hold_trigger_positions       = NULL;
+            t->hold_trigger_positions_count = 0;
+            t->hold_trigger_on_release      = false;
+            t->hold_source                  = HT_HOLD_NONE;
+            t->first_other_pressed_pos      = -1;
+            t->first_other_released_pos     = -1;
+            t->partner_is_combo_ambiguous   = false;
+            t->waiting_combo_grace          = false;
+            t->combo_grace_deadline         = 0;
+            t->passthrough_tap              = false;
+            t->pt_tap_active                = false;
+            t->pt_tap_layer                 = 0;
+            memset(&t->pt_tap_binding, 0, sizeof(t->pt_tap_binding));
             if (!t->tapping_term_timer_inited) {
                 k_work_init_delayable(&t->tapping_term_timer, tapping_term_handler);
                 t->tapping_term_timer_inited = true;
@@ -779,6 +992,9 @@ static void tracker_free(struct key_tracker *t) {
     }
     if (t->hold_commit_timer_inited) {
         k_work_cancel_delayable(&t->hold_commit_timer);
+    }
+    if (undecided_ht == t) {
+        undecided_ht = NULL;
     }
     int freed_index = (int)(t - sm.chars);
     if (freed_index >= 0 && freed_index < CHORDIS_MAX_TRACKERS) {
@@ -805,6 +1021,18 @@ static void tracker_free(struct key_tracker *t) {
     t->hold_commit_deadline = 0;
     t->hold_commit_ht_mask = 0;
     t->blocked_by_prior_plain = false;
+    t->hold_trigger_positions = NULL;
+    t->hold_trigger_positions_count = 0;
+    t->hold_trigger_on_release = false;
+    t->hold_source = HT_HOLD_NONE;
+    t->first_other_pressed_pos = -1;
+    t->first_other_released_pos = -1;
+    t->partner_is_combo_ambiguous = false;
+    t->waiting_combo_grace = false;
+    t->combo_grace_deadline = 0;
+    t->passthrough_tap = false;
+    t->pt_tap_active = false;
+    t->pt_tap_layer = 0;
     t->combo_eligible  = false;
     t->combo_deadline  = 0;
     t->char_timeout_expired = false;
@@ -824,12 +1052,22 @@ static void tracker_resolve_as_tap(struct key_tracker *t) {
     if (t == NULL || !t->in_use || t->resolution == TRK_HOLD) {
         return;
     }
-    k_work_cancel_delayable(&t->tapping_term_timer);
-    k_work_cancel_delayable(&t->hold_commit_timer);
+    if (t->tapping_term_timer_inited) {
+        k_work_cancel_delayable(&t->tapping_term_timer);
+    }
+    if (t->hold_commit_timer_inited) {
+        k_work_cancel_delayable(&t->hold_commit_timer);
+    }
+    if (undecided_ht == t) {
+        undecided_ht = NULL;
+    }
     t->has_hold = false;
+    t->waiting_combo_grace = false;
+    t->combo_grace_deadline = 0;
     t->awaiting_hold_commit = false;
     t->hold_commit_ht_mask = 0;
     t->resolution = TRK_TAP_PENDING;
+    record_last_tapped_pos_locked(t->position, t->pressed_ts);
 }
 
 static bool tracker_precedes(const struct key_tracker *a,
@@ -850,9 +1088,8 @@ static void flush_trackers_before_as_kana_excluding(
         struct key_tracker *oldest = NULL;
         for (int i = 0; i < CHORDIS_MAX_TRACKERS; i++) {
             struct key_tracker *candidate = &sm.chars[i];
-            if (!candidate->in_use || candidate == boundary ||
-                candidate == exclude ||
-                candidate->has_hold || candidate->resolution == TRK_HOLD ||
+            if (!tracker_is_kana_active(candidate) || candidate == boundary ||
+                candidate == exclude || candidate->has_hold ||
                 !tracker_precedes(candidate, boundary)) {
                 continue;
             }
@@ -881,8 +1118,7 @@ static void flush_unresolved_trackers_before_as_kana(
         struct key_tracker *oldest = NULL;
         for (int i = 0; i < CHORDIS_MAX_TRACKERS; i++) {
             struct key_tracker *candidate = &sm.chars[i];
-            if (!candidate->in_use || candidate == boundary ||
-                candidate->resolution == TRK_HOLD ||
+            if (!tracker_is_kana_active(candidate) || candidate == boundary ||
                 !tracker_precedes(candidate, boundary)) {
                 continue;
             }
@@ -899,10 +1135,10 @@ static void flush_unresolved_trackers_before_as_kana(
     }
 }
 
-/** Release all TRK_HOLD-resolved hold bindings (e.g. &kp LCTRL → release LCTRL)
- * and free those trackers. Used by every flush path that wipes trackers en
- * masse, so the HID modifier state cannot get stuck while a kana flush emits
- * romaji that would otherwise be combined with the leaked modifier. */
+/** Release all TRK_HOLD-resolved hold bindings (and any active passthrough-tap
+ * base bindings) and free those trackers. Used by every flush path that wipes
+ * trackers en masse, so the HID modifier state cannot get stuck while a kana
+ * flush emits romaji. */
 static int release_held_trackers(int64_t timestamp) {
     int first_error = 0;
     uint32_t attempted_mask = 0;
@@ -913,7 +1149,8 @@ static int release_held_trackers(int64_t timestamp) {
         int idx = -1;
         for (int i = 0; i < CHORDIS_MAX_TRACKERS; i++) {
             if ((attempted_mask & (UINT32_C(1) << i)) == 0 &&
-                sm.chars[i].in_use && sm.chars[i].resolution == TRK_HOLD) {
+                sm.chars[i].in_use &&
+                (sm.chars[i].resolution == TRK_HOLD || sm.chars[i].pt_tap_active)) {
                 idx = i;
                 break;
             }
@@ -926,16 +1163,33 @@ static int release_held_trackers(int64_t timestamp) {
         struct key_tracker *t = &sm.chars[idx];
         uint32_t saved_pos = t->position;
         int64_t saved_ts = t->pressed_ts;
-        struct zmk_behavior_binding binding = t->hold_binding;
+        bool is_pt_tap = t->pt_tap_active && t->resolution != TRK_HOLD;
+        struct zmk_behavior_binding binding =
+            is_pt_tap ? t->pt_tap_binding : t->hold_binding;
         struct zmk_behavior_binding_event ev = tracker_event_at(t, timestamp);
+        if (is_pt_tap) {
+            ev.layer = t->pt_tap_layer;
+        }
 
-        LOG_DBG("release_held_trackers: pos=%d", saved_pos);
+        LOG_DBG("release_held_trackers: pos=%d pt_tap=%d", saved_pos, is_pt_tap ? 1 : 0);
         ENGINE_UNLOCK();
-        int ret = zmk_behavior_invoke_binding(&binding, ev, false);
+        int ret = is_pt_tap
+                      ? chordis_binding_release_or_defer(&binding, ev)
+                      : zmk_behavior_invoke_binding(&binding, ev, false);
         ENGINE_LOCK();
 
         if (!t->in_use || t->position != saved_pos ||
-            t->pressed_ts != saved_ts || t->resolution != TRK_HOLD) {
+            t->pressed_ts != saved_ts) {
+            continue;
+        }
+        if (is_pt_tap) {
+            tracker_free(t);
+            if (ret < 0 && first_error == 0) {
+                first_error = ret;
+            }
+            continue;
+        }
+        if (t->resolution != TRK_HOLD) {
             continue;
         }
         if (ret < 0) {
@@ -954,81 +1208,12 @@ static int release_held_trackers(int64_t timestamp) {
     return first_error;
 }
 
-/** Find an active HT tracker still in TRK_UNDECIDED, optionally excluding one. */
-static struct key_tracker *find_ht_undecided(const struct key_tracker *exclude) {
-    for (int i = 0; i < CHORDIS_MAX_TRACKERS; i++) {
-        struct key_tracker *t = &sm.chars[i];
-        if (t->in_use && t->has_hold && t->resolution == TRK_UNDECIDED &&
-            t != exclude) {
-            return t;
-        }
-    }
-    return NULL;
-}
-
-/** Returns true if the given plain tracker may act as a hold partner for the
- * undecided HT tracker. A blocked HT ignores partners that were already down
- * before the HT was pressed, but still accepts keys pressed afterwards. */
-static bool ht_accepts_partner(const struct key_tracker *ht,
-                               const struct key_tracker *partner) {
-    if (!ht || !partner || !ht->in_use || !partner->in_use) return false;
-    if (!ht->has_hold || ht->resolution != TRK_UNDECIDED) return false;
-    if (ht->blocked_by_prior_plain && tracker_precedes(partner, ht)) {
-        return false;
-    }
-    return true;
-}
-
-static uint32_t ht_mask_for_partner(const struct key_tracker *partner,
-                                    const struct key_tracker *exclude) {
-    uint32_t mask = 0;
-    for (int i = 0; i < CHORDIS_MAX_TRACKERS; i++) {
-        if (&sm.chars[i] != exclude && ht_accepts_partner(&sm.chars[i], partner)) {
-            mask |= 1u << i;
-        }
-    }
-    return mask;
-}
-
-/** Return the longest effective hold-commit delay among HT trackers that
- * would be resolved by a hold-commit firing for this plain tracker.
- *
- * The commit deadline for each HT is:
- *   max(HT press + tapping-term, plain release + hold-after-partner-release)
- *
- * This means hold-after-partner-release can delay HOLD slightly beyond
- * tapping-term near the boundary, but it must never make HOLD commit earlier
- * than tapping-term. Multiple HTs use the latest deadline so a short-window
- * peer cannot truncate a longer one. */
-static uint32_t max_hold_commit_delay_for_pending_hts(
-    const struct key_tracker *partner,
-    uint32_t ht_mask) {
-    int64_t latest_deadline = partner->released_ts;
-    for (int i = 0; i < CHORDIS_MAX_TRACKERS; i++) {
-        struct key_tracker *t = &sm.chars[i];
-        if (!(ht_mask & (1u << i)) || !ht_accepts_partner(t, partner)) {
-            continue;
-        }
-        int64_t tapping_deadline =
-            t->pressed_ts + (int64_t)t->tapping_term_ms;
-        int64_t partner_grace_deadline =
-            partner->released_ts + (int64_t)t->hold_after_partner_release_ms;
-        int64_t deadline = tapping_deadline > partner_grace_deadline
-                               ? tapping_deadline
-                               : partner_grace_deadline;
-        if (deadline > latest_deadline) {
-            latest_deadline = deadline;
-        }
-    }
-    return (uint32_t)(latest_deadline - partner->released_ts);
-}
-
-/** Find the oldest non-HT (plain) tracker, or NULL if none. */
+/** Find the oldest non-HT (plain) kana tracker, or NULL if none. */
 static struct key_tracker *tracker_first_plain(void) {
     struct key_tracker *first = NULL;
     for (int i = 0; i < CHORDIS_MAX_TRACKERS; i++) {
         struct key_tracker *t = &sm.chars[i];
-        if (t->in_use && !t->has_hold) {
+        if (tracker_is_kana_active(t) && !t->has_hold) {
             if (first == NULL || tracker_precedes(t, first)) {
                 first = t;
             }
@@ -1037,14 +1222,14 @@ static struct key_tracker *tracker_first_plain(void) {
     return first;
 }
 
-/** Returns true if a plain (non-HT, non-HOLD) tracker already exists.
+/** Returns true if a plain (non-HT, non-HOLD) kana tracker already exists.
  * Used as a snapshot when creating a new HT tracker so post-roll presses
  * do not lone-promote to HOLD based solely on tapping_term. */
 static bool tracker_has_prior_plain_before(
     const struct zmk_behavior_binding_event *event) {
     for (int i = 0; i < CHORDIS_MAX_TRACKERS; i++) {
         struct key_tracker *t = &sm.chars[i];
-        if (t->in_use && !t->has_hold && t->resolution != TRK_HOLD &&
+        if (tracker_is_kana_active(t) && !t->has_hold &&
             (t->pressed_ts < event->timestamp ||
              (t->pressed_ts == event->timestamp &&
               t->position < event->position))) {
@@ -1121,57 +1306,14 @@ static int tracker_count(void) {
     return n;
 }
 
-/** Count non-HOLD trackers — i.e. trackers still relevant to kana / combo
- *  resolution. Used to decide when the state machine should drop back to
- *  IDLE after a HOLD promotion (HOLD trackers are modifier state and are
- *  invisible to the combo iterators). */
+/** Count non-HOLD, non-passthrough-tap trackers — i.e. trackers still relevant
+ *  to kana / combo resolution. */
 static int tracker_count_active_chars(void) {
     int n = 0;
     for (int i = 0; i < CHORDIS_MAX_TRACKERS; i++) {
-        if (sm.chars[i].in_use && sm.chars[i].resolution != TRK_HOLD) n++;
+        if (tracker_is_kana_active(&sm.chars[i])) n++;
     }
     return n;
-}
-
-/* Emit each in-use plain (non-HT) tracker via its base-layer binding
- * (press + release) and free the slot. Used when an HT promotes to HOLD
- * with plain trackers buffered alongside: the user's intent is "modifier
- * + key", so the buffered chars must be delivered as modified keystrokes
- * via the base layer rather than emitted later as kana romaji (which
- * would smear the now-active modifier across the romaji output, e.g.
- * a buffered ひ → "hi" → C-h C-i instead of the intended C-x).
- *
- * HT-UNDECIDED sidecars (has_hold == true) are preserved — they may
- * still resolve as their own taps or holds. */
-static void flush_plain_trackers_via_base_layer(int64_t timestamp) {
-    for (;;) {
-        struct key_tracker *oldest = NULL;
-        for (int i = 0; i < CHORDIS_MAX_TRACKERS; i++) {
-            struct key_tracker *t = &sm.chars[i];
-            if (!t->in_use || t->has_hold || t->resolution == TRK_HOLD) {
-                continue;
-            }
-            if (oldest == NULL || tracker_precedes(t, oldest)) {
-                oldest = t;
-            }
-        }
-        if (oldest == NULL) {
-            return;
-        }
-        const struct zmk_behavior_binding *base = zmk_keymap_get_layer_binding_at_idx(
-            zmk_keymap_layer_default(), oldest->position);
-        if (base != NULL && base->behavior_dev != NULL) {
-            struct zmk_behavior_binding base_copy = *base;
-            struct zmk_behavior_binding_event ev = tracker_event_at(oldest, timestamp);
-            ev.layer = zmk_keymap_layer_default();
-            LOG_DBG("flush plain via base layer: pos=%d", oldest->position);
-            enqueue_binding_tap_locked(&base_copy, ev);
-        } else {
-            LOG_DBG("flush plain via base layer: pos=%d no base binding — drop",
-                    oldest->position);
-        }
-        tracker_free(oldest);
-    }
 }
 
 /* A failed hold press must not leave the engine believing a modifier is
@@ -1182,8 +1324,7 @@ static void flush_plain_trackers_as_kana(void) {
         struct key_tracker *oldest = NULL;
         for (int i = 0; i < CHORDIS_MAX_TRACKERS; i++) {
             struct key_tracker *candidate = &sm.chars[i];
-            if (!candidate->in_use || candidate->has_hold ||
-                candidate->resolution == TRK_HOLD) {
+            if (!tracker_is_kana_active(candidate) || candidate->has_hold) {
                 continue;
             }
             if (oldest == NULL || tracker_precedes(candidate, oldest)) {
@@ -1199,7 +1340,7 @@ static void flush_plain_trackers_as_kana(void) {
 }
 
 /**
- * Return the tracker with the Nth oldest pressed_ts among active trackers.
+ * Return the tracker with the Nth oldest pressed_ts among active kana trackers.
  * order=0 returns the oldest, order=1 the second oldest, etc. NULL if fewer
  * than (order+1) active trackers exist.
  */
@@ -1207,13 +1348,7 @@ static struct key_tracker *tracker_by_order(int order) {
     struct key_tracker *active[CHORDIS_MAX_TRACKERS];
     int n = 0;
     for (int i = 0; i < CHORDIS_MAX_TRACKERS; i++) {
-        /* Skip TRK_HOLD: these are modifier state, not char input. The
-         * combo / partition logic must not pick them up as t1/t2 — doing so
-         * would (a) feed the modifier's kana mapping into combo lookups
-         * (producing unexpected output) and (b) tracker_free() the HOLD slot
-         * without releasing its hold_binding, leaving the host modifier
-         * stuck and the position untracked for its eventual release. */
-        if (sm.chars[i].in_use && sm.chars[i].resolution != TRK_HOLD) {
+        if (tracker_is_kana_active(&sm.chars[i])) {
             active[n++] = &sm.chars[i];
         }
     }
@@ -1248,8 +1383,7 @@ static struct key_tracker *tracker_find_by_position(uint32_t position) {
 /** Whether an unresolved tracker can accept this postfix thumb. */
 static bool tracker_accepts_postfix_thumb(
     const struct key_tracker *candidate, int64_t thumb_timestamp) {
-    if (candidate == NULL || !candidate->in_use ||
-        candidate->resolution == TRK_HOLD ||
+    if (!tracker_is_kana_active(candidate) ||
         candidate->awaiting_hold_commit) {
         return false;
     }
@@ -1961,7 +2095,7 @@ static struct key_tracker *tracker_newest_matching(
 
     for (int i = 0; i < CHORDIS_MAX_TRACKERS; i++) {
         struct key_tracker *candidate = &sm.chars[i];
-        if (!candidate->in_use || candidate->resolution == TRK_HOLD ||
+        if (!tracker_is_kana_active(candidate) ||
             !candidate->combo_eligible ||
             incoming_timestamp >= candidate->combo_deadline ||
             !combo_gap_within_limit(candidate->pressed_ts, incoming_timestamp)) {
@@ -2065,6 +2199,9 @@ static void timeout_handler(struct k_work *work) {
 static void start_watchdog(void);
 static void cancel_watchdog(void);
 static void watchdog_handler_locked(struct k_work *work);
+static void ht_combo_grace_handler_locked(struct key_tracker *ht);
+static void transition_after_char_resolution_locked(void);
+static bool is_hold_active_locked(void);
 static void chordis_on_char_released_locked(
     struct zmk_behavior_binding_event event);
 static void chordis_on_thumb_released_locked(
@@ -2187,6 +2324,7 @@ static uint32_t delay_until_deadline(int64_t deadline) {
  * not yet dispatched the corresponding delayable-work callback. */
 static void process_expired_deadlines_before_event(int64_t event_timestamp) {
     int64_t now = k_uptime_get();
+    uint32_t processed_ht_grace = 0;
     uint32_t processed_hold_commit = 0;
     uint32_t processed_tapping_term = 0;
     int64_t processed_timeout_deadline = -1;
@@ -2194,6 +2332,7 @@ static void process_expired_deadlines_before_event(int64_t event_timestamp) {
 
     enum due_deadline_kind {
         DUE_NONE,
+        DUE_HT_COMBO_GRACE,
         DUE_HOLD_COMMIT,
         DUE_TAPPING_TERM,
         DUE_TIMEOUT,
@@ -2208,6 +2347,21 @@ static void process_expired_deadlines_before_event(int64_t event_timestamp) {
         enum due_deadline_kind kind = DUE_NONE;
         int index = -1;
         int64_t deadline = INT64_MAX;
+
+        /* Undecided HT combo/thumb conflict grace deadline (spec §5.9.6). */
+        if (undecided_ht != NULL && undecided_ht->in_use &&
+            undecided_ht->waiting_combo_grace &&
+            undecided_ht->combo_grace_deadline > 0 &&
+            undecided_ht->combo_grace_deadline <= event_timestamp &&
+            undecided_ht->combo_grace_deadline <= now) {
+            int ht_idx = (int)(undecided_ht - sm.chars);
+            if (ht_idx >= 0 && ht_idx < CHORDIS_MAX_TRACKERS &&
+                (processed_ht_grace & (UINT32_C(1) << ht_idx)) == 0) {
+                kind = DUE_HT_COMBO_GRACE;
+                index = ht_idx;
+                deadline = undecided_ht->combo_grace_deadline;
+            }
+        }
 
         /* At an equal deadline, a partner-release hold decision must run
          * before tapping-term and combo timeout. The deadline itself marks
@@ -2270,6 +2424,11 @@ static void process_expired_deadlines_before_event(int64_t event_timestamp) {
         }
 
         switch (kind) {
+        case DUE_HT_COMBO_GRACE:
+            processed_ht_grace |= UINT32_C(1) << index;
+            k_work_cancel_delayable(&sm.chars[index].hold_commit_timer);
+            ht_combo_grace_handler_locked(&sm.chars[index]);
+            break;
         case DUE_HOLD_COMMIT:
             processed_hold_commit |= UINT32_C(1) << index;
             k_work_cancel_delayable(
@@ -2333,6 +2492,13 @@ static void chordis_engine_init_locked(void) {
         DT_PROP(DT_INST(0, zmk_chord_input_config), sequential_min_overlap_ms);
     timing.thumb_watchdog_ms =
         DT_PROP(DT_INST(0, zmk_chord_input_config), thumb_watchdog_ms);
+    timing.default_ht_flavor = COND_CODE_1(
+        DT_NODE_HAS_PROP(DT_INST(0, zmk_chord_input_config), default_hold_tap_flavor),
+        ((enum chordis_ht_flavor)(
+            DT_ENUM_IDX(DT_INST(0, zmk_chord_input_config), default_hold_tap_flavor) + 1)),
+        (CHORDIS_HT_FLAVOR_BALANCED));
+    timing.default_hold_trigger_on_release =
+        DT_PROP_OR(DT_INST(0, zmk_chord_input_config), default_hold_trigger_on_release, false);
     timing.default_tapping_term_ms =
         DT_PROP(DT_INST(0, zmk_chord_input_config), default_tapping_term_ms);
     timing.default_quick_tap_ms =
@@ -2409,16 +2575,556 @@ void chordis_engine_set_require_prior_idle_global(uint32_t default_require_prior
     ENGINE_UNLOCK();
 }
 
+void chordis_engine_set_ht_defaults(enum chordis_ht_flavor default_flavor,
+                                    bool default_hold_trigger_on_release) {
+    ENGINE_LOCK();
+    if (default_flavor == CHORDIS_HT_FLAVOR_BALANCED ||
+        default_flavor == CHORDIS_HT_FLAVOR_TAP_PREFERRED) {
+        timing.default_ht_flavor = default_flavor;
+    }
+    timing.default_hold_trigger_on_release = default_hold_trigger_on_release;
+    ENGINE_UNLOCK();
+}
+
+/* ── Hold-tap decision & capture/replay helpers ───────────── */
+
+static bool position_in_list(const int32_t *positions, uint32_t count, int32_t pos) {
+    if (positions == NULL || count == 0 || pos < 0) {
+        return false;
+    }
+    for (uint32_t i = 0; i < count; i++) {
+        if (positions[i] == pos) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* ZMK-standard positional hold-tap (behavior_hold_tap.c L517-572). */
+static enum ht_decision_status
+decide_positional_hold_locked(const struct key_tracker *ht,
+                              enum ht_decision_status status) {
+    if (ht->hold_trigger_positions_count == 0) {
+        return status;
+    }
+    if (ht->first_other_pressed_pos == -1) {
+        return status;
+    }
+    if (position_in_list(ht->hold_trigger_positions,
+                         ht->hold_trigger_positions_count,
+                         ht->first_other_pressed_pos)) {
+        return status;
+    }
+    if (!ht->hold_trigger_on_release) {
+        return HT_STATUS_TAP;
+    }
+    if (ht->first_other_released_pos == -1) {
+        if (status == HT_STATUS_HOLD_INTERRUPT) {
+            return HT_STATUS_UNDECIDED;
+        }
+        return status;
+    }
+    if (position_in_list(ht->hold_trigger_positions,
+                         ht->hold_trigger_positions_count,
+                         ht->first_other_released_pos)) {
+        return status;
+    }
+    return HT_STATUS_TAP;
+}
+
+static enum ht_decision_status decide_ht_locked(struct key_tracker *ht,
+                                                enum ht_decision_moment moment,
+                                                int64_t ev_ts) {
+    enum ht_decision_status status = HT_STATUS_UNDECIDED;
+
+    /* Step 2: flavor */
+    switch (ht->ht_flavor) {
+    case CHORDIS_HT_FLAVOR_BALANCED:
+        if (moment == HT_OTHER_KEY_UP || moment == HT_COMBO_GRACE_TIMER_EVENT) {
+            status = HT_STATUS_HOLD_INTERRUPT;
+        } else if (moment == HT_TIMER_EVENT) {
+            status = HT_STATUS_HOLD_TIMER;
+        }
+        break;
+    case CHORDIS_HT_FLAVOR_TAP_PREFERRED:
+    default:
+        if (moment == HT_TIMER_EVENT || moment == HT_COMBO_GRACE_TIMER_EVENT) {
+            status = HT_STATUS_HOLD_TIMER;
+        }
+        break;
+    }
+
+    if (status == HT_STATUS_UNDECIDED) {
+        /* Under tap-preferred, a combo/thumb conflict partner release near
+         * tapping-term-ms extends the deadline to max(tt, partner_up + grace). */
+        if (moment == HT_OTHER_KEY_UP &&
+            ht->ht_flavor == CHORDIS_HT_FLAVOR_TAP_PREFERRED &&
+            ht->partner_is_combo_ambiguous &&
+            ht->hold_after_partner_release_ms > 1) {
+            int64_t grace_deadline =
+                ev_ts + (int64_t)ht->hold_after_partner_release_ms;
+            if (grace_deadline > ht->tapping_term_deadline) {
+                ht->waiting_combo_grace = true;
+                ht->combo_grace_deadline = grace_deadline;
+                k_work_reschedule(&ht->hold_commit_timer,
+                                  K_MSEC(delay_until_deadline(grace_deadline)));
+            }
+        }
+        return HT_STATUS_UNDECIDED;
+    }
+
+    /* Step 3: positional hold-tap */
+    status = decide_positional_hold_locked(ht, status);
+    if (status == HT_STATUS_UNDECIDED) {
+        return HT_STATUS_UNDECIDED;
+    }
+
+    /* Step 4: Chordis combo/thumb conflict grace for balanced interrupt hold */
+    if (moment == HT_OTHER_KEY_UP &&
+        status == HT_STATUS_HOLD_INTERRUPT &&
+        ht->partner_is_combo_ambiguous &&
+        !ht->waiting_combo_grace &&
+        ht->hold_after_partner_release_ms > 1) {
+        int64_t grace_deadline =
+            ev_ts + (int64_t)ht->hold_after_partner_release_ms;
+        ht->waiting_combo_grace = true;
+        ht->combo_grace_deadline = grace_deadline;
+        k_work_reschedule(&ht->hold_commit_timer,
+                          K_MSEC(delay_until_deadline(grace_deadline)));
+        return HT_STATUS_UNDECIDED;
+    }
+
+    return status;
+}
+
+static void resolve_undecided_ht_as_tap_locked(struct key_tracker *ht,
+                                               bool from_ht_key_up,
+                                               int64_t ev_ts) {
+    if (ht == NULL || !ht->in_use || ht->resolution == TRK_HOLD) {
+        return;
+    }
+
+    bool is_pt_tap = ht->passthrough_tap;
+    tracker_resolve_as_tap(ht);
+#if CHORDIS_HAS_POSITION_LISTENER
+    ht_captured_char_count = 0;
+#endif
+
+    if (is_pt_tap) {
+        uint32_t saved_pos = ht->position;
+        int64_t saved_ts = ht->pressed_ts;
+        zmk_keymap_layer_id_t default_layer = zmk_keymap_layer_default();
+        const struct zmk_behavior_binding *base =
+            zmk_keymap_get_layer_binding_at_idx(default_layer, (uint8_t)saved_pos);
+        if (base != NULL && base->behavior_dev != NULL) {
+            struct zmk_behavior_binding base_copy = *base;
+            struct zmk_behavior_binding_event base_ev =
+                tracker_event_at(ht, from_ht_key_up ? ev_ts : saved_ts);
+            base_ev.layer = default_layer;
+            ht->pt_tap_binding = base_copy;
+            ht->pt_tap_layer = (uint8_t)default_layer;
+            ht->pt_tap_active = true;
+
+            drain_actions_while_locked();
+            ENGINE_UNLOCK();
+            int ret = zmk_behavior_invoke_binding(&base_copy, base_ev, true);
+            ENGINE_LOCK();
+
+            if (!ht->in_use || ht->position != saved_pos || ht->pressed_ts != saved_ts) {
+                if (ret >= 0) {
+                    ENGINE_UNLOCK();
+                    (void)chordis_binding_release_or_defer(&base_copy, base_ev);
+                    ENGINE_LOCK();
+                }
+                return;
+            }
+            if (ret < 0) {
+                LOG_ERR("passthrough-tap press failed: pos=%u err=%d", saved_pos, ret);
+                ht->pt_tap_active = false;
+                tracker_free(ht);
+            }
+        } else {
+            tracker_free(ht);
+        }
+        return;
+    }
+
+    if (sm.state == CHORDIS_CHAR_WAIT) {
+        start_char_timeout();
+    }
+}
+
+static bool resolve_undecided_ht_as_hold_locked(struct key_tracker *ht,
+                                                int64_t hold_ts,
+                                                enum ht_hold_source source) {
+    if (ht == NULL || !ht->in_use || !ht->has_hold ||
+        ht->resolution != TRK_UNDECIDED) {
+        return false;
+    }
+
+    uint32_t saved_pos = ht->position;
+    int64_t saved_ts = ht->pressed_ts;
+    bool is_pt_tap = ht->passthrough_tap;
+    struct zmk_behavior_binding binding = ht->hold_binding;
+    struct zmk_behavior_binding_event ev = tracker_event_at(ht, hold_ts);
+
+    if (ht->tapping_term_timer_inited) {
+        k_work_cancel_delayable(&ht->tapping_term_timer);
+    }
+    if (ht->hold_commit_timer_inited) {
+        k_work_cancel_delayable(&ht->hold_commit_timer);
+    }
+    ht->waiting_combo_grace = false;
+    ht->combo_grace_deadline = 0;
+
+    if (!is_pt_tap) {
+        flush_trackers_before_as_kana(ht);
+    }
+    drain_actions_while_locked();
+
+    if (!ht->in_use || ht->position != saved_pos || ht->pressed_ts != saved_ts ||
+        !ht->has_hold || ht->resolution != TRK_UNDECIDED ||
+        !char_position_held(ht->position)) {
+        if (undecided_ht == ht) {
+            undecided_ht = NULL;
+#if CHORDIS_HAS_POSITION_LISTENER
+            ht_captured_char_count = 0;
+#endif
+        }
+        return false;
+    }
+
+    ENGINE_UNLOCK();
+    int ret = zmk_behavior_invoke_binding(&binding, ev, true);
+    ENGINE_LOCK();
+
+    if (!ht->in_use || ht->position != saved_pos || ht->pressed_ts != saved_ts ||
+        !ht->has_hold || ht->resolution != TRK_UNDECIDED) {
+        if (ret >= 0) {
+            ENGINE_UNLOCK();
+            (void)chordis_binding_release_or_defer(&binding, ev);
+            ENGINE_LOCK();
+        }
+        return false;
+    }
+
+    if (ret < 0) {
+        LOG_ERR("hold press failed: pos=%d err=%d; suppressing hold key",
+                ht->position, ret);
+        if (undecided_ht == ht) {
+            undecided_ht = NULL;
+#if CHORDIS_HAS_POSITION_LISTENER
+            ht_captured_char_count = 0;
+#endif
+        }
+        tracker_free(ht);
+        if (!is_pt_tap) {
+            flush_plain_trackers_as_kana();
+            transition_after_char_resolution_locked();
+        }
+        return true;
+    }
+
+    LOG_DBG("HT resolved to HOLD: pos=%d source=%d", ht->position, source);
+    if (combo_pending_contains(ht)) {
+        combo_pending_clear();
+    }
+    ht->resolution = TRK_HOLD;
+    ht->hold_source = source;
+    if (undecided_ht == ht) {
+        undecided_ht = NULL;
+#if CHORDIS_HAS_POSITION_LISTENER
+        ht_captured_char_count = 0;
+#endif
+    }
+    if (!is_pt_tap) {
+        transition_after_char_resolution_locked();
+    }
+    return true;
+}
+
+static void ht_combo_grace_handler_locked(struct key_tracker *ht) {
+    if (ht == NULL || !ht->in_use || !ht->waiting_combo_grace) {
+        return;
+    }
+    if (chordis_binding_release_pending()) {
+        k_work_reschedule(&ht->hold_commit_timer, K_MSEC(10));
+        return;
+    }
+    int64_t now = k_uptime_get();
+    if (now < ht->combo_grace_deadline) {
+        k_work_reschedule(&ht->hold_commit_timer,
+                          K_MSEC(ht->combo_grace_deadline - now));
+        return;
+    }
+    int64_t grace_ts = ht->combo_grace_deadline;
+    ht->waiting_combo_grace = false;
+    ht->combo_grace_deadline = 0;
+
+    if (!char_position_held(ht->position)) {
+        resolve_undecided_ht_as_tap_locked(ht, false, grace_ts);
+        drain_actions_while_locked();
+#if CHORDIS_HAS_POSITION_LISTENER
+        ENGINE_UNLOCK();
+        ht_replay_captured_unlocked();
+        ENGINE_LOCK();
+#endif
+        return;
+    }
+
+    enum ht_decision_status decision =
+        decide_ht_locked(ht, HT_COMBO_GRACE_TIMER_EVENT, grace_ts);
+    if (decision == HT_STATUS_HOLD_INTERRUPT || decision == HT_STATUS_HOLD_TIMER) {
+        enum ht_hold_source src = (decision == HT_STATUS_HOLD_INTERRUPT)
+                                      ? HT_HOLD_INTERRUPT
+                                      : HT_HOLD_TIMER;
+        bool need_replay = resolve_undecided_ht_as_hold_locked(ht, grace_ts, src);
+        drain_actions_while_locked();
+#if CHORDIS_HAS_POSITION_LISTENER
+        if (need_replay) {
+            ENGINE_UNLOCK();
+            ht_replay_captured_unlocked();
+            ENGINE_LOCK();
+        }
+#else
+        (void)need_replay;
+#endif
+    } else if (decision == HT_STATUS_TAP) {
+        resolve_undecided_ht_as_tap_locked(ht, false, grace_ts);
+        drain_actions_while_locked();
+#if CHORDIS_HAS_POSITION_LISTENER
+        ENGINE_UNLOCK();
+        ht_replay_captured_unlocked();
+        ENGINE_LOCK();
+#endif
+    }
+}
+
+#if CHORDIS_HAS_POSITION_LISTENER
+static bool should_passthrough_locked(void) {
+    return is_hold_active_locked() ||
+           chordis_is_passthrough_behavior_active() ||
+           ((zmk_hid_get_explicit_mods() &
+             (MOD_LCTL | MOD_RCTL | MOD_LSFT | MOD_RSFT |
+              MOD_LALT | MOD_RALT | MOD_LGUI | MOD_RGUI)) != 0);
+}
+
+static bool ht_is_partner_combo_ambiguous_locked(
+    const struct key_tracker *ht,
+    enum chordis_binding_kind partner_kind,
+    const uint32_t *partner_kana,
+    int64_t partner_ts) {
+    if (ht == NULL || ht->passthrough_tap) {
+        return false;
+    }
+    if (partner_kind == CHORDIS_BINDING_CHAR && partner_kana != NULL) {
+        if (combo_count == 0 || !ht->combo_eligible ||
+            partner_ts >= ht->combo_deadline ||
+            !combo_gap_within_limit(ht->pressed_ts, partner_ts)) {
+            return false;
+        }
+        return lookup_any_combo(ht->kana, partner_kana) != KANA_NONE ||
+               has_potential_chain(ht->kana, partner_kana);
+    }
+    if (partner_kind == CHORDIS_BINDING_THUMB) {
+        int64_t gap = partner_ts - ht->pressed_ts;
+        return gap >= 0 && gap < (int64_t)timing.timeout_ms;
+    }
+    return false;
+}
+
+static bool ht_forms_3key_combo_locked(const struct key_tracker *ht,
+                                       const uint32_t k1[CHORDIS_KANA_SLOTS],
+                                       int64_t k1_ts,
+                                       const uint32_t k2[CHORDIS_KANA_SLOTS],
+                                       int64_t k2_ts) {
+    if (ht == NULL || k1 == NULL || k2 == NULL || combo_count == 0 ||
+        !ht->combo_eligible || k2_ts >= ht->combo_deadline ||
+        !combo_gap_within_limit(k1_ts, k2_ts)) {
+        return false;
+    }
+    if (lookup_direct_triple(ht->kana, k1, k2) != KANA_NONE) {
+        return true;
+    }
+    uint32_t inter12 = lookup_any_combo(ht->kana, k1);
+    if (inter12 != KANA_NONE &&
+        lookup_chain_stage2_unshifted(inter12, k2) != KANA_NONE) {
+        return true;
+    }
+    uint32_t inter13 = lookup_any_combo(ht->kana, k2);
+    if (inter13 != KANA_NONE &&
+        lookup_chain_stage2_unshifted(inter13, k1) != KANA_NONE) {
+        return true;
+    }
+    uint32_t inter23 = lookup_any_combo(k1, k2);
+    if (inter23 != KANA_NONE &&
+        lookup_chain_stage2_unshifted(inter23, ht->kana) != KANA_NONE) {
+        return true;
+    }
+    return false;
+}
+
+static int chordis_position_listener(const zmk_event_t *eh) {
+    const struct zmk_position_state_changed *ev = as_zmk_position_state_changed(eh);
+    if (ev == NULL) {
+        return ZMK_EV_EVENT_BUBBLE;
+    }
+
+    ENGINE_LOCK();
+    chordis_engine_init_locked();
+
+    /* [1] binding_release_pending: bubble so behavior adapters suppress/defer */
+    if (chordis_binding_release_pending()) {
+        ENGINE_UNLOCK();
+        return ZMK_EV_EVENT_BUBBLE;
+    }
+
+    /* [2] undecided_ht != NULL: first advance expired deadlines */
+    if (undecided_ht != NULL) {
+        process_expired_deadlines_before_event(ev->timestamp);
+        if (chordis_binding_release_pending()) {
+            engine_unlock_and_dispatch();
+            return ZMK_EV_EVENT_BUBBLE;
+        }
+    }
+
+    if (undecided_ht != NULL) {
+        struct key_tracker *ht = undecided_ht;
+
+        /* (b) HT's own event */
+        if (ev->position == ht->position) {
+            if (!ev->state) {
+                resolve_undecided_ht_as_tap_locked(ht, true, ev->timestamp);
+                engine_unlock_and_dispatch();
+                ht_replay_captured_unlocked();
+                return ZMK_EV_EVENT_BUBBLE;
+            }
+            engine_unlock_and_dispatch();
+            return ZMK_EV_EVENT_BUBBLE;
+        }
+
+        /* (c) Release of a key pressed BEFORE undecided_ht (never captured) */
+        if (!ev->state && !ht_have_captured_keydown_locked(ev->position)) {
+            engine_unlock_and_dispatch();
+            return ZMK_EV_EVENT_BUBBLE;
+        }
+
+        /* (d) Capture press of another key or release of a captured key */
+        struct zmk_position_state_changed_event copied =
+            copy_raised_zmk_position_state_changed(ev);
+        if (ht_capture_event_locked(&copied) < 0) {
+            /* Spec §14.1: buffer full — force TAP, replay all, bubble incoming */
+            LOG_WRN("chordis_ht: capture buffer full; forcing TAP on pos=%u",
+                    ht->position);
+            resolve_undecided_ht_as_tap_locked(ht, false, ev->timestamp);
+            engine_unlock_and_dispatch();
+            ht_replay_captured_unlocked();
+            return ZMK_EV_EVENT_BUBBLE;
+        }
+
+        enum ht_decision_status decision = HT_STATUS_UNDECIDED;
+        if (ev->state) {
+            const uint32_t *partner_kana = NULL;
+            enum chordis_binding_kind partner_kind =
+                resolve_effective_binding_kind_locked(ev->position, &partner_kana, NULL);
+
+            if (ht->first_other_pressed_pos == -1) {
+                ht->first_other_pressed_pos = (int32_t)ev->position;
+                ht->partner_is_combo_ambiguous =
+                    ht_is_partner_combo_ambiguous_locked(ht, partner_kind,
+                                                         partner_kana, ev->timestamp);
+            }
+
+            if (partner_kind == CHORDIS_BINDING_CHAR && partner_kana != NULL) {
+                if (ht_captured_char_count == 1 && !ht->waiting_combo_grace &&
+                    !ht->passthrough_tap &&
+                    ht_forms_3key_combo_locked(ht, ht_captured_char_kana[0],
+                                               ht_captured_char_ts[0],
+                                               partner_kana, ev->timestamp)) {
+                    decision = HT_STATUS_TAP;
+                }
+                if (ht_captured_char_count < ARRAY_SIZE(ht_captured_char_kana)) {
+                    ht_captured_char_kana[ht_captured_char_count] = partner_kana;
+                    ht_captured_char_ts[ht_captured_char_count] = ev->timestamp;
+                    ht_captured_char_count++;
+                }
+            }
+
+            if (decision == HT_STATUS_UNDECIDED && ht->waiting_combo_grace) {
+                bool new_is_combo = ht_is_partner_combo_ambiguous_locked(
+                    ht, partner_kind, partner_kana, ev->timestamp);
+                if (!new_is_combo) {
+                    ht->waiting_combo_grace = false;
+                    ht->combo_grace_deadline = 0;
+                    k_work_cancel_delayable(&ht->hold_commit_timer);
+                    decision = decide_positional_hold_locked(ht, HT_STATUS_HOLD_INTERRUPT);
+                }
+            }
+
+            if (decision == HT_STATUS_UNDECIDED) {
+                decision = decide_ht_locked(ht, HT_OTHER_KEY_DOWN, ev->timestamp);
+            }
+        } else {
+            if (ht->first_other_released_pos == -1) {
+                ht->first_other_released_pos = (int32_t)ev->position;
+            }
+            decision = decide_ht_locked(ht, HT_OTHER_KEY_UP, ev->timestamp);
+        }
+
+        if (decision == HT_STATUS_HOLD_INTERRUPT || decision == HT_STATUS_HOLD_TIMER) {
+            enum ht_hold_source src = (decision == HT_STATUS_HOLD_INTERRUPT)
+                                          ? HT_HOLD_INTERRUPT
+                                          : HT_HOLD_TIMER;
+            bool need_replay = resolve_undecided_ht_as_hold_locked(ht, ev->timestamp, src);
+            engine_unlock_and_dispatch();
+            if (need_replay) {
+                ht_replay_captured_unlocked();
+            }
+        } else if (decision == HT_STATUS_TAP) {
+            resolve_undecided_ht_as_tap_locked(ht, false, ev->timestamp);
+            engine_unlock_and_dispatch();
+            ht_replay_captured_unlocked();
+        } else {
+            engine_unlock_and_dispatch();
+        }
+        return ZMK_EV_EVENT_CAPTURED;
+    }
+
+    /* [3] undecided_ht == NULL: external key auto-flush (spec §9) */
+    if (ev->state && chordis_active_layer > 0 && !should_passthrough_locked()) {
+        process_expired_deadlines_before_event(ev->timestamp);
+        if (sm.state != CHORDIS_IDLE && !should_passthrough_locked() &&
+            !chordis_binding_release_pending()) {
+            bool has_binding = false;
+            enum chordis_binding_kind kind =
+                resolve_effective_binding_kind_locked(ev->position, NULL, &has_binding);
+            if (has_binding && kind == CHORDIS_BINDING_EXTERNAL) {
+                LOG_DBG("external key pos=%u pressed in state=%d → auto-flush",
+                        ev->position, sm.state);
+                (void)chordis_engine_flush_locked(ev->timestamp);
+            }
+        }
+    }
+
+    engine_unlock_and_dispatch();
+    return ZMK_EV_EVENT_BUBBLE;
+}
+#endif /* CHORDIS_HAS_POSITION_LISTENER */
+
 /* ── Character key events ─────────────────────────────────── */
 
 /** Apply hold-tap config to a freshly allocated tracker and arm the timer.
- * Slice F: if a previous release of the same position lies within
- * quick_tap_ms, suppress hold for this press (repeat-typing protection). */
-static void tracker_apply_hold(struct key_tracker *t,
+ * Uses ZMK-compatible press-timestamp last_tapped for require-prior-idle-ms
+ * and quick-tap-ms (spec §5.9.2 / §5.9.3). Returns true if hold was armed. */
+static bool tracker_apply_hold(struct key_tracker *t,
                                const struct chordis_hold_config *hold) {
-    if (!t || !hold) return;
+    if (!t || !hold) return false;
     t->ht_configured = true;
-    /* Inherit globals when the per-key value is the sentinel 0. */
+    /* Inherit globals when the per-key value is the sentinel 0 / INHERIT. */
+    enum chordis_ht_flavor flavor =
+        (hold->flavor == CHORDIS_HT_FLAVOR_INHERIT)
+            ? timing.default_ht_flavor
+            : hold->flavor;
     uint32_t tapping_term_ms = hold->tapping_term_ms != 0
                                    ? hold->tapping_term_ms
                                    : timing.default_tapping_term_ms;
@@ -2432,84 +3138,96 @@ static void tracker_apply_hold(struct key_tracker *t,
         hold->hold_after_partner_release_ms != 0
             ? hold->hold_after_partner_release_ms
             : timing.hold_after_partner_release_ms;
-    /* require-prior-idle gate: if any key was released within the
-     * configured window before this press, force tap (skip arming the
-     * hold timer). Mirrors hrkp deny semantics — the tracker stays
-     * allocated but loses its hold capability. */
-    if (require_prior_idle_ms > 0 && last_key_release_ts >= 0 &&
-        (t->pressed_ts - last_key_release_ts) < (int64_t)require_prior_idle_ms) {
+
+    if (require_prior_idle_ms > 0 && last_tapped.valid &&
+        (t->pressed_ts - last_tapped.timestamp) < (int64_t)require_prior_idle_ms) {
         LOG_DBG("require_prior_idle suppress hold pos=%d gap=%lld < %d",
                 t->position,
-                (long long)(t->pressed_ts - last_key_release_ts),
+                (long long)(t->pressed_ts - last_tapped.timestamp),
                 require_prior_idle_ms);
-        return;
+        record_last_tapped_pos_locked(t->position, t->pressed_ts);
+        return false;
     }
-    if (quick_tap_ms > 0) {
-        int64_t last_release = quick_tap_lookup(t->position);
-        if (last_release >= 0 &&
-            (t->pressed_ts - last_release) < (int64_t)quick_tap_ms) {
-            LOG_DBG("quick_tap suppress hold pos=%d gap=%lld < %d",
-                    t->position,
-                    (long long)(t->pressed_ts - last_release),
-                    quick_tap_ms);
-            /* Leave has_hold = false (set by tracker_alloc); do not arm timer. */
-            return;
-        }
+    if (quick_tap_ms > 0 && last_tapped.valid &&
+        last_tapped.position == (int32_t)t->position &&
+        (t->pressed_ts - last_tapped.timestamp) < (int64_t)quick_tap_ms) {
+        LOG_DBG("quick_tap suppress hold pos=%d gap=%lld < %d",
+                t->position,
+                (long long)(t->pressed_ts - last_tapped.timestamp),
+                quick_tap_ms);
+        record_last_tapped_pos_locked(t->position, t->pressed_ts);
+        return false;
     }
+
     t->has_hold        = true;
+    t->ht_flavor       = flavor;
     t->tapping_term_ms = tapping_term_ms;
     t->quick_tap_ms    = quick_tap_ms;
     t->hold_after_partner_release_ms = hold_after_partner_release_ms;
     t->hold_binding    = hold->binding;
-    /* Slice G: copy hrkp pointer/count. The pointer references storage owned
-     * by the behavior config (lifetime: program), so a raw pointer is safe. */
-    t->hrkp_positions       = hold->hold_required_positions;
-    t->hrkp_positions_count = hold->hold_required_positions_count;
-    t->hrkp_decided         = false;
+    t->hold_trigger_positions       = hold->hold_trigger_positions;
+    t->hold_trigger_positions_count = hold->hold_trigger_positions_count;
+    t->hold_trigger_on_release      =
+        hold->hold_trigger_on_release || timing.default_hold_trigger_on_release;
+    t->hold_source              = HT_HOLD_NONE;
+    t->first_other_pressed_pos  = -1;
+    t->first_other_released_pos = -1;
+    t->partner_is_combo_ambiguous = false;
+    t->waiting_combo_grace      = false;
+    t->combo_grace_deadline     = 0;
     t->tapping_term_deadline = t->pressed_ts + tapping_term_ms;
+    if (undecided_ht == NULL) {
+        undecided_ht = t;
+    }
     k_work_reschedule(&t->tapping_term_timer,
                       K_MSEC(delay_until_deadline(t->tapping_term_deadline)));
+    return true;
 }
 
-/** Slice G: hrkp (hold-required-key-positions) gating. Called when a new
- * char-key arrives, BEFORE any state machine dispatch. Walks all HT-UNDECIDED
- * trackers that still have an undecided hrkp partner; the arriving position
- * is treated as their first partner. If the position is in the tracker's
- * required list, the tracker keeps has_hold; otherwise has_hold is stripped
- * (force tap), the tapping_term timer is cancelled, and the tracker degrades
- * to a plain combo candidate. Trackers without an hrkp list (count==0) are
- * unaffected. Trackers that have already decided are skipped (only the first
- * partner counts). The arriving key's own position is skipped (self). */
-static void hrkp_evaluate_partner(uint32_t partner_position) {
-    for (int i = 0; i < CHORDIS_MAX_TRACKERS; i++) {
-        struct key_tracker *t = &sm.chars[i];
-        if (!t->in_use || !t->has_hold || t->resolution != TRK_UNDECIDED) {
-            continue;
-        }
-        if (t->hrkp_positions_count == 0 || t->hrkp_decided) {
-            continue;
-        }
-        if (t->position == partner_position) {
-            continue;
-        }
-        bool allowed = false;
-        for (uint32_t k = 0; k < t->hrkp_positions_count; k++) {
-            if ((uint32_t)t->hrkp_positions[k] == partner_position) {
-                allowed = true;
-                break;
-            }
-        }
-        t->hrkp_decided = true;
-        if (!allowed) {
-            LOG_DBG("hrkp deny: partner pos=%d strips has_hold from tracker pos=%d",
-                    partner_position, t->position);
-            t->has_hold = false;
-            k_work_cancel_delayable(&t->tapping_term_timer);
-        } else {
-            LOG_DBG("hrkp allow: partner pos=%d keeps tracker pos=%d as HT",
-                    partner_position, t->position);
-        }
+bool chordis_on_char_pressed_passthrough_ht(struct zmk_behavior_binding_event event,
+                                            const struct chordis_hold_config *hold) {
+    if (hold == NULL) {
+        return false;
     }
+    ENGINE_LOCK();
+    chordis_engine_init_locked();
+    if (chordis_binding_release_pending()) {
+        ENGINE_UNLOCK();
+        return false;
+    }
+    process_expired_deadlines_before_event(event.timestamp);
+    if (chordis_binding_release_pending() || undecided_ht != NULL) {
+        engine_unlock_and_dispatch();
+        return false;
+    }
+    struct key_tracker *existing = tracker_find_by_position(event.position);
+    if (existing != NULL) {
+        engine_unlock_and_dispatch();
+        return false;
+    }
+    struct key_tracker *t = tracker_alloc();
+    if (t == NULL) {
+        engine_unlock_and_dispatch();
+        return false;
+    }
+    memset(t->kana, 0, sizeof(t->kana));
+    t->pressed_ts = event.timestamp;
+    t->position = event.position;
+    t->press_event = event;
+    t->passthrough_tap = true;
+    t->combo_eligible = false;
+    if (!tracker_apply_hold(t, hold)) {
+        tracker_free(t);
+        engine_unlock_and_dispatch();
+        return false;
+    }
+    if (!char_mark_pressed(event.position, event.timestamp, true)) {
+        tracker_free(t);
+        engine_unlock_and_dispatch();
+        return false;
+    }
+    engine_unlock_and_dispatch();
+    return true;
 }
 
 /** Allocate + populate a tracker for the current incoming key.
@@ -2573,6 +3291,8 @@ static void handle_char_with_held_thumb_side(
     const uint32_t kana[CHORDIS_KANA_SLOTS],
     struct zmk_behavior_binding_event event,
     enum chordis_thumb_side side) {
+    /* Character pressed during prefix thumb hold is always a tap (never HT). */
+    record_last_tapped_pos_locked(event.position, event.timestamp);
     if (combo_count > 0 && is_shifted_combo_candidate(kana, side)) {
         LOG_DBG("THUMB_HELD: buffering combo candidate");
         /* A character pressed during prefix thumb hold is committed to its
@@ -2636,21 +3356,18 @@ static void chordis_on_char_pressed_locked(const uint32_t kana[CHORDIS_KANA_SLOT
         output_kana(kana[0], event.timestamp);
         return;
     }
-    /* Snapshot before hrkp: this flag only models whether an older plain was
-     * already active when the new HT arrived. hrkp may strip has_hold from
-     * existing trackers, but it does not allocate the new key's tracker, so
-     * the new key's own prior-plain relationship is fixed at press time. */
     bool blocked_by_prior_plain =
         (hold != NULL) ? tracker_has_prior_plain_before(&event) : false;
 
+    if (hold == NULL) {
+        /* Plain (non-HT) characters always resolve as tap: record press
+         * timestamp immediately so subsequent HT require-prior-idle-ms sees it
+         * even while buffered. */
+        record_last_tapped_pos_locked(event.position, event.timestamp);
+    }
+
     LOG_DBG("char_pressed pos=%d state=%d kana=[0x%04x,0x%04x,0x%04x,0x%04x,0x%04x] hold=%d",
             event.position, sm.state, kana[0], kana[1], kana[2], kana[3], kana[4], hold ? 1 : 0);
-
-    /* Slice G: hrkp gating runs before state dispatch so any has_hold strip
-     * lands before tracker_first_plain() / has_hold checks below. The new
-     * key's own tracker is not yet allocated, so self-skip in the helper is
-     * a defensive no-op. */
-    hrkp_evaluate_partner(event.position);
 
     switch (sm.state) {
 
@@ -3007,24 +3724,28 @@ static void chordis_on_char_released_locked(struct zmk_behavior_binding_event ev
     }
     LOG_DBG("char_released pos=%d state=%d", event.position, sm.state);
 
-    /* Track most recent release for require-prior-idle-ms gating on the
-     * NEXT press. */
-    record_last_key_release_ts_locked(event.timestamp);
-
-    bool ht_configured = char_mark_released(event.position);
+    (void)char_mark_released(event.position);
     reschedule_unblocked_prior_plain_holds();
 
-    /* Slice F: record release timestamp for HT-configured positions so the
-     * next press can apply quick_tap_ms suppression. Physical press identity
-     * survives logical tracker resolution (for example combo+thumb). */
-    if (ht_configured) {
-        quick_tap_record(event.position, event.timestamp);
-    }
-
-    /* Hold-tap: if this position has a HOLD-resolved tracker, release the
-     * hold action and free the tracker. Bypass normal state-machine flow. */
+    /* Hold-tap: if this position has a HOLD-resolved or passthrough-tap
+     * tracker, release its active binding and free the tracker. */
     {
         struct key_tracker *th = tracker_find_by_position(event.position);
+        if (th && th->pt_tap_active && th->resolution != TRK_HOLD) {
+            uint32_t saved_pos = th->position;
+            int64_t saved_ts = th->pressed_ts;
+            struct zmk_behavior_binding binding = th->pt_tap_binding;
+            struct zmk_behavior_binding_event rel_ev = event;
+            rel_ev.layer = (zmk_keymap_layer_id_t)th->pt_tap_layer;
+            th->pt_tap_active = false;
+            tracker_free(th);
+            drain_actions_while_locked();
+            LOG_DBG("releasing passthrough-tap at pos=%d (ts=%lld)", saved_pos, (long long)saved_ts);
+            ENGINE_UNLOCK();
+            (void)chordis_binding_release_or_defer(&binding, rel_ev);
+            ENGINE_LOCK();
+            return;
+        }
         if (th && th->resolution == TRK_HOLD) {
             uint32_t saved_pos = th->position;
             int64_t saved_ts = th->pressed_ts;
@@ -3124,12 +3845,11 @@ static void chordis_on_char_released_locked(struct zmk_behavior_binding_event ev
             (other != NULL && other->has_hold &&
              other->resolution == TRK_UNDECIDED);
 
-        /* Earlier plain + later HT is a rolling tap/hold ambiguity:
-         *   - later HT releases before its hold deadline: resolve the combo;
-         *   - later HT remains held: commit the earlier plain as kana, then
-         *     press the hold binding.
-         * Keep the explicit combo pair intact while waiting so a tap can
-         * still win even though the earlier key was released first. */
+        /* Earlier plain + later HT is a rolling tap/hold ambiguity (spec §5.9.4):
+         *   - crossing rollover: commit earlier plain standalone, keep HT
+         *   - simultaneous: wait grace period (under balanced without clamping
+         *     to tapping-term-ms; under tap-preferred max(tt, release+grace)):
+         *     if HT releases in grace -> combo; else commit plain kana then HOLD. */
         if (released_t != NULL && !released_t->has_hold &&
             pair_has_undecided_ht && tracker_precedes(released_t, other)) {
             if (is_combo_crossing_rollover(released_t->pressed_ts,
@@ -3145,69 +3865,35 @@ static void chordis_on_char_released_locked(struct zmk_behavior_binding_event ev
                 return;
             }
             int other_index = (int)(other - sm.chars);
-            int64_t tapping_deadline =
-                other->pressed_ts + (int64_t)other->tapping_term_ms;
-            int64_t grace_deadline =
-                event.timestamp +
-                (int64_t)other->hold_after_partner_release_ms;
-            int64_t deadline = tapping_deadline > grace_deadline
-                                   ? tapping_deadline
-                                   : grace_deadline;
+            int64_t deadline;
+            if (other->ht_flavor == CHORDIS_HT_FLAVOR_BALANCED) {
+                uint32_t grace_ms = other->hold_after_partner_release_ms <= 1
+                                        ? 0
+                                        : other->hold_after_partner_release_ms;
+                deadline = event.timestamp + (int64_t)grace_ms;
+            } else {
+                int64_t tapping_deadline =
+                    other->pressed_ts + (int64_t)other->tapping_term_ms;
+                int64_t grace_deadline =
+                    event.timestamp +
+                    (int64_t)other->hold_after_partner_release_ms;
+                deadline = tapping_deadline > grace_deadline
+                               ? tapping_deadline
+                               : grace_deadline;
+            }
             released_t->awaiting_hold_commit = true;
             released_t->released_ts = event.timestamp;
             released_t->hold_commit_ht_mask = 1u << other_index;
             released_t->hold_commit_delay_ms =
-                (uint32_t)(deadline - event.timestamp);
+                deadline > event.timestamp ? (uint32_t)(deadline - event.timestamp) : 0;
             released_t->hold_commit_deadline = deadline;
-            k_work_reschedule(
-                &released_t->hold_commit_timer,
-                K_MSEC(delay_until_deadline(deadline)));
-            return;
-        }
-
-        /* Only enter multi-HT hold-commit when the fixed combo pair itself
-         * involves an undecided HT (Slice D-1 / D-2). A plain+plain combo
-         * pair keeps its fixed identity and is not hijacked by an unrelated
-         * sidecar HT (spec 5.8.1). */
-        uint32_t ht_mask =
-            (pair_has_undecided_ht && released_t != NULL && !released_t->has_hold)
-                ? ht_mask_for_partner(released_t, released_t)
-                : 0;
-
-        if (ht_mask != 0 && !released_t->has_hold) {
-            released_t->awaiting_hold_commit = true;
-            released_t->released_ts     = event.timestamp;
-            released_t->hold_commit_ht_mask = ht_mask;
-            uint32_t commit_delay_ms =
-                max_hold_commit_delay_for_pending_hts(released_t, ht_mask);
-            LOG_DBG("plain release while HT undecided pos=%d → schedule hold-commit %dms",
-                    released_t->position, commit_delay_ms);
-            released_t->hold_commit_delay_ms = commit_delay_ms;
-            released_t->hold_commit_deadline = event.timestamp + commit_delay_ms;
-            k_work_reschedule(
-                &released_t->hold_commit_timer,
-                K_MSEC(delay_until_deadline(released_t->hold_commit_deadline)));
-            return;
-        }
-
-        if (!released_t->has_hold && pair_has_undecided_ht &&
-            find_ht_undecided(released_t) != NULL) {
-            LOG_DBG("combo pending: plain pos=%d was already down before HT arrived; "
-                    "emit unshifted kana on release",
-                    released_t->position);
-            output_kana(released_t->kana[0], released_t->pressed_ts);
-            tracker_free(released_t);
-            combo_pending_clear();
-            if (tracker_count_active_chars() == 0) {
-                cancel_timeout();
-                if (thumb_any_held()) {
-                    sm.state = CHORDIS_THUMB_HELD;
-                    start_watchdog();
-                } else {
-                    sm.state = CHORDIS_IDLE;
-                }
+            if (deadline <= event.timestamp) {
+                hold_commit_handler_locked(
+                    (struct k_work *)&released_t->hold_commit_timer);
             } else {
-                sm.state = CHORDIS_CHAR_WAIT;
+                k_work_reschedule(
+                    &released_t->hold_commit_timer,
+                    K_MSEC(delay_until_deadline(deadline)));
             }
             return;
         }
@@ -3261,81 +3947,32 @@ static void chordis_on_char_released_locked(struct zmk_behavior_binding_event ev
 
 combo_release_done:
 
-    /* Option A deferred resolution: a non-HT tracker released while an
-     * HT-UNDECIDED tracker exists and no combo is pending. The user's intent
-     * is ambiguous until the HT resolves:
-     *   - HT released before tapping_term → both taps → both kana
-     *   - HT held past tapping_term → HOLD → plain emits via base layer
-     * Mark the plain as awaiting_hold_commit (no separate timer — tapping_term
-     * IS the deadline). Resolution happens in:
-     *   (a) tapping_term_handler → flush_plain_trackers_via_base_layer
-     *   (b) HT tap-release below → flush deferred plains as kana */
-    if (sm.state == CHORDIS_CHAR_WAIT && !sm.combo_pending) {
-        struct key_tracker *rel = tracker_find_by_position(event.position);
-        if (rel && !rel->has_hold && find_ht_undecided(rel) != NULL) {
-            LOG_DBG("defer plain pos=%d until HT resolves", rel->position);
-            rel->awaiting_hold_commit = true;
-            rel->released_ts     = event.timestamp;
-            return;
-        }
-    }
-
-    /* CHAR_WAIT (single char, no combo_pending): release-driven output
-     * for combo candidates and hold-tap keys. Non-combo characters use
-     * the normal timeout so that a thumb arriving after release can still
-     * shift. For hold-tap keys we must output on release because the
-     * char_timeout is extended indefinitely while hold is pending. */
+    /* CHAR_WAIT (single char, no combo_pending):
+     * - If tracker still has_hold (e.g. direct engine call without position
+     *   listener), resolve as TAP now.
+     * - Combo candidates emit standalone immediately on release (spec §5.2.2).
+     * - Non-combo characters (including resolved HTs, spec §5.2.3) emit
+     *   immediately if their timeout_ms window already elapsed while held;
+     *   otherwise they stay in CHAR_WAIT for the remaining timeout_ms window
+     *   so a Postfix thumb shift can still pair with them. */
     if (sm.state == CHORDIS_CHAR_WAIT) {
         struct key_tracker *t = tracker_find_by_position(event.position);
-        if (t && (t->has_hold ||
-                  (combo_count > 0 && is_unshifted_combo_candidate(t->kana)))) {
-            bool was_ht = t->ht_configured;
-            output_kana(t->kana[0], t->pressed_ts);
-            tracker_free(t);
-
-            /* Option A recovery: the HT was released before tapping_term
-             * (it emitted its tap kana above). Emit any Option A deferred
-             * plain trackers (hold_commit_ht_mask == 0) that no longer have
-             * any eligible undecided HT waiting on them, in logical press
-             * order (spec 2.11 / 3.4). Never touch combo_pending hold-commit
-             * trackers belonging to another pair. */
-            if (was_ht) {
-                for (;;) {
-                    struct key_tracker *oldest = NULL;
-                    for (int i = 0; i < CHORDIS_MAX_TRACKERS; i++) {
-                        struct key_tracker *p = &sm.chars[i];
-                        if (!p->in_use || !p->awaiting_hold_commit ||
-                            p->hold_commit_ht_mask != 0) {
-                            continue;
-                        }
-                        if (ht_mask_for_partner(p, NULL) != 0) {
-                            continue;
-                        }
-                        if (oldest == NULL || tracker_precedes(p, oldest)) {
-                            oldest = p;
-                        }
-                    }
-                    if (oldest == NULL) {
-                        break;
-                    }
-                    oldest->awaiting_hold_commit = false;
-                    LOG_DBG("deferred plain pos=%d → kana (HT tapped)", oldest->position);
-                    output_kana(oldest->kana[0], oldest->pressed_ts);
-                    tracker_free(oldest);
-                }
+        if (tracker_is_kana_active(t)) {
+            if (t->has_hold) {
+                tracker_resolve_as_tap(t);
             }
-
-            /* D-2: only leave CHAR_WAIT if no active char trackers remain
-             * (ignore TRK_HOLD trackers, which are modifier state). */
-            if (tracker_count_active_chars() == 0) {
-                cancel_timeout();
-                if (thumb_any_held()) {
-                    sm.state = CHORDIS_THUMB_HELD;
-                    start_watchdog();
-                } else {
-                    sm.state = CHORDIS_IDLE;
-                }
+            bool is_combo_cand =
+                combo_count > 0 && is_unshifted_combo_candidate(t->kana);
+            bool postfix_expired =
+                t->char_timeout_expired ||
+                (event.timestamp - t->pressed_ts) >= (int64_t)timing.timeout_ms;
+            if (is_combo_cand || postfix_expired) {
+                output_kana(t->kana[0], t->pressed_ts);
+                tracker_free(t);
+                transition_after_char_resolution_locked();
+                return;
             }
+            start_char_timeout();
             return;
         }
     }
@@ -3633,9 +4270,6 @@ static void chordis_on_thumb_released_locked(enum chordis_thumb_side side,
     LOG_DBG("thumb_released side=%d state=%d thumb_used=%d",
             side, sm.state, sm.thumb_used);
 
-    /* Track most recent release for require-prior-idle-ms gating. */
-    record_last_key_release_ts_locked(event.timestamp);
-
     /* Always drop this thumb from physical tracking, regardless of whether
      * it is the currently-active one. Without this, a non-active thumb
      * release would leak stale "held" state into promotion and any-held
@@ -3811,6 +4445,20 @@ static int chordis_engine_flush_locked(int64_t timestamp) {
         return -EAGAIN;
     }
 
+    /* Resolve any undecided HT to TAP and drain captured events safely before
+     * flushing (spec §14.4), so no captured keydown is lost or left stuck. */
+    while (undecided_ht != NULL) {
+        resolve_undecided_ht_as_tap_locked(undecided_ht, false, timestamp);
+        drain_actions_while_locked();
+#if CHORDIS_HAS_POSITION_LISTENER
+        if (ht_captured_events[0].active) {
+            ENGINE_UNLOCK();
+            ht_replay_captured_unlocked();
+            ENGINE_LOCK();
+        }
+#endif
+    }
+
     /* Release any TRK_HOLD-resolved hold bindings BEFORE the normal flush
      * branch runs, and free those trackers so the CHAR_WAIT kana-flush path
      * below does not spuriously output their kana as unshifted.
@@ -3943,6 +4591,8 @@ static int chordis_engine_cancel_locked(void) {
 
     cancel_timeout();
     cancel_watchdog();
+    undecided_ht = NULL;
+    ht_clear_captured_locked();
     tracker_clear_all();
     combo_pending_clear();
     buffered_interaction_clear();
@@ -3973,8 +4623,7 @@ static void start_char_timeout(void) {
     if (!sm.combo_pending) {
         for (int i = 0; i < CHORDIS_MAX_TRACKERS; i++) {
             struct key_tracker *t = &sm.chars[i];
-            if (!t->in_use || t->resolution == TRK_HOLD ||
-                t->awaiting_hold_commit) {
+            if (!tracker_is_kana_active(t) || t->awaiting_hold_commit) {
                 continue;
             }
 
@@ -4103,8 +4752,7 @@ static void timeout_handler_locked(struct k_work *work) {
                 struct key_tracker *due = NULL;
                 for (int i = 0; i < CHORDIS_MAX_TRACKERS; i++) {
                     struct key_tracker *t = &sm.chars[i];
-                    if (!t->in_use || t->resolution == TRK_HOLD ||
-                        t->awaiting_hold_commit) {
+                    if (!tracker_is_kana_active(t) || t->awaiting_hold_commit) {
                         continue;
                     }
                     int64_t deadline =
@@ -4317,10 +4965,19 @@ static void tapping_term_handler_locked(struct k_work *work) {
     if (!char_position_held(t->position)) {
         LOG_WRN("tapping_term fired for released pos=%d; resolving as tap",
                 t->position);
-        tracker_resolve_as_tap(t);
-        output_kana(t->kana[0], t->pressed_ts);
-        tracker_free(t);
-        transition_after_char_resolution_locked();
+        bool is_pt_tap = t->passthrough_tap;
+        resolve_undecided_ht_as_tap_locked(t, false, k_uptime_get());
+        if (!is_pt_tap && t->in_use) {
+            output_kana(t->kana[0], t->pressed_ts);
+            tracker_free(t);
+            transition_after_char_resolution_locked();
+        }
+        drain_actions_while_locked();
+#if CHORDIS_HAS_POSITION_LISTENER
+        ENGINE_UNLOCK();
+        ht_replay_captured_unlocked();
+        ENGINE_LOCK();
+#endif
         return;
     }
     int64_t now = k_uptime_get();
@@ -4334,6 +4991,11 @@ static void tapping_term_handler_locked(struct k_work *work) {
         tracker_has_active_prior_plain_before(t)) {
         LOG_DBG("tapping_term fired: pos=%d blocked by prior plain → stay UNDECIDED",
                 t->position);
+        return;
+    }
+    if (t->waiting_combo_grace && tt_ts < t->combo_grace_deadline) {
+        LOG_DBG("tapping_term fired: pos=%d deferred by combo grace until %lld",
+                t->position, (long long)t->combo_grace_deadline);
         return;
     }
     int64_t latest_partner_grace_deadline = -1;
@@ -4356,70 +5018,48 @@ static void tapping_term_handler_locked(struct k_work *work) {
         return;
     }
 
-    uint32_t saved_pos = t->position;
-    int64_t saved_ts = t->pressed_ts;
-    struct zmk_behavior_binding binding = t->hold_binding;
-    struct zmk_behavior_binding_event ev = tracker_event_at(t, tt_ts);
-
-    flush_trackers_before_as_kana(t);
-    /* Emit all prior kana outside the lock before activating the hold binding
-     * so the modifier never smears onto earlier romaji. */
-    drain_actions_while_locked();
-
-    if (!t->in_use || t->position != saved_pos || t->pressed_ts != saved_ts ||
-        !t->has_hold || t->resolution != TRK_UNDECIDED ||
-        !char_position_held(t->position)) {
+    enum ht_decision_status decision =
+        decide_ht_locked(t, HT_TIMER_EVENT, tt_ts);
+    if (decision == HT_STATUS_TAP) {
+        resolve_undecided_ht_as_tap_locked(t, false, tt_ts);
+        drain_actions_while_locked();
+#if CHORDIS_HAS_POSITION_LISTENER
+        ENGINE_UNLOCK();
+        ht_replay_captured_unlocked();
+        ENGINE_LOCK();
+#endif
         return;
     }
-
-    ENGINE_UNLOCK();
-    int ret = zmk_behavior_invoke_binding(&binding, ev, true);
-    ENGINE_LOCK();
-
-    if (!t->in_use || t->position != saved_pos || t->pressed_ts != saved_ts ||
-        !t->has_hold || t->resolution != TRK_UNDECIDED) {
-        if (ret >= 0) {
+    if (decision == HT_STATUS_HOLD_TIMER || decision == HT_STATUS_HOLD_INTERRUPT) {
+        bool need_replay =
+            resolve_undecided_ht_as_hold_locked(t, tt_ts, HT_HOLD_TIMER);
+        drain_actions_while_locked();
+#if CHORDIS_HAS_POSITION_LISTENER
+        if (need_replay) {
             ENGINE_UNLOCK();
-            (void)chordis_binding_release_or_defer(&binding, ev);
+            ht_replay_captured_unlocked();
             ENGINE_LOCK();
         }
-        return;
+#else
+        (void)need_replay;
+#endif
     }
-    if (ret < 0) {
-        LOG_ERR("hold press failed: pos=%d err=%d; suppressing hold key",
-                t->position, ret);
-        tracker_free(t);
-        flush_plain_trackers_as_kana();
-        transition_after_char_resolution_locked();
-        return;
-    }
-    LOG_DBG("tapping_term fired: pos=%d → TRK_HOLD", t->position);
-    if (combo_pending_contains(t)) {
-        combo_pending_clear();
-    }
-    t->resolution = TRK_HOLD;
-
-    /* Any plain trackers buffered alongside the HT must now be delivered as
-     * modifier+keystroke via the base layer, not later as kana romaji. The
-     * user's pressed-while-HT-pending key is unambiguously a partner for the
-     * modifier (e.g. C-x while holding cdis_ng_i for RCTRL). */
-    flush_plain_trackers_via_base_layer(ev.timestamp);
-
-    /* If no char trackers remain after promotion, drop back to IDLE or
-     * THUMB_HELD — the state machine no longer has any pending kana to
-     * resolve, and the HOLD tracker itself is invisible to combo iterators. */
-    transition_after_char_resolution_locked();
 }
 
-/* Slice D-1/D-2: hold_commit_timer fired for an awaiting_hold_commit plain tracker.
- *
- * The plain combo partner B was released hold_after_partner_release_ms ago and at least
- * one HT-UNDECIDED tracker has not been released since. Resolve ALL HT
- * trackers still in TRK_UNDECIDED to HOLD (multi-mod, e.g. Cmd+Shift+B),
- * then emit press+release for the plain key's base-layer binding so that
- * B is delivered as a normal keystroke under the held modifiers.
- */
+/* hold_commit_timer callback:
+ *   1. On an undecided HT tracker with waiting_combo_grace: resolves combo/thumb
+ *      conflict grace (spec §5.9.6).
+ *   2. On an awaiting_hold_commit prior-plain tracker: commits the prior plain
+ *      as kana before promoting the following HT to HOLD (spec §5.9.4). */
 static void hold_commit_handler_locked(struct k_work *work) {
+    for (int i = 0; i < CHORDIS_MAX_TRACKERS; i++) {
+        if (sm.chars[i].in_use && sm.chars[i].waiting_combo_grace &&
+            (struct k_work *)&sm.chars[i].hold_commit_timer == work) {
+            ht_combo_grace_handler_locked(&sm.chars[i]);
+            return;
+        }
+    }
+
     struct key_tracker *plain = NULL;
     for (int i = 0; i < CHORDIS_MAX_TRACKERS; i++) {
         if (sm.chars[i].in_use && sm.chars[i].awaiting_hold_commit &&
@@ -4447,107 +5087,42 @@ static void hold_commit_handler_locked(struct k_work *work) {
     int64_t plain_pressed_ts = plain->pressed_ts;
     uint32_t plain_kana0 = plain->kana[0];
     uint32_t ht_mask = plain->hold_commit_ht_mask;
-    struct zmk_behavior_binding_event plain_press_event = plain->press_event;
     int64_t hold_ts = plain->released_ts + plain->hold_commit_delay_ms;
-    int resolved = 0;
-    bool prior_roll = false;
 
+    /* Prior plain belongs to the roll before the HT key: commit it as kana
+     * before pressing the hold binding so no modifier smears onto it. */
+    output_kana(plain_kana0, plain_pressed_ts);
+    tracker_free(plain);
+    combo_pending_clear();
+
+    bool any_replayed = false;
     for (int i = 0; i < CHORDIS_MAX_TRACKERS; i++) {
         struct key_tracker *t = &sm.chars[i];
-        if ((ht_mask & (1u << i)) &&
-            t->in_use && t->has_hold &&
-            t->resolution == TRK_UNDECIDED &&
-            tracker_precedes(plain, t)) {
-            prior_roll = true;
-            break;
-        }
-    }
-
-    if (prior_roll) {
-        /* The plain key belongs to the roll before the hold-tap key. Commit
-         * it before the hold press so a modifier binding cannot smear it. */
-        output_kana(plain_kana0, plain_pressed_ts);
-    }
-
-    for (int i = 0; i < CHORDIS_MAX_TRACKERS; i++) {
-        struct key_tracker *t = &sm.chars[i];
-        bool earlier_plain_roll =
-            prior_roll && t->in_use && t->has_hold &&
-            t->resolution == TRK_UNDECIDED &&
-            plain->in_use && tracker_precedes(plain, t);
         if (!(ht_mask & (1u << i)) ||
             !t->in_use || !t->has_hold || t->resolution != TRK_UNDECIDED ||
-            !char_position_held(t->position) ||
-            (!ht_accepts_partner(t, plain) && !earlier_plain_roll)) {
-            continue;
-        }
-        k_work_cancel_delayable(&t->tapping_term_timer);
-        flush_trackers_before_as_kana_excluding(t, plain);
-        drain_actions_while_locked();
-
-        if (!t->in_use || !t->has_hold || t->resolution != TRK_UNDECIDED ||
             !char_position_held(t->position)) {
             continue;
         }
+        enum ht_hold_source src = (t->ht_flavor == CHORDIS_HT_FLAVOR_BALANCED)
+                                      ? HT_HOLD_INTERRUPT
+                                      : HT_HOLD_TIMER;
+        bool need_replay = resolve_undecided_ht_as_hold_locked(t, hold_ts, src);
+        drain_actions_while_locked();
+        if (need_replay) {
+            any_replayed = true;
+        }
+    }
 
-        uint32_t saved_pos = t->position;
-        int64_t saved_ts = t->pressed_ts;
-        struct zmk_behavior_binding binding = t->hold_binding;
-        struct zmk_behavior_binding_event ev = tracker_event_at(t, hold_ts);
-
+#if CHORDIS_HAS_POSITION_LISTENER
+    if (any_replayed) {
         ENGINE_UNLOCK();
-        int ret = zmk_behavior_invoke_binding(&binding, ev, true);
+        ht_replay_captured_unlocked();
         ENGINE_LOCK();
-
-        if (!t->in_use || t->position != saved_pos || t->pressed_ts != saved_ts ||
-            !t->has_hold || t->resolution != TRK_UNDECIDED) {
-            if (ret >= 0) {
-                ENGINE_UNLOCK();
-                (void)chordis_binding_release_or_defer(&binding, ev);
-                ENGINE_LOCK();
-            }
-            continue;
-        }
-        if (ret < 0) {
-            LOG_ERR("hold-commit pos=%d: HT pos=%d press failed err=%d; suppressing HT",
-                    plain_pos, t->position, ret);
-            tracker_free(t);
-            continue;
-        }
-        LOG_DBG("hold-commit pos=%d: HT pos=%d → HOLD", plain_pos, t->position);
-        if (combo_pending_contains(t)) {
-            combo_pending_clear();
-        }
-        t->resolution = TRK_HOLD;
-        resolved++;
     }
-
-    if (resolved == 0 && !prior_roll) {
-        LOG_DBG("hold-commit pos=%d: no eligible HT — emit kana", plain_pos);
-        output_kana(plain_kana0, plain_pressed_ts);
-    } else if (resolved > 0 && !prior_roll) {
-        /* D-1.5: emit the plain key's base-layer binding press+release so the
-         * unmodified character is delivered while the resolved HT modifiers
-         * are still active. */
-        const struct zmk_behavior_binding *base = zmk_keymap_get_layer_binding_at_idx(
-            zmk_keymap_layer_default(), plain_pos);
-        if (base != NULL && base->behavior_dev != NULL) {
-            struct zmk_behavior_binding base_copy = *base;
-            struct zmk_behavior_binding_event ev = plain_press_event;
-            ev.timestamp = hold_ts;
-            ev.layer = zmk_keymap_layer_default();
-            enqueue_binding_tap_locked(&base_copy, ev);
-        } else {
-            LOG_DBG("hold-commit pos=%d: no base-layer binding for plain", plain_pos);
-        }
-    }
-
-    /* Drop the plain tracker */
-    if (plain->in_use && plain->position == plain_pos &&
-        plain->pressed_ts == plain_pressed_ts) {
-        tracker_free(plain);
-    }
-    combo_pending_clear();
+#else
+    (void)any_replayed;
+#endif
+    (void)plain_pos;
     transition_after_char_resolution_locked();
 }
 
@@ -4812,6 +5387,9 @@ static void output_thumb_tap(int64_t timestamp) {
             sm.thumb_tap_binding.behavior_dev,
             sm.thumb_tap_binding.param1);
 
+    if (sm.thumb_position != CHORDIS_NO_POSITION) {
+        record_last_tapped_pos_locked(sm.thumb_position, sm.thumb_timestamp);
+    }
     struct zmk_behavior_binding_event ev = sm.thumb_press_event;
     ev.timestamp = timestamp;
     enqueue_binding_tap_locked(&sm.thumb_tap_binding, ev);
@@ -5063,9 +5641,13 @@ void chordis_engine_set_default_combo_match_mode_for_test(
 
 void chordis_engine_reset_test_state(void) {
     ENGINE_LOCK();
-    last_key_release_ts = -1;
-    memset(quick_tap_valid, 0, sizeof(quick_tap_valid));
-    memset(quick_tap_release_ts, 0, sizeof(quick_tap_release_ts));
+    last_tapped.position = INT32_MIN;
+    last_tapped.timestamp = 0;
+    last_tapped.valid = false;
+    undecided_ht = NULL;
+    ht_clear_captured_locked();
+    timing.default_ht_flavor = CHORDIS_HT_FLAVOR_BALANCED;
+    timing.default_hold_trigger_on_release = false;
     timing.combo_timeout_ms = 300;
     timing.combo_max_gap_ms = 0;
     timing.combo_sequential_ratio_threshold = 1;
@@ -5080,10 +5662,20 @@ void chordis_engine_reset_test_state(void) {
 
 #if !defined(CHORDIS_HOST_TEST) || defined(CHORDIS_ADAPTER_HOST_TEST)
 
+static bool chordis_is_modifier_keycode(uint16_t usage_page, uint32_t keycode) {
+    return usage_page == HID_USAGE_KEY &&
+           keycode >= HID_USAGE_KEY_KEYBOARD_LEFTCONTROL &&
+           keycode <= HID_USAGE_KEY_KEYBOARD_RIGHT_GUI;
+}
+
 static int chordis_keycode_listener_locked(const zmk_event_t *eh) {
     const struct zmk_keycode_state_changed *ev = as_zmk_keycode_state_changed(eh);
     if (ev == NULL) {
         return ZMK_EV_EVENT_BUBBLE;
+    }
+
+    if (ev->state && !chordis_is_modifier_keycode(ev->usage_page, ev->keycode)) {
+        record_last_tapped_keycode_locked(ev->timestamp);
     }
 
     /* Run dismissal after the current keycode event has finished bubbling.

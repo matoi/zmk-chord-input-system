@@ -158,11 +158,13 @@ CHORD_INPUT_BEHAVIOR_HT(si_lshft, KANA_SI, KANA_A, KANA_ZI, &kp, LSHFT)
 | --- | ---: | --- |
 | `hold-behavior` | なし | hold 時に invoke する behavior |
 | `hold-param` | なし | hold behavior へ渡す parameter |
+| `flavor` | `"inherit"` | `"inherit"` / `"balanced"` / `"tap-preferred"`。`"inherit"` は global の `default-hold-tap-flavor`（既定 `"balanced"`）を継承 |
 | `tapping-term-ms` | `0` | per-key 値。`0` は global 値を継承 |
-| `quick-tap-ms` | `0` | per-key 値。`0` は global 値を継承 |
-| `require-prior-idle-ms` | `0` | per-key 値。`0` は global 値を継承 |
-| `hold-after-partner-release-ms` | `0` | per-key 値。`0` は global 値を継承 |
-| `hold-required-key-positions` | 空 | hold partner として許可する position |
+| `quick-tap-ms` | `0` | per-key 値（press 時刻基準・直前同一 position）。`0` は global 値を継承、`1` で個別無効化 |
+| `require-prior-idle-ms` | `0` | per-key 値（press 時刻基準）。`0` は global 値を継承、`1` で個別無効化 |
+| `hold-after-partner-release-ms` | `0` | コンボ／親指競合相手の解放後猶予（ms）。`0` は global 値を継承、`1` で実質最小化 |
+| `hold-trigger-key-positions` | 空 | ZMK 標準互換の positional hold-tap 許可 position 一覧 |
+| `hold-trigger-on-release` | `false` | positional 判定を他キー解放時まで遅らせる（実効値は `per-key \|\| default-hold-trigger-on-release`） |
 
 各値の判定への作用、継承規則、境界条件は
 [Chordis 入力仕様](chordis-spec.md)を参照すること。
@@ -171,7 +173,14 @@ CHORD_INPUT_BEHAVIOR_HT(si_lshft, KANA_SI, KANA_A, KANA_ZI, &kp, LSHFT)
 
 ### 明示的 Behavior
 
-modifier や layer behavior は `ZMK_NC_PASSTHROUGH` で包む。
+Chord Input layer 上で直接または `&trans` 経由で配置した非 Chordis キー（`&kp ENTER`、
+`&lt`、`&mt`、`&mo` 等）は、保留中のかながある状態で押下されたときにイベントリスナーが
+自動で flush する。そのため、default layer と同じ位置の外部キーを使うだけなら
+`&trans` のままでよい。
+
+Chord Input layer 側に default layer と異なる modifier / layer behavior を配置し、
+passthrough 時に default layer の同位置 binding へ分岐させたい場合は
+`ZMK_NC_PASSTHROUGH` で包む。
 
 ```dts
 #include <zmk-chordis/helpers.h>
@@ -179,8 +188,7 @@ modifier や layer behavior は `ZMK_NC_PASSTHROUGH` で包む。
 ZMK_NC_PASSTHROUGH(cdis_lctrl, bindings = <&kp LCTRL>;)
 ```
 
-keymap では `&cdis_lctrl` を配置する。chord-input layer に裸の `&kp LCTRL` を
-直接置く構成は対応範囲外である。
+keymap では `&cdis_lctrl` を配置する。
 生成 node の `bindings` が、passthrough していないときに invoke する内側の
 binding である。
 
@@ -240,6 +248,8 @@ Chord Input layer から `&caps_word` や `&shift_word` を起動・トグルす
     sequential-min-overlap-ms = <20>;
     thumb-watchdog-ms = <5000>;
 
+    default-hold-tap-flavor = "balanced";
+    default-hold-trigger-on-release;
     default-tapping-term-ms = <180>;
     default-quick-tap-ms = <120>;
     default-require-prior-idle-ms = <100>;
@@ -266,6 +276,8 @@ Chord Input layer から `&caps_word` や `&shift_word` を起動・トグルす
 | `sequential-ratio-threshold` | 2 | 1–5 |
 | `sequential-min-overlap-ms` | 20 | 0–500 |
 | `thumb-watchdog-ms` | 5000 | 1000–60000 |
+| `default-hold-tap-flavor` | `"balanced"` | `"balanced"` / `"tap-preferred"` |
+| `default-hold-trigger-on-release` | `false` | boolean |
 | `default-tapping-term-ms` | 200 | 1–60000 |
 | `default-quick-tap-ms` | 0 | 0–60000 |
 | `default-require-prior-idle-ms` | 0 | 0–60000 |
@@ -318,6 +330,7 @@ node は不要。`kana-c` を指定すると、2 キー部分集合では出力�
 | --- | ---: | ---: | --- |
 | `CONFIG_ZMK_CHORDIS_MAX_CHAR_COMBOS` | 128 | 1–512 | 登録できる文字コンボ数 |
 | `CONFIG_ZMK_CHORDIS_MAX_TRACKERS` | 10 | 2–32 | tracker table ごとの要素数 |
+| `CONFIG_ZMK_CHORDIS_HT_MAX_CAPTURED_EVENTS` | 8 | 4–32 | 未確定 hold-tap 中に捕捉するイベント上限 |
 | `CONFIG_ZMK_CHORDIS_HOST_SYNC` | `n` | `y`/`n` | ベンダー HID によるホスト IME 同期を有効化（central のみ） |
 | `CONFIG_ZMK_CHORDIS_HOST_SYNC_USB_DEVICE` | `"HID_1"` | 文字列 | ホスト IME 同期が使用する USB HID デバイス名（`CONFIG_ZMK_USB=y` 時） |
 
