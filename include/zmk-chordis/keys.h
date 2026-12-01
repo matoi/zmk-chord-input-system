@@ -301,3 +301,5 @@
  */
 #define CDIS_RAW_KEYCODE_THRESHOLD 0x10000
 #define CDIS_KEY(k)              (k)
+
+#include <zmk-chordis/endpoints.h>

@@ -102,7 +102,7 @@ static int cdis_source_binding_pressed(struct zmk_behavior_binding *binding,
 
     if (ret >= 0) {
         chordis_set_current_source_id(src->source_id);
-        chordis_notify_local_source_change(src->source_id);
+        chordis_notify_local_src_pressed(src->source_id, event.timestamp);
         if (src->keycode != 0) {
             raise_zmk_keycode_state_changed_from_encoded(
                 src->keycode, true, event.timestamp);

@@ -20,6 +20,10 @@ if ((NOT CONFIG_ZMK_SPLIT) OR CONFIG_ZMK_SPLIT_ROLE_CENTRAL)
     behaviors/behavior_cdis_source.c
   )
   target_sources_ifdef(
+    CONFIG_ZMK_BEHAVIOR_CHORDIS_LAYER app PRIVATE
+    behaviors/behavior_cdis_layer.c
+  )
+  target_sources_ifdef(
     CONFIG_ZMK_BEHAVIOR_CHORDIS_PASSTHROUGH app PRIVATE
     behaviors/behavior_cdis_passthrough.c
   )

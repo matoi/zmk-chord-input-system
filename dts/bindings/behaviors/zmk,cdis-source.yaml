@@ -10,7 +10,7 @@ properties:
     type: int
     required: true
     description: |
-      Numeric input source ID shared with &cdis_src and Host Input Source Sync v2
+      Numeric input source ID shared with &cdis_src and Host Input Source Sync v3
       (valid range: 0..254; 255 / 0xFF is reserved for unmapped OS sources).
       Conventionally 0 is the default/ASCII source.
   layer:

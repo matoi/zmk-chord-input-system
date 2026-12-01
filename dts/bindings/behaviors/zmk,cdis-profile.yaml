@@ -1,0 +1,20 @@
+# Copyright (c) 2026 The ZMK Contributors
+# SPDX-License-Identifier: MIT
+
+description: Chordis Endpoint Input Source Profile (groups child zmk,chord-input-source nodes for specific USB/BLE endpoints)
+
+compatible: "zmk,chord-input-profile"
+
+properties:
+  endpoints:
+    type: array
+    description: |
+      Endpoint IDs (CDIS_EP_USB, CDIS_EP_BLE(0..15)) that use this profile.
+      Omit to define the default (fallback) profile for endpoints without an
+      explicit profile assignment.
+  suppress-layer-default:
+    type: boolean
+    description: |
+      When set, endpoints matching this profile start (and reset on host
+      disconnect, BYE, or non-layer liveness timeout) with source layer
+      activation suppressed (default/normal layout mode).

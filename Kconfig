@@ -2,7 +2,7 @@ config ZMK_CHORDIS_CORE
     bool
     default y if DT_HAS_ZMK_BEHAVIOR_CHORD_INPUT_ENABLED || \
                  DT_HAS_ZMK_BEHAVIOR_CHORD_INPUT_SOURCE_ENABLED || \
-                 DT_HAS_ZMK_CHORD_INPUT_SOURCE_ENABLED || \
+                 DT_HAS_ZMK_BEHAVIOR_CHORD_INPUT_LAYER_ENABLED || \
                  DT_HAS_ZMK_BEHAVIOR_CHORD_INPUT_PASSTHROUGH_ENABLED || \
                  DT_HAS_ZMK_BEHAVIOR_CHORD_INPUT_PASSTHROUGH_HOLD_ENABLED || \
                  DT_HAS_ZMK_BEHAVIOR_CHORD_INPUT_PASSTHROUGH_WORD_ENABLED
@@ -19,6 +19,12 @@ config ZMK_BEHAVIOR_CHORDIS_SOURCE
     depends on DT_HAS_ZMK_BEHAVIOR_CHORD_INPUT_SOURCE_ENABLED
     select ZMK_CHORDIS_CORE
 
+config ZMK_BEHAVIOR_CHORDIS_LAYER
+    bool
+    default y
+    depends on DT_HAS_ZMK_BEHAVIOR_CHORD_INPUT_LAYER_ENABLED
+    select ZMK_CHORDIS_CORE
+
 config ZMK_BEHAVIOR_CHORDIS_PASSTHROUGH_WORD
     bool
     default y
@@ -32,7 +38,7 @@ config ZMK_CHORDIS_MAX_CHAR_COMBOS
     help
       Maximum number of character-character combo entries
       (e.g. き+や → きゃ for naginata-style yōon input, or 3-key gairaion combos).
-      Each entry takes 20 bytes of RAM.
+      Each enabled DT entry takes 20 bytes in Flash (RODATA).
 
 config ZMK_CHORDIS_MAX_COMBO_BINDINGS
     int "Maximum number of character combos invoking a ZMK behavior binding"
@@ -80,11 +86,11 @@ config ZMK_CHORDIS_HOST_SYNC
     depends on !ZMK_SPLIT || ZMK_SPLIT_ROLE_CENTRAL
     help
       Adds a vendor-defined HID interface (Usage Page 0xFF9C, Usage 0x01,
-      8-byte Input/Output reports, protocol v2) over USB and/or BLE so a host
+      8-byte Input/Output reports, protocol v3) over USB and/or BLE so a host
       helper (chordis-bridge) can synchronize host OS input source IDs and any
-      layers configured via zmk,chord-input-source nodes. Works both with
-      Chordis layouts and standalone normal layouts. Hosts without a helper
-      continue to work normally via &cdis_src.
+      layers configured via zmk,chord-input-source / zmk,chord-input-profile
+      nodes. Works both with Chordis layouts and standalone normal layouts.
+      Hosts without a helper continue to work normally via &cdis_src and &cdis_layer.
 
 if ZMK_CHORDIS_HOST_SYNC
 
@@ -96,5 +102,15 @@ config ZMK_CHORDIS_HOST_SYNC_USB_DEVICE
       HID_0 belongs to ZMK's keyboard. Change this only when another module
       (such as zmk-raw-hid or zmk-gaze-switch) already claims HID_1, and
       raise CONFIG_USB_HID_DEVICE_COUNT accordingly.
+
+config ZMK_CHORDIS_HOST_SYNC_PROBE_TIMEOUT_MS
+    int "On-demand host bridge liveness probe timeout (ms)"
+    default 500
+    range 100 5000
+    help
+      Time to wait for a host SOURCE reply after sending an on-demand EVT
+      (SYNC_REQ) probe on &cdis_src, &cdis_layer, or endpoint switch before
+      treating chordis-bridge as unreachable and falling back to standalone
+      keyboard operation.
 
 endif # ZMK_CHORDIS_HOST_SYNC

@@ -3286,6 +3286,289 @@ static void test_host_sync_multi_source_layer_mapping(void) {
     TEST_END();
 }
 
+/* ── Host Sync v3: profiles, bidirectional EVT, on-demand liveness probe ── */
+
+static int test_sent_evt_count;
+static struct chordis_sync_endpoint test_sent_evt_last_target;
+static uint8_t test_sent_evt_last_report[CHORDIS_HOST_SYNC_REPORT_SIZE];
+
+static void test_evt_recorder(struct chordis_sync_endpoint target,
+                              const uint8_t evt[CHORDIS_HOST_SYNC_REPORT_SIZE]) {
+    test_sent_evt_count++;
+    test_sent_evt_last_target = target;
+    memcpy(test_sent_evt_last_report, evt, CHORDIS_HOST_SYNC_REPORT_SIZE);
+}
+
+static void test_host_sync_v3_rejects_v2_packets(void) {
+    TEST_BEGIN("host-sync v3: rejects v1 and v2 packets with ERR_BAD_HEADER");
+    chordis_host_sync_init();
+    uint8_t req[8] = { 'C', 'S', 0x02, CHORDIS_SYNC_CMD_QUERY, 0, 0, 0, 0 };
+    uint8_t rsp[8];
+
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 10, rsp);
+    CHECK(rsp[0] == 'C' && rsp[1] == 'S' &&
+          rsp[2] == CHORDIS_HOST_SYNC_VERSION &&
+          rsp[3] == CHORDIS_SYNC_RSP_ERR &&
+          rsp[5] == CHORDIS_SYNC_ERR_BAD_HEADER,
+          "v2 QUERY rejected with v3 ERR_BAD_HEADER");
+
+    req[2] = 0x01;
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 20, rsp);
+    CHECK(rsp[3] == CHORDIS_SYNC_RSP_ERR && rsp[5] == CHORDIS_SYNC_ERR_BAD_HEADER,
+          "v1 QUERY rejected with ERR_BAD_HEADER");
+    TEST_END();
+}
+
+static void test_host_sync_v3_per_endpoint_profiles_and_defaults(void) {
+    TEST_BEGIN("host-sync v3: per-endpoint profiles, suppress-layer-default, and BYE reset");
+    struct chordis_input_profile profiles[3];
+    memset(profiles, 0, sizeof(profiles));
+
+    /* Profile 0: USB + BLE#0 (macOS: layer 1, LANG2/LANG1) */
+    profiles[0].endpoint_mask = (1u << CDIS_EP_SLOT_USB) | (1u << CDIS_EP_SLOT_BLE(0));
+    profiles[0].is_default = false;
+    profiles[0].suppress_layer_default = false;
+    profiles[0].source_count = 2;
+    profiles[0].sources[0] = (struct chordis_input_source){ 0, 0, LANG2 };
+    profiles[0].sources[1] = (struct chordis_input_source){ 1, 1, LANG1 };
+
+    /* Profile 1: BLE#1 (Windows: layer 3, keycode LC(E)/LC(J)) */
+    profiles[1].endpoint_mask = (1u << CDIS_EP_SLOT_BLE(1));
+    profiles[1].is_default = false;
+    profiles[1].suppress_layer_default = false;
+    profiles[1].source_count = 2;
+    profiles[1].sources[0] = (struct chordis_input_source){ 0, 0, LC(E) };
+    profiles[1].sources[1] = (struct chordis_input_source){ 1, 3, LC(J) };
+
+    /* Profile 2: Default fallback (suppress-layer-default = true, layer 2) */
+    profiles[2].endpoint_mask = 0;
+    profiles[2].is_default = true;
+    profiles[2].suppress_layer_default = true;
+    profiles[2].source_count = 2;
+    profiles[2].sources[0] = (struct chordis_input_source){ 0, 0, LANG2 };
+    profiles[2].sources[1] = (struct chordis_input_source){ 1, 2, LANG1 };
+
+    chordis_profiles_set(profiles, 3);
+    chordis_host_sync_init();
+    chordis_host_sync_set_initial_endpoint(chordis_sync_ep_usb());
+
+    CHECK(chordis_source_layer_for_id(1) == 1 && chordis_source_keycode_for_id(1) == LANG1,
+          "USB uses macOS profile");
+    CHECK(!chordis_host_sync_is_layer_suppressed(), "USB starts unsuppressed");
+
+    /* Switch to BLE#1 -> Windows profile */
+    chordis_host_sync_set_active_endpoint(chordis_sync_ep_ble(1), 10);
+    CHECK(chordis_source_layer_for_id(1) == 3 && chordis_source_keycode_for_id(1) == LC(J),
+          "BLE#1 uses Windows profile");
+    uint8_t req[8], rsp[8];
+    sync_make_source_req(req, 1, 0);
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_ble(1), 20, rsp);
+    CHECK(chordis_engine_get_active_layer() == 3 && rsp[7] == 3,
+          "BLE#1 SOURCE 1 activates Windows layer 3");
+
+    /* Switch to BLE#2 -> fallback default profile (suppress-layer-default = true) */
+    chordis_host_sync_set_active_endpoint(chordis_sync_ep_ble(2), 30);
+    CHECK(chordis_source_layer_for_id(1) == 2, "BLE#2 uses default fallback profile");
+    CHECK(chordis_host_sync_is_layer_suppressed(), "BLE#2 starts suppressed by DTS default");
+    CHECK(chordis_engine_get_active_layer() == -1, "layer 3 closed on switch");
+
+    /* Bridge on BLE#2 explicitly enables layer (SUPPRESS_LAYER=0) -> activates layer 2 */
+    sync_make_source_req(req, 1, 0);
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_ble(2), 40, rsp);
+    CHECK(!chordis_host_sync_is_layer_suppressed() && chordis_engine_get_active_layer() == 2,
+          "bridge on BLE#2 activates layer 2");
+
+    /* BYE on BLE#2 resets suppress_layer to profile default (true) and closes layer 2 */
+    sync_make_req(req, CHORDIS_SYNC_CMD_BYE, 0);
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_ble(2), 50, rsp);
+    CHECK(!chordis_host_sync_is_helper_known(chordis_sync_ep_ble(2)), "helper_known cleared on BYE");
+    CHECK(chordis_host_sync_is_layer_suppressed(), "BLE#2 reset to DTS suppress default=true");
+    CHECK(chordis_engine_get_active_layer() == -1, "layer 2 closed when reset to suppress=true");
+
+    TEST_END();
+}
+
+static void test_host_sync_v3_probe_local_src_reply_and_timeout(void) {
+    TEST_BEGIN("host-sync v3: &cdis_src EVT(SYNC_REQ) reply cancels probe; 500ms timeout recovers");
+    const struct chordis_input_source sources[] = {
+        { .source_id = 0, .layer = 0, .keycode = LANG2 },
+        { .source_id = 1, .layer = 1, .keycode = LANG1 },
+    };
+    chordis_sources_set(sources, 2);
+    chordis_host_sync_init();
+    chordis_host_sync_set_initial_endpoint(chordis_sync_ep_usb());
+    test_sent_evt_count = 0;
+    chordis_host_sync_register_send_evt_cb(test_evt_recorder);
+
+    uint8_t req[8], rsp[8];
+    /* Bridge connects with SUPPRESS_LAYER=1 (default layout mode) */
+    sync_make_source_req(req, 0, CHORDIS_SYNC_REQ_FLAG_SUPPRESS_LAYER);
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 10, rsp);
+    CHECK(chordis_host_sync_is_helper_known(chordis_sync_ep_usb()), "helper_known=true");
+    CHECK(chordis_host_sync_is_layer_suppressed(), "suppressed=true");
+
+    /* Case A: User presses &cdis_src 1 while bridge is alive -> EVT(SYNC_REQ) sent */
+    chordis_set_current_source_id(1);
+    chordis_notify_local_src_pressed(1, 100);
+    CHECK(test_sent_evt_count == 1, "EVT sent on &cdis_src");
+    CHECK(test_sent_evt_last_report[2] == CHORDIS_HOST_SYNC_VERSION &&
+          test_sent_evt_last_report[3] == CHORDIS_SYNC_RSP_EVT &&
+          (test_sent_evt_last_report[5] & CHORDIS_SYNC_FLAG_SYNC_REQ) != 0 &&
+          (test_sent_evt_last_report[5] & CHORDIS_SYNC_FLAG_LAYER_MODE_CHANGED) == 0,
+          "EVT has SYNC_REQ flag only");
+
+    /* Bridge replies within 500ms with SOURCE(1, SUPPRESS_LAYER=1) -> cancels probe */
+    mock_advance_time(300);
+    sync_make_source_req(req, 1, CHORDIS_SYNC_REQ_FLAG_SUPPRESS_LAYER);
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 300, rsp);
+    mock_advance_time(1000);
+    CHECK(chordis_host_sync_is_helper_known(chordis_sync_ep_usb()), "probe cancelled; helper still known");
+    CHECK(chordis_host_sync_is_layer_suppressed(), "still suppressed without flicker");
+    CHECK(chordis_engine_get_active_layer() == -1, "layer stayed closed");
+
+    /* Case B: Bridge crashes; user presses &cdis_src 1 -> 500ms timeout recovers to standalone */
+    test_sent_evt_count = 0;
+    mock_advance_time(1100);
+    chordis_set_current_source_id(1);
+    chordis_notify_local_src_pressed(1, 1100);
+    CHECK(test_sent_evt_count == 1, "EVT sent on second &cdis_src");
+    mock_advance_time(1500); /* 400ms elapsed -> not yet timed out */
+    CHECK(chordis_host_sync_is_helper_known(chordis_sync_ep_usb()), "still waiting at 400ms");
+
+    mock_advance_time(1700); /* >500ms elapsed -> timeout fires */
+    CHECK(!chordis_host_sync_is_helper_known(chordis_sync_ep_usb()), "helper_known cleared on timeout");
+    CHECK(!chordis_host_sync_is_layer_suppressed(), "suppress_layer reset to DTS default (false)");
+    CHECK(chordis_engine_get_active_layer() == 1 && (mock_active_layers_mask & (1u << 1)) != 0,
+          "requested source 1 layer activated on timeout recovery");
+    CHECK(chordis_host_sync_get_source_id() == 1, "logical source_id preserved as 1");
+
+    chordis_host_sync_register_send_evt_cb(NULL);
+    TEST_END();
+}
+
+static void test_host_sync_v3_probe_local_layer_preserves_user_choice(void) {
+    TEST_BEGIN("host-sync v3: &cdis_layer emits LAYER_MODE_CHANGED and keeps user choice on timeout");
+    struct chordis_input_profile profiles[2];
+    memset(profiles, 0, sizeof(profiles));
+    /* USB: suppress_layer_default = false */
+    profiles[0].endpoint_mask = (1u << CDIS_EP_SLOT_USB);
+    profiles[0].suppress_layer_default = false;
+    profiles[0].source_count = 2;
+    profiles[0].sources[0] = (struct chordis_input_source){ 0, 0, LANG2 };
+    profiles[0].sources[1] = (struct chordis_input_source){ 1, 1, LANG1 };
+    /* BLE#0: suppress_layer_default = true */
+    profiles[1].endpoint_mask = (1u << CDIS_EP_SLOT_BLE(0));
+    profiles[1].suppress_layer_default = true;
+    profiles[1].source_count = 2;
+    profiles[1].sources[0] = (struct chordis_input_source){ 0, 0, LANG2 };
+    profiles[1].sources[1] = (struct chordis_input_source){ 1, 2, LANG1 };
+
+    chordis_profiles_set(profiles, 2);
+    chordis_host_sync_init();
+    chordis_host_sync_set_initial_endpoint(chordis_sync_ep_usb());
+    test_sent_evt_count = 0;
+    chordis_host_sync_register_send_evt_cb(test_evt_recorder);
+
+    uint8_t req[8], rsp[8];
+    /* USB connected to bridge with suppress=false */
+    sync_make_source_req(req, 1, 0);
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 10, rsp);
+    CHECK(chordis_engine_get_active_layer() == 1, "USB layer 1 active");
+
+    /* Bridge dies silently; user presses &cdis_layer DISABLE (suppress=true) */
+    chordis_slot_set_suppress_layer(CDIS_EP_SLOT_USB, true);
+    chordis_engine_sync_switch_layer(0, 100);
+    chordis_notify_local_layer_change(true, 100);
+    CHECK(test_sent_evt_count == 1, "EVT sent on &cdis_layer");
+    CHECK((test_sent_evt_last_report[5] & CHORDIS_SYNC_FLAG_SYNC_REQ) != 0 &&
+          (test_sent_evt_last_report[5] & CHORDIS_SYNC_FLAG_LAYER_MODE_CHANGED) != 0 &&
+          (test_sent_evt_last_report[5] & CHORDIS_SYNC_FLAG_LAYER_SUPPRESSED) != 0,
+          "EVT carries SYNC_REQ | LAYER_MODE_CHANGED | LAYER_SUPPRESSED");
+
+    /* Timeout fires after 500ms -> helper_known=false, user's DISABLE (true) is preserved! */
+    mock_advance_time(700);
+    CHECK(!chordis_host_sync_is_helper_known(chordis_sync_ep_usb()), "USB helper_known cleared");
+    CHECK(chordis_host_sync_is_layer_suppressed(), "user DISABLE preserved (not snapped back to false)");
+
+    /* Now check inverse on BLE#0 (DTS default = true): bridge dies, user presses ENABLE (false) */
+    chordis_host_sync_set_active_endpoint(chordis_sync_ep_ble(0), 800);
+    sync_make_source_req(req, 1, CHORDIS_SYNC_REQ_FLAG_SUPPRESS_LAYER);
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_ble(0), 810, rsp);
+    CHECK(chordis_host_sync_is_layer_suppressed(), "BLE#0 suppressed");
+
+    test_sent_evt_count = 0;
+    chordis_slot_set_suppress_layer(CDIS_EP_SLOT_BLE(0), false);
+    chordis_engine_sync_switch_layer(2, 900);
+    chordis_notify_local_layer_change(false, 900);
+    CHECK(test_sent_evt_count == 1 &&
+          (test_sent_evt_last_report[5] & CHORDIS_SYNC_FLAG_LAYER_MODE_CHANGED) != 0 &&
+          (test_sent_evt_last_report[5] & CHORDIS_SYNC_FLAG_LAYER_SUPPRESSED) == 0,
+          "EVT carries ENABLE (LAYER_SUPPRESSED=0)");
+
+    mock_advance_time(1500);
+    CHECK(!chordis_host_sync_is_helper_known(chordis_sync_ep_ble(0)), "BLE#0 helper_known cleared");
+    CHECK(!chordis_host_sync_is_layer_suppressed(), "user ENABLE preserved (not snapped back to true)");
+    CHECK(chordis_engine_get_active_layer() == 2, "layer 2 stayed active");
+
+    chordis_host_sync_register_send_evt_cb(NULL);
+    TEST_END();
+}
+
+static void test_host_sync_v3_probe_endpoint_switch_resync_and_timeout(void) {
+    TEST_BEGIN("host-sync v3: endpoint switch probes target bridge and resets to default on timeout");
+    const struct chordis_input_source sources[] = {
+        { .source_id = 0, .layer = 0, .keycode = LANG2 },
+        { .source_id = 1, .layer = 1, .keycode = LANG1 },
+    };
+    chordis_sources_set(sources, 2);
+    chordis_host_sync_init();
+    chordis_host_sync_set_initial_endpoint(chordis_sync_ep_usb());
+    test_sent_evt_count = 0;
+    chordis_host_sync_register_send_evt_cb(test_evt_recorder);
+
+    uint8_t req[8], rsp[8];
+    /* Background BLE#0 reported source=1, suppress=false */
+    sync_make_source_req(req, 1, 0);
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_ble(0), 10, rsp);
+    /* Background BLE#1 reported source=1, suppress=true */
+    sync_make_source_req(req, 1, CHORDIS_SYNC_REQ_FLAG_SUPPRESS_LAYER);
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_ble(1), 20, rsp);
+
+    /* Switch to BLE#0 -> immediately restores layer 1 + sends EVT(SYNC_REQ) to BLE#0 */
+    chordis_host_sync_set_active_endpoint(chordis_sync_ep_ble(0), 100);
+    CHECK(chordis_engine_get_active_layer() == 1, "BLE#0 restored layer 1 in 0ms");
+    CHECK(test_sent_evt_count == 1 && test_sent_evt_last_target.ble &&
+          test_sent_evt_last_target.profile == 0 &&
+          (test_sent_evt_last_report[5] & CHORDIS_SYNC_FLAG_SYNC_REQ) != 0,
+          "EVT(SYNC_REQ) targeted BLE#0");
+
+    /* BLE#0 bridge replies with updated suppress=true -> overrides remembered state cleanly */
+    mock_advance_time(200);
+    sync_make_source_req(req, 1, CHORDIS_SYNC_REQ_FLAG_SUPPRESS_LAYER);
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_ble(0), 200, rsp);
+    CHECK(chordis_host_sync_is_layer_suppressed() && chordis_engine_get_active_layer() == -1,
+          "BLE#0 updated to suppress=true from probe reply");
+    mock_advance_time(900);
+    CHECK(chordis_host_sync_is_helper_known(chordis_sync_ep_ble(0)), "BLE#0 probe was cancelled");
+
+    /* Switch to BLE#1 whose bridge died -> 0ms applies suppress=true + sends EVT(SYNC_REQ) */
+    test_sent_evt_count = 0;
+    chordis_host_sync_set_active_endpoint(chordis_sync_ep_ble(1), 1000);
+    CHECK(chordis_host_sync_is_layer_suppressed(), "BLE#1 starts with remembered suppress=true");
+    CHECK(test_sent_evt_count == 1 && test_sent_evt_last_target.ble &&
+          test_sent_evt_last_target.profile == 1,
+          "EVT(SYNC_REQ) targeted BLE#1");
+
+    /* 500ms timeout -> BLE#1 resets to standalone default (source 0, suppress=false) */
+    mock_advance_time(1600);
+    CHECK(!chordis_host_sync_is_helper_known(chordis_sync_ep_ble(1)), "BLE#1 helper_known cleared");
+    CHECK(!chordis_host_sync_is_layer_suppressed(), "BLE#1 reset to DTS default (false)");
+    CHECK(chordis_host_sync_get_source_id() == 0, "BLE#1 reset to source 0");
+
+    chordis_host_sync_register_send_evt_cb(NULL);
+    TEST_END();
+}
+
 /* ── Regression tests for B-1..B-7 ────────────────────────── */
 
 static void test_prefix_thumb_char_wait_suppresses_hold_tap(void) {
@@ -4606,6 +4889,11 @@ int main(int argc, char **argv) {
     test_host_sync_standalone_layerless_mode();
     test_host_sync_multi_host_preserves_suppress_per_slot();
     test_host_sync_multi_source_layer_mapping();
+    test_host_sync_v3_rejects_v2_packets();
+    test_host_sync_v3_per_endpoint_profiles_and_defaults();
+    test_host_sync_v3_probe_local_src_reply_and_timeout();
+    test_host_sync_v3_probe_local_layer_preserves_user_choice();
+    test_host_sync_v3_probe_endpoint_switch_resync_and_timeout();
 
     /* Regression tests for B-1..B-7 */
     test_prefix_thumb_char_wait_suppresses_hold_tap();

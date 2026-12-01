@@ -276,12 +276,21 @@ bool chordis_engine_is_host_ime_on(void);
 bool chordis_engine_is_layer_suppressed(void);
 
 /**
- * Optional callback invoked (outside ENGINE_LOCK) when a local source change
- * (&cdis_src or auto-off) changes the active logical source ID.
+ * Optional callbacks invoked (outside ENGINE_LOCK) when local operations change
+ * the active logical source ID or layer-suppression mode.
  */
 typedef void (*chordis_local_source_change_cb_t)(uint8_t source_id);
+typedef void (*chordis_local_src_pressed_cb_t)(uint8_t source_id, int64_t timestamp);
+typedef void (*chordis_local_layer_change_cb_t)(bool suppress_layer, int64_t timestamp);
+
 void chordis_register_local_source_change_cb(chordis_local_source_change_cb_t cb);
 void chordis_notify_local_source_change(uint8_t source_id);
+
+void chordis_register_local_src_pressed_cb(chordis_local_src_pressed_cb_t cb);
+void chordis_notify_local_src_pressed(uint8_t source_id, int64_t timestamp);
+
+void chordis_register_local_layer_change_cb(chordis_local_layer_change_cb_t cb);
+void chordis_notify_local_layer_change(bool suppress_layer, int64_t timestamp);
 
 enum chordis_combo_match_mode {
     CHORDIS_COMBO_MATCH_INHERIT = 0,          /* inherit cdis_config default */
@@ -354,7 +363,31 @@ void chordis_engine_reset_test_state(void);
 #endif
 
 /**
- * Register a 2-key character combo with explicit match mode.
+ * Behavior-binding combo results are encoded in [CHORDIS_COMBO_BINDING_BASE,
+ * CDIS_RAW_KEYCODE_THRESHOLD) so they never collide with kana IDs (< KANA_COUNT)
+ * or ZMK encoded keycodes (>= CDIS_RAW_KEYCODE_THRESHOLD).
+ */
+#define CHORDIS_COMBO_BINDING_BASE 0xF000u
+
+struct chordis_char_combo_entry {
+    uint32_t kana_a;
+    uint32_t kana_b;
+    uint32_t kana_c; /* KANA_NONE for 2-key combo; non-zero for direct 3-key combo */
+    uint32_t result; /* kana ID, raw keycode, or CHORDIS_COMBO_BINDING_BASE + binding_idx */
+    uint8_t  match_mode; /* enum chordis_combo_match_mode */
+};
+
+/**
+ * Point the engine directly at immutable DT-generated combo and binding tables
+ * stored in Flash (RODATA), avoiding RAM duplication of up to several KB.
+ */
+void chordis_set_static_char_combos(
+    const struct chordis_char_combo_entry *combos, size_t combo_count,
+    const struct zmk_behavior_binding *bindings, size_t binding_count);
+
+#ifdef CHORDIS_HOST_TEST
+/**
+ * Register a 2-key character combo with explicit match mode (host tests).
  */
 void chordis_register_char_combo_with_mode(uint32_t kana_a, uint32_t kana_b,
                                            uint32_t result,
@@ -406,6 +439,7 @@ void chordis_register_char_combo_binding_with_mode(
 void chordis_register_char_combo_binding(
     uint32_t kana_a, uint32_t kana_b,
     const struct zmk_behavior_binding *binding);
+#endif /* CHORDIS_HOST_TEST */
 
 /**
  * Override hold-tap globals at runtime. Primarily for host tests, which

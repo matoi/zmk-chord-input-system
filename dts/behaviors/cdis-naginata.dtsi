@@ -133,6 +133,12 @@
             compatible = "zmk,behavior-chord-input-source";
             #binding-cells = <1>;
         };
+
+        /* === Standalone source layer enable/disable (&cdis_layer <mode>) === */
+        cdis_layer: cdis_layer {
+            compatible = "zmk,behavior-chord-input-layer";
+            #binding-cells = <1>;
+        };
     };
 
     /* === Naginata special 2-key combos (unshifted-only) ===

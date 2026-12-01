@@ -1,9 +1,9 @@
 # ホスト IME 同期（Host IME Sync）設計仕様書
 
 > [!NOTE]
-> この文書は、`zmk-chord-input-system`（Chordis）にホスト OS 側の IME 状態を受信してキーボード内の入力ソース（Chord Input layer）および IME 連動機能（`auto-off-keys`・ZMK イベント等）を自動同期する拡張機能の **設計仕様書** です（Phase 1–3 実装済み）。
+> この文書は、`zmk-chord-input-system`（Chordis）とホスト OS 側 `chordis-bridge` 間で入力ソース ID およびレイヤー抑止状態を同期する拡張機能の **設計仕様書** です（プロトコル v3：接続先別プロファイル・キーボード単体 `&cdis_layer` 双方向同期・オンデマンド未到達検知対応）。
 >
-> 入力エンジン上の規範動作は [docs/chordis-spec.md](chordis-spec.md)（§7.3, §10, §12）に定義されており、この文書は通信プロトコル（8 byte Raw HID）およびホスト側 `chordis-bridge` の仕様を定める。
+> 入力エンジン上の規範動作は [docs/chordis-spec.md](chordis-spec.md)（§7, §10, §12）に定義されており、この文書は通信プロトコル（8 byte Raw HID）およびホスト側 `chordis-bridge` の仕様を定める。
 
 ---
 
@@ -15,12 +15,13 @@
 
 本仕様は、[aimdevlee/zmk-gaze-switch](https://github.com/aimdevlee/zmk-gaze-switch) と同等の **ベンダー定義 Raw HID（USB + BLE 両対応）** を用いて、ホスト OS の IME 状態をキーボードへ **片方向通知（Host → Keyboard）** し、単一の Chord Input layer をシンプルに自動同期するための設計を定める。
 
-### 1.2 基本原則（シンプル設計：S2 モデル）
+### 1.2 基本原則（シンプル設計：S3 最小双方向モデル）
 
-1. **ホスト側の入力ソース変化に素直に従う（片方向プロトコル）**:
-   - 通信は **Host → Keyboard の片方向通知**（`QUERY` / `SOURCE <id, flags>` / `BYE`）と **Keyboard → Host の `ACK` / `ERR` 返信のみ** とする（キーボードからの自発イベント `EVT`、世代番号 `gen`、双方向 `RECONCILE` タイマーは持たない）。
-2. **ローカル操作は現行どおり即切替（0 ms）・ヘルパー未導入でも完全動作**:
-   - `&cdis_src <source_id>` / `auto-off-keys` はヘルパーの有無にかかわらず即座にレイヤー切替 + 対象ソースの OS 切替キーコードを送る。ヘルパー未導入ホストやヘルパー異常終了時でも、そのまま現行どおり手動操作できる（グレースフル・デグラデーション）。
+1. **ホスト側の入力ソース変化に素直に従いつつ、最小の自発通知 `EVT` で双方向同期と未到達検知を行う**:
+   - Host → Keyboard は `QUERY` / `SOURCE <id, flags>` / `BYE`（各 1 件に対してキーボードは `ACK` / `ERR` を 1 件返す）。
+   - Keyboard → Host は通常応答（`ACK` / `ERR`）に加え、ローカル操作（`&cdis_src` / `&cdis_layer` / エンドポイント切替）を契機とした自発通知 **`EVT`**（`SYNC_REQ` / `LAYER_MODE_CHANGED`）を 1 種類だけ持ち、**キーボード側 `&cdis_layer` ↔ ホスト UI の対等双方向同期** と **オンデマンドの bridge 未到達検知（既定 500 ms）** を省電力（アイドル時通信ゼロ）で実現する。
+2. **ローカル操作は現行どおり即切替（0 ms）・ヘルパー未導入／異常終了でも完全動作**:
+   - `&cdis_src <source_id>` / `&cdis_layer <mode>` / `auto-off-keys` は接続先ごとの `zmk,chord-input-profile`（または既定 `zmk,chord-input-source`）に基づき動作する。ヘルパー未導入ホストはもちろん、ヘルパーが `BYE` を送れずクラッシュした場合もオンデマンド未到達検知（500 ms）で自動的にキーボード単体動作へ復帰する（グレースフル・デグラデーション）。
 3. **ターゲット環境とリポジトリ分離**:
    - **ZMK v0.3**（Zephyr 3.5 ベース）、USB 専用・BLE 専用・USB+BLE 両対応のいずれもサポート。
    - **対象 OS**: まず **macOS** 実装だが、**Windows / Linux でも同一プロトコル・同一設計で実現可能** であること。
@@ -121,17 +122,17 @@ flowchart LR
   - Report Size: **8 byte**（Input / Output 各 1 本、Report ID なし）
   - USB Full Speed 最小パケット（8 byte）および BLE 最小 ATT MTU（23 byte）に分割なし 1 パケットで収まる。
 
-### 3.2 プロトコル仕様（v2・8 byte 固定バイナリ・片方向）
+### 3.2 プロトコル仕様（v3・8 byte 固定バイナリ・最小双方向）
 
 > [!NOTE]
-> プロトコル v2 では従来の 2 値（`0`/`1`）から数値入力ソース ID（`0..=254`, `0xFF` = 未マップ）へ拡張している。後方互換は持たず、v1 パケットは `ERR(bad header/ver)`（`VERSION = 0x02`）で明示的に拒否する。
+> プロトコル v3（`VERSION = 0x03`）では、v2 の数値入力ソース ID（`0..=254`, `0xFF` = 未マップ）と `SUPPRESS_LAYER` を引き継ぎつつ、Keyboard → Host の自発通知 **`EVT` (`0x02`)**（`SYNC_REQ` / `LAYER_MODE_CHANGED`）を追加している。旧 v1 / v2 との後方互換は持たず、バージョン不一致時は `ERR(bad header/ver)` で明示的に拒否する（旧 v2 bridge は `EVT` に応答できず誤って未到達判定になるため）。
 
 #### Host → Keyboard（Output Report, 8 byte）
 
 | Byte | フィールド | 値 |
 | :-: | --- | --- |
 | 0–1 | `magic` | `0x43, 0x53`（`"CS"`） |
-| 2 | `version` | `0x02` |
+| 2 | `version` | `0x03` |
 | 3 | `type` | `0x01`=`QUERY`（ハンドシェイク・読み取り専用照会）、`0x02`=`SOURCE`（入力ソース ID およびフラグ通知）、`0x03`=`BYE`（ヘルパー終了／一時停止通知） |
 | 4 | `source_id` | **ホスト側マッピング済みの数値入力ソース ID**（`0..=254`、未マップは `0xFF`）※`SOURCE` 時のみ有効、それ以外は `0` |
 | 5 | `flags` | `SOURCE` 時のみ有効（それ以外は `0`）：bit0=`SUPPRESS_LAYER`（`0`=レイヤー自動連動、`1`=`source_id` のみ同期し同期対象レイヤーを有効化しない）、bit1–7=`0`（予約） |
@@ -142,24 +143,31 @@ flowchart LR
 | Byte | フィールド | 値 |
 | :-: | --- | --- |
 | 0–1 | `magic` | `0x43, 0x53`（`"CS"`） |
-| 2 | `version` | `0x02` |
-| 3 | `type` | `0x01`=`ACK`（正常応答）、`0xFF`=`ERR`（エラー） |
+| 2 | `version` | `0x03` |
+| 3 | `type` | `0x01`=`ACK`（正常応答）、`0x02`=`EVT`（キーボード自発通知）、`0xFF`=`ERR`（エラー） |
 | 4 | `source_id` | キーボードが認識しているアクティブな論理 `source_id`（`0..=254` または `0xFF`） |
-| 5 | `flags` / `err` | `ACK` 時：ビットフラグ（bit0=`me`, bit1=`pt_word`, bit2=`pending_off`, bit3=`layer_suppressed`（レイヤー抑止またはソースレイヤー未定義）, bit4=`source_registered`（現在 `source_id` が登録済み；`0` は常に `1`、`0xFF` は `0`）, bit5=`no_source_layers`（non-default ソースレイヤー定義が 0 件））<br/>`ERR` 時：`0x01`=bad header/ver, `0x02`=bad cmd, `0x03`=busy |
+| 5 | `flags` / `err` | `ACK` / `EVT` 共通ビットフラグ：bit0=`me`, bit1=`pt_word`, bit2=`pending_off`, bit3=`layer_suppressed`（レイヤー抑止またはソースレイヤー未定義）, bit4=`source_registered`（現在 `source_id` が登録済み；`0` は常に `1`、`0xFF` は `0`）, bit5=`no_source_layers`（現在プロファイルの non-default ソースレイヤー定義が 0 件）、bit6=`sync_req`（`EVT` 時：最新 `SOURCE` の無条件返信要求）、bit7=`layer_mode_changed`（`EVT` 時：キーボード側 `&cdis_layer` による `layer_suppressed` 変更の反映要求）<br/>`ERR` 時：`0x01`=bad header/ver, `0x02`=bad cmd, `0x03`=busy |
 | 6 | `sender` | `0x00`=USB、`0x10..0x1F`=BLE プロファイル `0..15`、`0xFF`=不明 |
-| 7 | `active_layer` | `ACK` 時：現在有効な非デフォルトソースレイヤー番号（`0` = default layer、`1..=254` = アクティブなソースレイヤー）。`ERR` 時は `0x00` |
+| 7 | `active_layer` | `ACK` / `EVT` 時：現在有効な非デフォルトソースレイヤー番号（`0` = default layer、`1..=254` = アクティブなソースレイヤー）。`ERR` 時は `0x00` |
 
 #### 送受信ルール
 
-- **完全 1 req = 1 resp**: `QUERY` / `SOURCE` / `BYE` の全コマンドに対してキーボードは 1 件の `ACK`（または `ERR`）を返す（`pt_word` 中に `SOURCE` によるレイヤー解除を無視したときも必ず `ACK` を返す。アプリ終了時の `BYE` はホストが `ACK` を待たず閉じてよい）。キーボードからの自発送信は行わず、入力ソースの切り替え自体はキーボードから OS 標準のキーコード／ショートカットを直接送出する。
+- **1 req = 1 resp ＋ 自発 `EVT`**: `QUERY` / `SOURCE` / `BYE` の全コマンドに対してキーボードは 1 件の `ACK`（または `ERR`）を返す（`pt_word` 中に `SOURCE` によるレイヤー解除を無視したときも必ず `ACK` を返す。アプリ終了時の `BYE` はホストが `ACK` を待たず閉じてよい）。これに加え、キーボードは `helper_known == true` のアクティブスロットで `&cdis_src`・`&cdis_layer`・エンドポイント切替が発生したときのみ `EVT` を自発送信する。
+- **オンデマンド未到達検知（既定 500 ms）**:
+  - キーボードは `EVT(SYNC_REQ)` 送信と同時に未到達タイマー（`CONFIG_ZMK_CHORDIS_HOST_SYNC_PROBE_TIMEOUT_MS`、既定 500 ms）を開始する。
+  - ホストが `EVT` を受信したときの処理：
+    - `SessionPhase::Ready`：`LAYER_MODE_CHANGED` が `1` なら `chord_layer_disabled = evt.flags.layer_suppressed` を更新（メニューバー UI へ即時反映、`config.toml` は変更しない）し全 `Ready` セッションへ `SOURCE` を配信。`SYNC_REQ` のみなら送信元セッションへ無条件で現在の `SOURCE(actual_id, flags)` を返信する。
+    - `SessionPhase::Probing`：`in_flight` が無ければ即座に `QUERY` を送信してハンドシェイクを進める。
+    - `SessionPhase::Paused` / `VersionMismatch`：無視する。
+  - キーボードが期限内に `SOURCE` を受信すればタイマーを解除する。期限内に受信できなければ bridge 未到達と確定し、`helper_known = false` へ自動復帰する（`&cdis_src` 起点なら `suppress_layer` をプロファイル既定値へ戻して直前要求ソースのレイヤーを反映、`&cdis_layer` 起点なら選択した `suppress_layer` を維持、エンドポイント切替起点なら `source_id = 0`・プロファイル既定値・default layer へリセット）。
 - **ハンドシェイク・`helper_known` 遷移・初回リトライ**:
   - `QUERY` は副作用なしの純粋な状態照会とし、`helper_known` を変更しない。有効な **`SOURCE` コマンドを受信した時点で `helper_known = true` かつ `{ source_id, suppress_layer }` 有効** とする。
-  - ホスト接続時は `QUERY` → `ACK`（`"CS"` + ver `2`）で対象キーボードを検証し、直ちに現在の実測 `source_id` と `flags` を `SOURCE(actual_id, flags)` で送る。BLE 接続直後は CCCD 完了前に初回 `QUERY` が失敗し得るため、応答がないデバイスを数秒おいてリトライする。
+  - ホスト接続時は `QUERY` → `ACK`（`"CS"` + ver `3`）で対象キーボードを検証し、直ちに現在の実測 `source_id` と `flags` を `SOURCE(actual_id, flags)` で送る。BLE 接続直後は CCCD 完了前に初回 `QUERY` が失敗し得るため、応答がないデバイスを数秒おいてリトライする。
 - **`suppress_layer` の同期トリガーとフェイルセーフ**:
-  - **必須送信**: キーボード接続時（`QUERY` 成功直後および `Resume` 時）・ホスト側設定変更時（チェックボックス切替／`Reload Config`）・復帰再同期時（アプリ切替／スリープ復帰／画面ロック解除／手動 `Sync Now`）に必ず `SOURCE(actual_id, flags)` を送信する。
+  - **必須送信**: キーボード接続時（`QUERY` 成功直後および `Resume` 時）・ホスト側設定変更時（チェックボックス切替／`Reload Config`）・キーボードからの `EVT(SYNC_REQ)` / `EVT(LAYER_MODE_CHANGED)` 受信時・復帰再同期時（アプリ切替／スリープ復帰／画面ロック解除／手動 `Sync Now`）に必ず `SOURCE(actual_id, flags)` を送信する。
   - **フェイルセーフ**: 通常の OS 入力ソース変化時に送る `SOURCE` パケットの byte 5 にも常に現在の `flags` を同梱する。
 - **ホスト側畳み込み（coalescing）**: `ACK` 待ち中に連続して `source_id` または `suppress_layer` が変わった場合は、最新の `(source_id, suppress_layer)` 1 件だけに畳み込んで `ACK` 受信後に送信する。
-- **一時停止（Pause）とバージョン不一致**: メニューバーで一時停止した際は全セッションへ `BYE` を送ってキーボードを手動モード（`helper_known = false`）へ退避させ、再開時に `QUERY` → `SOURCE` からやり直す。`ERR(bad header/ver)` を受けたデバイス（v1 ファームウェア含む）はバージョン不一致として UI 通知し、無限リトライしない。
+- **一時停止（Pause）とバージョン不一致**: メニューバーで一時停止した際は全セッションへ `BYE` を送ってキーボードを手動モード（`helper_known = false`、プロファイル既定 `suppress_layer`）へ退避させ、再開時に `QUERY` → `SOURCE` からやり直す。`ERR(bad header/ver)` を受けたデバイス（v1 / v2 ファームウェア含む）はバージョン不一致として UI 通知し、無限リトライしない。
 
 ### 3.3 複数キーボード同時接続の仕様
 

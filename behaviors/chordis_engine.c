@@ -110,7 +110,7 @@ static void record_last_tapped_keycode_locked(int64_t press_ts) {
 
 /* ── Registered Chordis behavior API table ───────────────── */
 
-#define CHORDIS_MAX_BEHAVIOR_APIS 8
+#define CHORDIS_MAX_BEHAVIOR_APIS 12
 
 struct chordis_behavior_api_entry {
     const void *api;
@@ -245,6 +245,8 @@ static struct k_work_delayable chordis_pending_off_work;
 static bool chordis_pending_off_work_initialized;
 static int64_t chordis_pending_off_timestamp;
 static chordis_local_source_change_cb_t chordis_local_source_change_cb;
+static chordis_local_src_pressed_cb_t chordis_local_src_pressed_cb;
+static chordis_local_layer_change_cb_t chordis_local_layer_change_cb;
 
 static void chordis_pending_off_work_handler(struct k_work *work);
 
@@ -335,6 +337,29 @@ void chordis_notify_local_source_change(uint8_t source_id) {
     }
 }
 
+void chordis_register_local_src_pressed_cb(chordis_local_src_pressed_cb_t cb) {
+    chordis_local_src_pressed_cb = cb;
+}
+
+void chordis_notify_local_src_pressed(uint8_t source_id, int64_t timestamp) {
+    chordis_notify_local_source_change(source_id);
+    chordis_local_src_pressed_cb_t cb = chordis_local_src_pressed_cb;
+    if (cb != NULL) {
+        cb(source_id, timestamp);
+    }
+}
+
+void chordis_register_local_layer_change_cb(chordis_local_layer_change_cb_t cb) {
+    chordis_local_layer_change_cb = cb;
+}
+
+void chordis_notify_local_layer_change(bool suppress_layer, int64_t timestamp) {
+    chordis_local_layer_change_cb_t cb = chordis_local_layer_change_cb;
+    if (cb != NULL) {
+        cb(suppress_layer, timestamp);
+    }
+}
+
 #if DT_HAS_COMPAT_STATUS_OKAY(zmk_chord_input_config)
 BUILD_ASSERT(DT_NUM_INST_STATUS_OKAY(zmk_chord_input_config) <= 1,
              "at most one okay zmk,chord-input-config node is supported");
@@ -420,68 +445,53 @@ enum ht_decision_status {
 #define CHORDIS_HOLD_RELEASE_RETRY_MAX_ATTEMPTS 100
 
 struct key_tracker {
-    bool     in_use;
-    uint32_t position;
-    int64_t  pressed_ts;
+    /* 8-byte aligned fields first to minimize struct padding. */
+    int64_t                       pressed_ts;
+    int64_t                       combo_deadline;
+    int64_t                       tapping_term_deadline;
+    int64_t                       released_ts;
+    int64_t                       hold_commit_deadline;
+    int64_t                       combo_grace_deadline;
     struct zmk_behavior_binding_event press_event;
-    uint32_t kana[CHORDIS_KANA_SLOTS];
 
-    enum tracker_resolution resolution;
-    /* False once combo-timeout-ms expires. The tracker may remain alive for
-     * an independent hold-tap decision, but later keys cannot pair with it. */
-    bool combo_eligible;
-    int64_t combo_deadline;
-    bool char_timeout_expired;
-
-    /* hold-tap fields (valid when has_hold == true) */
-    bool                          has_hold;
-    bool                          ht_configured;
-    enum chordis_ht_flavor        ht_flavor;
+    /* 4-byte aligned structs, pointers, and 32-bit fields. */
+    struct k_work_delayable       tapping_term_timer;
+    struct k_work_delayable       hold_commit_timer;
+    struct zmk_behavior_binding   hold_binding;
+    struct zmk_behavior_binding   pt_tap_binding;
+    uint32_t                      kana[CHORDIS_KANA_SLOTS];
+    const int32_t                *hold_trigger_positions;
+    uint32_t                      position;
     uint32_t                      tapping_term_ms;
     uint32_t                      quick_tap_ms;
     uint32_t                      hold_after_partner_release_ms;
-    struct zmk_behavior_binding   hold_binding;
-    bool                          hold_release_pending;
-    uint8_t                       hold_release_attempts;
-    struct k_work_delayable       tapping_term_timer;
-    bool                          tapping_term_timer_inited;
-    int64_t                       tapping_term_deadline;
-
-    /* Prior-plain + HT combo hold-commit grace (spec §5.9.4) AND undecided HT
-     * combo/thumb conflict grace (spec §5.9.6). On plain trackers, used when
-     * a prior plain combo partner releases while an HT is undecided; on HT
-     * trackers, hold_commit_timer drives combo_grace_deadline. */
-    bool                          awaiting_hold_commit;
-    int64_t                       released_ts;
     uint32_t                      hold_commit_delay_ms;
-    int64_t                       hold_commit_deadline;
     uint32_t                      hold_commit_ht_mask;
-    struct k_work_delayable       hold_commit_timer;
-    bool                          hold_commit_timer_inited;
-
-    /* Snapshot taken when this HT key was pressed: true if a plain
-     * (non-HT, non-HOLD) tracker was already active. Such a tracker must
-     * not lone-promote to HOLD on tapping_term alone. */
-    bool                          blocked_by_prior_plain;
-
-    /* ZMK-compatible positional hold-tap (spec §5.9.5). */
-    const int32_t                *hold_trigger_positions;
     uint32_t                      hold_trigger_positions_count;
-    bool                          hold_trigger_on_release;
-    enum ht_hold_source           hold_source;
     int32_t                       first_other_pressed_pos;
     int32_t                       first_other_released_pos;
+    enum tracker_resolution       resolution;
+    enum chordis_ht_flavor        ht_flavor;
+    enum ht_hold_source           hold_source;
+
+    /* 1-byte fields grouped at tail. */
+    uint8_t                       hold_release_attempts;
+    uint8_t                       pt_tap_layer;
+    bool                          in_use;
+    bool                          combo_eligible;
+    bool                          char_timeout_expired;
+    bool                          has_hold;
+    bool                          ht_configured;
+    bool                          hold_release_pending;
+    bool                          tapping_term_timer_inited;
+    bool                          awaiting_hold_commit;
+    bool                          hold_commit_timer_inited;
+    bool                          blocked_by_prior_plain;
+    bool                          hold_trigger_on_release;
     bool                          partner_is_combo_ambiguous;
     bool                          waiting_combo_grace;
-    int64_t                       combo_grace_deadline;
-
-    /* Passthrough-tap HT mode: when an HT char key is pressed while a
-     * modifier/hold is already active (e.g. same-hand multi-mod or opposite-hand
-     * HT shortcut), TAP invokes the default-layer binding instead of kana. */
     bool                          passthrough_tap;
     bool                          pt_tap_active;
-    uint8_t                       pt_tap_layer;
-    struct zmk_behavior_binding   pt_tap_binding;
 };
 
 enum deferred_release_type {
@@ -490,10 +500,10 @@ enum deferred_release_type {
 };
 
 struct deferred_release_event {
-    bool in_use;
+    struct zmk_behavior_binding_event event;
     enum deferred_release_type type;
     enum chordis_thumb_side thumb_side;
-    struct zmk_behavior_binding_event event;
+    bool in_use;
 };
 
 /* Release-gap window for HT vs combo partner balancing (Slice D-1).
@@ -513,11 +523,17 @@ enum chordis_action_kind {
 };
 
 struct chordis_action {
-    enum chordis_action_kind kind;
-    uint32_t code;
-    int64_t timestamp;
-    struct zmk_behavior_binding binding;
-    struct zmk_behavior_binding_event event;
+    union {
+        struct {
+            int64_t timestamp;
+            uint32_t code;
+        } key;
+        struct {
+            struct zmk_behavior_binding_event event;
+            struct zmk_behavior_binding binding;
+        } tap;
+    } u;
+    uint8_t kind; /* enum chordis_action_kind */
 };
 
 #define CHORDIS_ACTION_QUEUE_CAP (CHORDIS_MAX_TRACKERS * 2 + 8)
@@ -533,25 +549,25 @@ static void output_kana_unlocked(uint32_t kana_id, int64_t timestamp);
 static void execute_one_action_unlocked(const struct chordis_action *act) {
     switch (act->kind) {
     case CHORDIS_ACT_KANA:
-        output_kana_unlocked(act->code, act->timestamp);
+        output_kana_unlocked(act->u.key.code, act->u.key.timestamp);
         break;
     case CHORDIS_ACT_RAW_KEYCODE_TAP:
-        raise_zmk_keycode_state_changed_from_encoded(act->code, true,
-                                                     act->timestamp);
-        raise_zmk_keycode_state_changed_from_encoded(act->code, false,
-                                                     act->timestamp);
+        raise_zmk_keycode_state_changed_from_encoded(act->u.key.code, true,
+                                                     act->u.key.timestamp);
+        raise_zmk_keycode_state_changed_from_encoded(act->u.key.code, false,
+                                                     act->u.key.timestamp);
         break;
     case CHORDIS_ACT_BINDING_TAP: {
-        int ret = zmk_behavior_invoke_binding(&act->binding, act->event, true);
+        int ret = zmk_behavior_invoke_binding(&act->u.tap.binding, act->u.tap.event, true);
         if (ret < 0) {
             LOG_ERR("binding tap press failed: pos=%d err=%d; suppressing release",
-                    act->event.position, ret);
+                    act->u.tap.event.position, ret);
             return;
         }
-        ret = chordis_binding_release_or_defer(&act->binding, act->event);
+        ret = chordis_binding_release_or_defer(&act->u.tap.binding, act->u.tap.event);
         if (ret < 0) {
             LOG_ERR("binding tap release failed: pos=%d err=%d; deferred",
-                    act->event.position, ret);
+                    act->u.tap.event.position, ret);
         }
         break;
     }
@@ -608,9 +624,8 @@ static void enqueue_raw_keycode_tap_locked(uint32_t encoded, int64_t timestamp) 
         return;
     }
     struct chordis_action act = {
+        .u.key = { .timestamp = timestamp, .code = encoded },
         .kind = CHORDIS_ACT_RAW_KEYCODE_TAP,
-        .code = encoded,
-        .timestamp = timestamp,
     };
     push_action_locked(&act);
 }
@@ -618,9 +633,8 @@ static void enqueue_raw_keycode_tap_locked(uint32_t encoded, int64_t timestamp) 
 static void enqueue_binding_tap_locked(const struct zmk_behavior_binding *binding,
                                        struct zmk_behavior_binding_event event) {
     struct chordis_action act = {
+        .u.tap = { .event = event, .binding = *binding },
         .kind = CHORDIS_ACT_BINDING_TAP,
-        .binding = *binding,
-        .event = event,
     };
     push_action_locked(&act);
 }
@@ -628,71 +642,47 @@ static void enqueue_binding_tap_locked(const struct zmk_behavior_binding *bindin
 /* ── Singleton state machine ──────────────────────────────── */
 
 static struct {
-    enum chordis_state_id state;
-
-    /* Char key trackers — unordered, logical order derived from pressed_ts */
+    /* 8-byte aligned fields first. */
     struct key_tracker chars[CHORDIS_MAX_TRACKERS];
-
-    /* Active thumb (valid in CHAR_THUMB_WAIT and THUMB_HELD) */
-    enum chordis_thumb_side active_thumb;
-    int64_t  thumb_timestamp;
-    bool     thumb_used;          /* true if any char key fired during THUMB_HELD */
-    struct zmk_behavior_binding thumb_tap_binding;
-    struct zmk_behavior_binding_event thumb_press_event;
-    uint32_t thumb_position;
-
-    /* Timer (CHAR_WAIT: thumb timeout, CHAR_THUMB_WAIT: 2nd char timeout) */
-    struct k_work_delayable timeout_work;
-    int64_t timeout_deadline;
-
-    /* Watchdog timer for THUMB_HELD — recovers from dropped BLE release */
-    struct k_work_delayable watchdog_work;
-    int64_t watchdog_deadline;
-
-    /* Combo pending flag: two chars in trackers, combo lookup succeeded (or
-     * chain-combo potential detected). Set in CHAR_WAIT when 2nd char
-     * arrives, cleared on resolution or flush. */
-    bool combo_pending;
-    uint32_t combo_pending_mask;
-    int64_t combo_deadline;
-
-    /* Physical key tracking (independent of state machine).
-     * Used to detect hold-based combos and recover from BLE drops.
-     * Multiple thumb/shift keys may overlap physically; thumb_slots tracks
-     * all of them, while active_thumb exposes exactly one logical shift
-     * source for new input. */
     struct {
-        bool     held;
-        enum chordis_thumb_side side;
         int64_t  pressed_ts;
-        struct zmk_behavior_binding tap_binding;
         struct zmk_behavior_binding_event press_event;
+        struct zmk_behavior_binding tap_binding;
         uint32_t position;
+        enum chordis_thumb_side side;
+        bool     held;
     } thumb_slots[CHORDIS_MAX_TRACKERS];
     struct {
+        int64_t  pressed_ts;
+        uint32_t position;
         bool     held;
         bool     ht_configured;
-        uint32_t position;
-        int64_t  pressed_ts;
     } char_slots[CHORDIS_MAX_TRACKERS];
+    struct deferred_release_event deferred_releases[CHORDIS_MAX_TRACKERS * 2];
 
-    /* Buffered interaction identity and frozen shift source for in-flight
-     * CHAR_THUMB_WAIT / THUMB_CHAR_WAIT interactions. Both are immune to
-     * unrelated HT sidecars and later active_thumb promotion. */
+    int64_t  thumb_timestamp;
+    int64_t  timeout_deadline;
+    int64_t  watchdog_deadline;
+    int64_t  combo_deadline;
+    struct zmk_behavior_binding_event thumb_press_event;
+
+    /* 4-byte aligned fields. */
+    struct k_work_delayable timeout_work;
+    struct k_work_delayable watchdog_work;
+    struct zmk_behavior_binding thumb_tap_binding;
+    enum chordis_state_id state;
+    enum chordis_thumb_side active_thumb;
     enum chordis_thumb_side buffered_thumb_side;
-    uint32_t               buffered_char_position;
-    bool                   has_buffered_char;
+    uint32_t thumb_position;
+    uint32_t combo_pending_mask;
+    uint32_t buffered_char_position;
 
-    bool timer_initialized;
-
-    /* Physical OFF events arriving while a binding release retry is pending.
-     * New presses are suppressed in that interval, but releases must not be
-     * lost: they determine tap/hold and physical-thumb state once it is safe
-     * to emit output again. One entry per possible physical char/thumb slot
-     * is sufficient because each tracked press can produce at most one OFF. */
-    struct deferred_release_event
-        deferred_releases[CHORDIS_MAX_TRACKERS * 2];
-    bool deferred_release_recovery_needed;
+    /* 1-byte fields grouped at tail. */
+    bool     thumb_used;          /* true if any char key fired during THUMB_HELD */
+    bool     combo_pending;
+    bool     has_buffered_char;
+    bool     timer_initialized;
+    bool     deferred_release_recovery_needed;
 } sm;
 
 /* ── Physical thumb-slot helpers ──────────────────────────────
@@ -1511,19 +1501,7 @@ static bool combo_pending_contains(const struct key_tracker *tracker) {
 
 /* ── Character combo table ────────────────────────────────── */
 
-struct char_combo {
-    uint32_t kana_a;
-    uint32_t kana_b;
-    uint32_t kana_c; /* KANA_NONE for 2-key combo; non-zero for direct 3-key combo */
-    uint32_t result;
-    uint8_t  match_mode; /* enum chordis_combo_match_mode */
-};
-
-/* Behavior-binding combo results are encoded in [CHORDIS_COMBO_BINDING_BASE,
- * CDIS_RAW_KEYCODE_THRESHOLD) so they never collide with kana IDs (< KANA_COUNT)
- * or ZMK encoded keycodes (>= CDIS_RAW_KEYCODE_THRESHOLD), keeping struct
- * char_combo compact at 20 bytes. */
-#define CHORDIS_COMBO_BINDING_BASE 0xF000u
+/* ── Character combo table (Flash const in firmware; dynamic in host tests) ─ */
 
 _Static_assert(KANA_COUNT < CHORDIS_COMBO_BINDING_BASE,
                "KANA_COUNT overlaps CHORDIS_COMBO_BINDING_BASE");
@@ -1531,12 +1509,17 @@ _Static_assert(CHORDIS_COMBO_BINDING_BASE + CONFIG_ZMK_CHORDIS_MAX_COMBO_BINDING
                    CDIS_RAW_KEYCODE_THRESHOLD,
                "combo binding handles overlap CDIS_RAW_KEYCODE_THRESHOLD");
 
-static struct char_combo combo_table[CONFIG_ZMK_CHORDIS_MAX_CHAR_COMBOS];
+static const struct chordis_char_combo_entry *combo_table;
 static int combo_count = 0;
-static struct zmk_behavior_binding combo_bindings[CONFIG_ZMK_CHORDIS_MAX_COMBO_BINDINGS];
+static const struct zmk_behavior_binding *combo_bindings;
 static uint32_t combo_binding_count = 0;
 static enum chordis_combo_match_mode default_combo_match_mode =
     CHORDIS_COMBO_MATCH_ANY_FACE;
+
+#ifdef CHORDIS_HOST_TEST
+static struct chordis_char_combo_entry dyn_combo_table[CONFIG_ZMK_CHORDIS_MAX_CHAR_COMBOS];
+static struct zmk_behavior_binding dyn_combo_bindings[CONFIG_ZMK_CHORDIS_MAX_COMBO_BINDINGS];
+#endif
 
 static inline bool is_combo_binding_result(uint32_t result) {
     return result >= CHORDIS_COMBO_BINDING_BASE &&
@@ -1734,20 +1717,61 @@ static void ensure_combo_index_locked(void) {
     combo_index_dirty = false;
 }
 
+void chordis_set_static_char_combos(
+    const struct chordis_char_combo_entry *combos, size_t count,
+    const struct zmk_behavior_binding *bindings, size_t binding_count) {
+    ENGINE_LOCK();
+    if (count > (size_t)CONFIG_ZMK_CHORDIS_MAX_CHAR_COMBOS) {
+        LOG_ERR("static char combo count %u exceeds max %d",
+                (unsigned)count, CONFIG_ZMK_CHORDIS_MAX_CHAR_COMBOS);
+        count = (size_t)CONFIG_ZMK_CHORDIS_MAX_CHAR_COMBOS;
+    }
+    if (binding_count > (size_t)CONFIG_ZMK_CHORDIS_MAX_COMBO_BINDINGS) {
+        LOG_ERR("static char combo binding count %u exceeds max %d",
+                (unsigned)binding_count, CONFIG_ZMK_CHORDIS_MAX_COMBO_BINDINGS);
+        binding_count = (size_t)CONFIG_ZMK_CHORDIS_MAX_COMBO_BINDINGS;
+    }
+    combo_table = combos;
+    combo_count = (int)count;
+    combo_bindings = bindings;
+    combo_binding_count = (uint32_t)binding_count;
+    combo_index_dirty = true;
+    ENGINE_UNLOCK();
+}
+
+#ifdef CHORDIS_HOST_TEST
+static void ensure_dyn_combo_storage_locked(void) {
+    if (combo_table != dyn_combo_table) {
+        if (combo_table != NULL && combo_count > 0) {
+            memcpy(dyn_combo_table, combo_table,
+                   (size_t)combo_count * sizeof(dyn_combo_table[0]));
+        }
+        combo_table = dyn_combo_table;
+    }
+    if (combo_bindings != dyn_combo_bindings) {
+        if (combo_bindings != NULL && combo_binding_count > 0) {
+            memcpy(dyn_combo_bindings, combo_bindings,
+                   (size_t)combo_binding_count * sizeof(dyn_combo_bindings[0]));
+        }
+        combo_bindings = dyn_combo_bindings;
+    }
+}
+
 void chordis_register_char_combo3_with_mode(uint32_t kana_a, uint32_t kana_b,
                                             uint32_t kana_c, uint32_t result,
                                             enum chordis_combo_match_mode match_mode) {
     ENGINE_LOCK();
+    ensure_dyn_combo_storage_locked();
     if (combo_count >= CONFIG_ZMK_CHORDIS_MAX_CHAR_COMBOS) {
         LOG_WRN("char combo table full (%d)", CONFIG_ZMK_CHORDIS_MAX_CHAR_COMBOS);
         ENGINE_UNLOCK();
         return;
     }
-    combo_table[combo_count].kana_a = kana_a;
-    combo_table[combo_count].kana_b = kana_b;
-    combo_table[combo_count].kana_c = kana_c;
-    combo_table[combo_count].result = result;
-    combo_table[combo_count].match_mode = (uint8_t)match_mode;
+    dyn_combo_table[combo_count].kana_a = kana_a;
+    dyn_combo_table[combo_count].kana_b = kana_b;
+    dyn_combo_table[combo_count].kana_c = kana_c;
+    dyn_combo_table[combo_count].result = result;
+    dyn_combo_table[combo_count].match_mode = (uint8_t)match_mode;
     combo_count++;
     combo_index_dirty = true;
     LOG_DBG("registered char combo: %d + %d (+ %d) → %d mode=%d (total=%d)",
@@ -1782,6 +1806,7 @@ void chordis_register_char_combo3_binding_with_mode(
         return;
     }
     ENGINE_LOCK();
+    ensure_dyn_combo_storage_locked();
     if (combo_count >= CONFIG_ZMK_CHORDIS_MAX_CHAR_COMBOS) {
         LOG_WRN("char combo table full (%d)", CONFIG_ZMK_CHORDIS_MAX_CHAR_COMBOS);
         ENGINE_UNLOCK();
@@ -1794,13 +1819,13 @@ void chordis_register_char_combo3_binding_with_mode(
         return;
     }
     uint32_t bidx = combo_binding_count++;
-    combo_bindings[bidx] = *binding;
+    dyn_combo_bindings[bidx] = *binding;
     uint32_t handle = CHORDIS_COMBO_BINDING_BASE + bidx;
-    combo_table[combo_count].kana_a = kana_a;
-    combo_table[combo_count].kana_b = kana_b;
-    combo_table[combo_count].kana_c = kana_c;
-    combo_table[combo_count].result = handle;
-    combo_table[combo_count].match_mode = (uint8_t)match_mode;
+    dyn_combo_table[combo_count].kana_a = kana_a;
+    dyn_combo_table[combo_count].kana_b = kana_b;
+    dyn_combo_table[combo_count].kana_c = kana_c;
+    dyn_combo_table[combo_count].result = handle;
+    dyn_combo_table[combo_count].match_mode = (uint8_t)match_mode;
     combo_count++;
     combo_index_dirty = true;
     LOG_DBG("registered char combo binding: %d + %d (+ %d) -> %s(%u) mode=%d (total=%d)",
@@ -1824,6 +1849,7 @@ void chordis_register_char_combo_binding(
                                                    binding,
                                                    CHORDIS_COMBO_MATCH_INHERIT);
 }
+#endif /* CHORDIS_HOST_TEST */
 
 static bool is_combo_candidate(uint32_t kana_id) {
     if (kana_id == KANA_NONE || combo_count == 0) {
@@ -5458,9 +5484,8 @@ static void output_kana(uint32_t kana_id, int64_t timestamp) {
         return;
     }
     struct chordis_action act = {
+        .u.key = { .timestamp = timestamp, .code = kana_id },
         .kind = CHORDIS_ACT_KANA,
-        .code = kana_id,
-        .timestamp = timestamp,
     };
     push_action_locked(&act);
 }
@@ -5481,14 +5506,15 @@ static void output_combo_result(uint32_t result, uint32_t position,
                 ? (zmk_keymap_layer_id_t)chordis_active_layer
                 : zmk_keymap_layer_default();
         struct chordis_action act = {
-            .kind = CHORDIS_ACT_BINDING_TAP,
-            .timestamp = invoke_ts,
-            .binding = combo_bindings[idx],
-            .event = {
-                .position = position,
-                .timestamp = invoke_ts,
-                .layer = layer,
+            .u.tap = {
+                .event = {
+                    .position = position,
+                    .timestamp = invoke_ts,
+                    .layer = layer,
+                },
+                .binding = combo_bindings[idx],
             },
+            .kind = CHORDIS_ACT_BINDING_TAP,
         };
         push_action_locked(&act);
         return;

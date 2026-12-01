@@ -3,9 +3,10 @@
  *
  * SPDX-License-Identifier: MIT
  *
- * Host Input Source Sync core (protocol v2, S2 unidirectional 8-byte binary protocol).
- * Transport-agnostic: shared between the ZMK USB/BLE vendor HID transport
- * and host unit tests. Uses the unified input source registry (<zmk-chordis/sources.h>).
+ * Host Input Source Sync core (protocol v3, minimal bidirectional 8-byte
+ * binary protocol). Transport-agnostic: shared between the ZMK USB/BLE vendor
+ * HID transport and host unit tests. Uses the unified per-endpoint input source
+ * profile registry (<zmk-chordis/sources.h>).
  */
 
 #pragma once
@@ -14,9 +15,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <zmk-chordis/endpoints.h>
 #include <zmk-chordis/sources.h>
 
-/* ── 8-byte fixed binary protocol constants (v2) ─────────── */
+/* ── 8-byte fixed binary protocol constants (v3) ─────────── */
 
 #define CHORDIS_HOST_SYNC_REPORT_SIZE 8
 
@@ -25,7 +27,11 @@
 
 #define CHORDIS_HOST_SYNC_MAGIC_0 0x43 /* 'C' */
 #define CHORDIS_HOST_SYNC_MAGIC_1 0x53 /* 'S' */
-#define CHORDIS_HOST_SYNC_VERSION 0x02
+#define CHORDIS_HOST_SYNC_VERSION 0x03
+
+#ifndef CONFIG_ZMK_CHORDIS_HOST_SYNC_PROBE_TIMEOUT_MS
+#define CONFIG_ZMK_CHORDIS_HOST_SYNC_PROBE_TIMEOUT_MS 500
+#endif
 
 /* Reserved source_id indicating an unmapped OS input source */
 #define CHORDIS_SYNC_SOURCE_UNMAPPED CHORDIS_SOURCE_UNMAPPED
@@ -38,29 +44,32 @@
 /* Host -> Keyboard SOURCE request flags (byte 5) */
 #define CHORDIS_SYNC_REQ_FLAG_SUPPRESS_LAYER (1u << 0)
 
-/* Keyboard -> Host response types (byte 3) */
+/* Keyboard -> Host report types (byte 3) */
 #define CHORDIS_SYNC_RSP_ACK 0x01
+#define CHORDIS_SYNC_RSP_EVT 0x02
 #define CHORDIS_SYNC_RSP_ERR 0xFF
 
-/* ACK flags (byte 5) */
-#define CHORDIS_SYNC_FLAG_ME                (1u << 0)
-#define CHORDIS_SYNC_FLAG_PT_WORD           (1u << 1)
-#define CHORDIS_SYNC_FLAG_PENDING_OFF       (1u << 2)
-#define CHORDIS_SYNC_FLAG_LAYER_SUPPRESSED  (1u << 3)
-#define CHORDIS_SYNC_FLAG_SOURCE_REGISTERED (1u << 4)
-#define CHORDIS_SYNC_FLAG_NO_SOURCE_LAYERS  (1u << 5)
+/* ACK / EVT shared flags (byte 5) */
+#define CHORDIS_SYNC_FLAG_ME                 (1u << 0)
+#define CHORDIS_SYNC_FLAG_PT_WORD            (1u << 1)
+#define CHORDIS_SYNC_FLAG_PENDING_OFF        (1u << 2)
+#define CHORDIS_SYNC_FLAG_LAYER_SUPPRESSED   (1u << 3)
+#define CHORDIS_SYNC_FLAG_SOURCE_REGISTERED  (1u << 4)
+#define CHORDIS_SYNC_FLAG_NO_SOURCE_LAYERS   (1u << 5)
+#define CHORDIS_SYNC_FLAG_SYNC_REQ           (1u << 6) /* EVT: request unconditional SOURCE reply */
+#define CHORDIS_SYNC_FLAG_LAYER_MODE_CHANGED (1u << 7) /* EVT: local &cdis_layer changed suppress */
 
 /* ERR codes (byte 5) */
 #define CHORDIS_SYNC_ERR_BAD_HEADER 0x01
 #define CHORDIS_SYNC_ERR_BAD_CMD    0x02
 #define CHORDIS_SYNC_ERR_BUSY       0x03
 
-/* Sender encoding (byte 6) */
-#define CHORDIS_SYNC_SENDER_USB      0x00
-#define CHORDIS_SYNC_SENDER_BLE_BASE 0x10 /* 0x10..0x1F = BLE profile 0..15 */
-#define CHORDIS_SYNC_SENDER_UNKNOWN  0xFF
+/* Sender encoding (byte 6) — matches CDIS_EP_* */
+#define CHORDIS_SYNC_SENDER_USB      CDIS_EP_USB
+#define CHORDIS_SYNC_SENDER_BLE_BASE CDIS_EP_BLE_BASE /* 0x10..0x1F = BLE profile 0..15 */
+#define CHORDIS_SYNC_SENDER_UNKNOWN  CDIS_EP_UNKNOWN
 
-#define CHORDIS_SYNC_MAX_BLE_PROFILES 16
+#define CHORDIS_SYNC_MAX_BLE_PROFILES CDIS_EP_MAX_BLE_PROFILES
 
 /* ── Endpoint descriptor ──────────────────────────────────── */
 
@@ -77,12 +86,25 @@ static inline struct chordis_sync_endpoint chordis_sync_ep_ble(int profile) {
     return (struct chordis_sync_endpoint){.ble = true, .profile = profile};
 }
 
+/* ── Transport outbound EVT callback ──────────────────────── */
+
+/**
+ * Callback registered by the USB/BLE HID transport (or host unit tests) to send
+ * an unsolicited 8-byte Keyboard -> Host EVT Input Report to `target`.
+ * Invoked outside host_sync_mutex.
+ */
+typedef void (*chordis_host_sync_send_evt_cb_t)(
+    struct chordis_sync_endpoint target,
+    const uint8_t evt[CHORDIS_HOST_SYNC_REPORT_SIZE]);
+
+void chordis_host_sync_register_send_evt_cb(chordis_host_sync_send_evt_cb_t cb);
+
 /* ── Public API ───────────────────────────────────────────── */
 
 /**
- * Initialise the host sync core using the unified input source registry
- * (<zmk-chordis/sources.h>). Registers the local source-change callback with
- * chordis_engine.
+ * Initialise the host sync core using the unified per-endpoint input source
+ * profile registry (<zmk-chordis/sources.h>). Registers local change callbacks
+ * with chordis_engine.
  */
 void chordis_host_sync_init(void);
 
@@ -93,15 +115,18 @@ void chordis_host_sync_set_initial_endpoint(struct chordis_sync_endpoint ep);
 
 /**
  * Handle an active output endpoint change (zmk_endpoint_changed).
- * Clears pending_off, silently deactivates &cdis_pt_word, and either applies
- * the target host's remembered source_id & suppress_layer (if helper_known)
- * or resets to source_id 0 (default layer).
+ * Updates the active profile, cancels any armed liveness probe, clears
+ * pending_off, silently deactivates &cdis_pt_word, and either applies the
+ * target host's remembered source_id & suppress_layer (if helper_known, plus
+ * an on-demand EVT(SYNC_REQ) liveness probe) or resets to source_id 0 with the
+ * target slot's local suppress_layer.
  */
 void chordis_host_sync_set_active_endpoint(struct chordis_sync_endpoint ep,
                                            int64_t timestamp);
 
 /**
- * Handle a USB or BLE host disconnect: clears helper_known for that slot.
+ * Handle a USB or BLE host disconnect: cancels any probe for that slot and
+ * resets helper_known, source_id, and suppress_layer (to profile default).
  */
 void chordis_host_sync_on_disconnect(struct chordis_sync_endpoint ep);
 
@@ -140,7 +165,7 @@ bool chordis_host_sync_is_ime_on(void);
 
 /**
  * Query whether layer activation is currently suppressed on the active
- * endpoint (either via host SUPPRESS_LAYER flag or a build with no mapped layers).
+ * endpoint (either via slot suppress_layer or a profile with no mapped layers).
  */
 bool chordis_host_sync_is_layer_suppressed(void);
 

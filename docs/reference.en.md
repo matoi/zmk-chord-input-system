@@ -25,6 +25,7 @@ keymaps.
 | binding | purpose | parameter |
 | --- | --- | --- |
 | `&cdis_src` | switch to the specified input source (layer + OS keycode) | `source-id` |
+| `&cdis_layer` | toggle / enable / disable source layer activation for the active endpoint | `CDIS_LAYER_TOGGLE` / `ENABLE` / `DISABLE` |
 | `&cdis_thumb_l` | left thumb shift | tap-binding parameter |
 | `&cdis_thumb_r` | right thumb shift | tap-binding parameter |
 | `&cdis_pt_word` | temporary ASCII passthrough (defined by Naginata preset) | none |
@@ -42,10 +43,12 @@ Public Devicetree compatibles:
 | `zmk,behavior-chord-input-kana` | 1 | direct kana-ID output |
 | `zmk,behavior-chord-input-thumb` | 1 | shift and standalone tap |
 | `zmk,behavior-chord-input-source` | 1 | input source switching (`&cdis_src <source-id>`) |
+| `zmk,behavior-chord-input-layer` | 1 | source layer enable/disable (`&cdis_layer <mode>`) |
 | `zmk,behavior-chord-input-passthrough` | 0 | external-binding wrapper |
 | `zmk,behavior-chord-input-passthrough-hold` | 0 | default-layer passthrough while held |
 | `zmk,behavior-chord-input-passthrough-word` | 0 | temporary ASCII mode |
 | `zmk,chord-input-config` | none | global configuration |
+| `zmk,chord-input-profile` | none | per-endpoint profile (`endpoints` / `suppress-layer-default` + child sources) |
 | `zmk,chord-input-source` | none | input source definition (`source-id` / `layer` / `keycode`) |
 | `zmk,chord-input-char-combo` | none | character-combo definition |
 
@@ -369,64 +372,98 @@ after including the preset (for example, `&cdis_combo_ng_eisu { status = "disabl
 | `CONFIG_ZMK_CHORDIS_HT_MAX_CAPTURED_EVENTS` | 8 | 4–32 | max captured events during undecided hold-tap |
 | `CONFIG_ZMK_CHORDIS_HOST_SYNC` | `n` | `y`/`n` | enable opt-in host IME sync over vendor HID (central only) |
 | `CONFIG_ZMK_CHORDIS_HOST_SYNC_USB_DEVICE` | `"HID_1"` | string | USB HID device claimed for host IME sync (when `CONFIG_ZMK_USB=y`) |
+| `CONFIG_ZMK_CHORDIS_HOST_SYNC_PROBE_TIMEOUT_MS` | 500 | 100–5000 | on-demand liveness probe (`EVT(SYNC_REQ)`) timeout in ms |
 
-Each character combo uses 20 bytes of RAM. The tracker limit independently
-sizes the logical-character, physical-character, and physical-thumb tables.
+Each character combo uses 20 bytes in Flash (RODATA) without consuming RAM. The
+tracker limit independently sizes the logical-character, physical-character, and
+physical-thumb tables.
 
-## Input Source Definitions (`zmk,chord-input-source`)
+### Related ZMK Kconfig options (recommended for BLE / Split setups)
 
-Both `&cdis_src <source-id>` and host input source sync share named
-`zmk,chord-input-source` Devicetree nodes (up to 16 sources):
+The following are standard ZMK / Zephyr Kconfig symbols that can be tuned in
+your keyboard (or split central) `.conf` file without modifying ZMK source code.
+They help avoid dropped HID reports during multi-kana romaji bursts over BLE,
+especially alongside pointing devices or host IME sync (see
+[Design and Architecture](design.md) for details):
+
+| symbol | ZMK default | suggested | purpose |
+| --- | ---: | ---: | --- |
+| `CONFIG_ZMK_BLE_KEYBOARD_REPORT_QUEUE_SIZE` | 20 | 40 | BLE keyboard HID report queue depth (absorbs multi-kana bursts) |
+| `CONFIG_BT_L2CAP_TX_BUF_COUNT` | 5 (Split Central) | 8 | BLE L2CAP TX buffers (eases contention with pointing / host sync) |
+| `CONFIG_ZMK_SPLIT_BLE_CENTRAL_POSITION_QUEUE_SIZE` | 5 | 10 | Split peripheral-to-central position event queue (split central only) |
+
+## Input Source Definitions (`zmk,chord-input-source`) & Endpoint Profiles (`zmk,chord-input-profile`)
+
+`&cdis_src <source-id>`, `&cdis_layer <mode>`, and host input source sync share
+named `zmk,chord-input-source` Devicetree nodes (up to 16 sources per profile).
+
+Top-level `zmk,chord-input-source` nodes define the default (fallback) profile
+shared by all endpoints. To customize keycodes, layers, or initial layer
+suppression per endpoint (`CDIS_EP_USB` / `CDIS_EP_BLE(n)`, `n = 0..15`), group
+child `zmk,chord-input-source` nodes under `zmk,chord-input-profile` (up to 8
+profiles):
 
 ```dts
+#include <zmk-chordis/keys.h> /* CDIS_EP_USB / CDIS_EP_BLE(n) / CDIS_LAYER_* */
+
 / {
-    cdis_src_abc: cdis_src_abc {
-        compatible = "zmk,chord-input-source";
-        source-id = <0>;
-        layer = <0>;
-        keycode = <LANG2>;
+    cdis_profile_mac: cdis_profile_mac {
+        compatible = "zmk,chord-input-profile";
+        endpoints = <CDIS_EP_USB CDIS_EP_BLE(0)>;
+
+        en { compatible = "zmk,chord-input-source"; source-id = <0>; layer = <0>; keycode = <LANG2>; };
+        ja { compatible = "zmk,chord-input-source"; source-id = <1>; layer = <LAYER_NAGINATA>; keycode = <LANG1>; };
     };
 
-    cdis_src_ja: cdis_src_ja {
-        compatible = "zmk,chord-input-source";
-        source-id = <1>;
-        layer = <LAYER_NAGINATA>;
-        keycode = <LANG1>;
+    cdis_profile_win: cdis_profile_win {
+        compatible = "zmk,chord-input-profile";
+        endpoints = <CDIS_EP_BLE(1)>;
+
+        en { compatible = "zmk,chord-input-source"; source-id = <0>; layer = <0>; keycode = <INT5>; };
+        ja { compatible = "zmk,chord-input-source"; source-id = <1>; layer = <LAYER_NAGINATA>; keycode = <INT4>; };
     };
 
-    /* Multiple sources may share a layer or map to separate layers */
-    cdis_src_ko: cdis_src_ko {
-        compatible = "zmk,chord-input-source";
-        source-id = <2>;
-        layer = <LAYER_KOREAN>;
-        keycode = <LC(LS(K))>;
+    /* Omitting endpoints defines the default (fallback) profile */
+    cdis_profile_default: cdis_profile_default {
+        compatible = "zmk,chord-input-profile";
+        suppress-layer-default;
+
+        en { compatible = "zmk,chord-input-source"; source-id = <0>; layer = <0>; keycode = <LANG2>; };
+        ja { compatible = "zmk,chord-input-source"; source-id = <1>; layer = <LAYER_NAGINATA>; keycode = <LANG1>; };
     };
 };
 ```
 
 | property | required / default | purpose |
 | --- | --- | --- |
-| `source-id` | required (`0..=254`) | numeric input source ID (duplicates and `255` fail the build); `0` is the baseline ASCII source, `1..=254` are symmetric |
-| `layer` | optional (default `0`) | keyboard layer (`0` = default layer) |
-| `keycode` | required | single ZMK encoded keycode tapped by `&cdis_src` (set explicitly to `0` or `NONE` for no OS keycode) |
+| `endpoints` (profile) | optional (fallback if omitted) | array of endpoint IDs (`CDIS_EP_USB`, `CDIS_EP_BLE(0..15)`) |
+| `suppress-layer-default` (profile) | optional (boolean, default `false`) | initial and reset layer-suppression state for matching endpoints |
+| `source-id` (source) | required (`0..=254`) | numeric input source ID (duplicates within a profile and `255` fail the build); `0` is the baseline ASCII source, `1..=254` are symmetric |
+| `layer` (source) | optional (default `0`) | keyboard layer (`0` = default layer) |
+| `keycode` (source) | required | single ZMK encoded keycode tapped by `&cdis_src` (set explicitly to `0` or `NONE` for no OS keycode) |
 
-Place `&cdis_src 0` (ASCII), `&cdis_src 1` (Japanese), etc. in your keymap.
+Place `&cdis_src 0` (ASCII), `&cdis_src 1` (Japanese), and optionally
+`&cdis_layer CDIS_LAYER_TOGGLE` / `CDIS_LAYER_ENABLE` / `CDIS_LAYER_DISABLE` in
+your keymap. Endpoint profiles and `&cdis_layer` work even when
+`CONFIG_ZMK_CHORDIS_HOST_SYNC=n`.
 
-## Host Input Source Sync (Opt-In, Protocol v2)
+## Host Input Source Sync (Opt-In, Protocol v3)
 
 Add `snippet: chordis-host-sync-hid` to your central build target in
-`build.yaml`, and define your input sources using `zmk,chord-input-source` nodes
-as shown above. If no `zmk,chord-input-source` nodes (or no non-default
-`layer > 0` sources) are defined yet, the build still succeeds and automatic layer
-switching is safely disabled (source ID sync only). Hosts without `chordis-bridge`
-installed continue to work manually via `&cdis_src <id>` using the exact same
-source definitions.
+`build.yaml`, and define your input sources using `zmk,chord-input-source` /
+`zmk,chord-input-profile` nodes as shown above. If the active profile defines no
+non-default `layer > 0` sources, the build still succeeds and automatic layer
+switching is safely disabled (source ID sync only). Hosts without
+`chordis-bridge` installed continue to work manually via `&cdis_src <id>` and
+`&cdis_layer <mode>` using the exact same profile definitions.
 
-- **Multi-source / multi-layer mapping**:
-  Protocol v2 receives a numeric host input source ID (`0..=254`, or `0xFF` for
-  unmapped sources) and switches automatically to the `layer` defined in the
-  matching `zmk,chord-input-source` node. Multiple source IDs can share the same
-  layer or target distinct layers.
+- **Multi-source / multi-layer mapping & bidirectional sync**:
+  Protocol v3 receives numeric host input source IDs (`0..=254`, or `0xFF` for
+  unmapped sources) and `SUPPRESS_LAYER`, mirrors keyboard `&cdis_layer` toggles
+  back to the host UI via `EVT`, and performs on-demand liveness probing (default
+  500 ms) on `&cdis_src`, `&cdis_layer`, and endpoint switches so the keyboard
+  automatically recovers to standalone operation if `chordis-bridge` stops
+  responding.
 - **Standalone normal-layout use (`CONFIG_ZMK_BEHAVIOR_CHORDIS=n`)**:
   `CONFIG_ZMK_CHORDIS_HOST_SYNC=y` can also be enabled on non-Chordis keyboards
   without defining any `zmk,chord-input-source` nodes; numeric `source_id` /

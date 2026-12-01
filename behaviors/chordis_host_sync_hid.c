@@ -79,10 +79,69 @@ static atomic_t rejected_usb;
 #if IS_ENABLED(CONFIG_ZMK_BLE)
 static atomic_t rejected_ble[CONFIG_BT_MAX_CONN];
 static atomic_t ble_disconnected_mask;
+static struct bt_conn *ble_profile_conns[CHORDIS_SYNC_MAX_BLE_PROFILES];
+static K_MUTEX_DEFINE(ble_profile_conns_mutex);
 #endif
+
+struct sync_outbound_evt {
+    struct chordis_sync_endpoint target;
+    uint8_t data[CHORDIS_HOST_SYNC_REPORT_SIZE];
+};
+
+K_MSGQ_DEFINE(cdis_sync_outbound_evts, sizeof(struct sync_outbound_evt), 4, 4);
 
 static void answer_requests(struct k_work *work);
 static K_WORK_DEFINE(answer_work, answer_requests);
+
+static void send_outbound_evts(struct k_work *work);
+static K_WORK_DEFINE(outbound_evt_work, send_outbound_evts);
+
+#if IS_ENABLED(CONFIG_ZMK_BLE)
+static void ble_profile_conn_remember(struct bt_conn *conn) {
+    if (conn == NULL) {
+        return;
+    }
+    int idx = zmk_ble_profile_index(bt_conn_get_dst(conn));
+    if (idx < 0 || idx >= CHORDIS_SYNC_MAX_BLE_PROFILES) {
+        return;
+    }
+    k_mutex_lock(&ble_profile_conns_mutex, K_FOREVER);
+    if (ble_profile_conns[idx] != conn) {
+        if (ble_profile_conns[idx] != NULL) {
+            bt_conn_unref(ble_profile_conns[idx]);
+        }
+        ble_profile_conns[idx] = bt_conn_ref(conn);
+    }
+    k_mutex_unlock(&ble_profile_conns_mutex);
+}
+
+static void ble_profile_conn_forget(struct bt_conn *conn) {
+    if (conn == NULL) {
+        return;
+    }
+    k_mutex_lock(&ble_profile_conns_mutex, K_FOREVER);
+    for (int i = 0; i < CHORDIS_SYNC_MAX_BLE_PROFILES; i++) {
+        if (ble_profile_conns[i] == conn) {
+            bt_conn_unref(ble_profile_conns[i]);
+            ble_profile_conns[i] = NULL;
+        }
+    }
+    k_mutex_unlock(&ble_profile_conns_mutex);
+}
+
+static struct bt_conn *ble_profile_conn_ref(int profile) {
+    if (profile < 0 || profile >= CHORDIS_SYNC_MAX_BLE_PROFILES) {
+        return NULL;
+    }
+    struct bt_conn *conn = NULL;
+    k_mutex_lock(&ble_profile_conns_mutex, K_FOREVER);
+    if (ble_profile_conns[profile] != NULL) {
+        conn = bt_conn_ref(ble_profile_conns[profile]);
+    }
+    k_mutex_unlock(&ble_profile_conns_mutex);
+    return conn;
+}
+#endif
 
 static void accept_report(
 #if IS_ENABLED(CONFIG_ZMK_BLE)
@@ -357,6 +416,7 @@ static void on_ble_connected(struct bt_conn *conn, uint8_t err) {
     if (err != 0) {
         return;
     }
+    ble_profile_conn_remember(conn);
     int idx = zmk_ble_profile_index(bt_conn_get_dst(conn));
     if (idx >= 0 && idx < CHORDIS_SYNC_MAX_BLE_PROFILES) {
         atomic_and(&ble_disconnected_mask, ~BIT(idx));
@@ -366,6 +426,7 @@ static void on_ble_connected(struct bt_conn *conn, uint8_t err) {
 static void on_ble_disconnected(struct bt_conn *conn, uint8_t reason) {
     (void)reason;
     atomic_clear(&rejected_ble[bt_conn_index(conn)]);
+    ble_profile_conn_forget(conn);
     int idx = zmk_ble_profile_index(bt_conn_get_dst(conn));
     if (idx >= 0 && idx < CHORDIS_SYNC_MAX_BLE_PROFILES) {
         atomic_or(&ble_disconnected_mask, BIT(idx));
@@ -415,6 +476,7 @@ static void answer_requests(struct k_work *work) {
         int64_t now = k_uptime_get();
 #if IS_ENABLED(CONFIG_ZMK_BLE)
         if (req.conn != NULL) {
+            ble_profile_conn_remember(req.conn);
             struct chordis_sync_endpoint sender = ble_sender_of(req.conn);
             chordis_host_sync_handle_packet(req.data, req.len, sender, now, rsp);
             ble_reply(req.conn, rsp);
@@ -429,6 +491,42 @@ static void answer_requests(struct k_work *work) {
 #endif
     }
     answer_rejected();
+}
+
+static void send_outbound_evts(struct k_work *work) {
+    (void)work;
+    struct sync_outbound_evt ev;
+    while (k_msgq_get(&cdis_sync_outbound_evts, &ev, K_NO_WAIT) == 0) {
+        if (ev.target.ble) {
+#if IS_ENABLED(CONFIG_ZMK_BLE)
+            struct bt_conn *conn = ble_profile_conn_ref(ev.target.profile);
+            if (conn != NULL) {
+                ble_reply(conn, ev.data);
+                bt_conn_unref(conn);
+            }
+#endif
+        } else {
+#if IS_ENABLED(CONFIG_ZMK_USB)
+            if (zmk_usb_get_conn_state() == ZMK_USB_CONN_HID) {
+                usb_reply(ev.data);
+            }
+#endif
+        }
+    }
+}
+
+static void enqueue_outbound_evt(struct chordis_sync_endpoint target,
+                                 const uint8_t evt[CHORDIS_HOST_SYNC_REPORT_SIZE]) {
+    struct sync_outbound_evt item;
+    item.target = target;
+    memcpy(item.data, evt, sizeof(item.data));
+    if (k_msgq_put(&cdis_sync_outbound_evts, &item, K_NO_WAIT) != 0) {
+        /* Drop oldest queued EVT so the latest state notification wins. */
+        struct sync_outbound_evt dropped;
+        (void)k_msgq_get(&cdis_sync_outbound_evts, &dropped, K_NO_WAIT);
+        (void)k_msgq_put(&cdis_sync_outbound_evts, &item, K_NO_WAIT);
+    }
+    k_work_submit(&outbound_evt_work);
 }
 
 static struct chordis_sync_endpoint selected_endpoint(void) {
@@ -464,6 +562,7 @@ ZMK_SUBSCRIPTION(cdis_host_sync_endpoint, zmk_endpoint_changed);
 
 static int sync_core_init(void) {
     chordis_host_sync_init();
+    chordis_host_sync_register_send_evt_cb(enqueue_outbound_evt);
     if (!chordis_sources_has_any_layer()) {
         LOG_INF("chordis host-sync: no non-default zmk,chord-input-source layers configured; "
                 "layer auto-sync disabled (source_id sync only)");

@@ -29,6 +29,10 @@ extern const struct device __test_dev_zmk_behavior_chord_input_passthrough_word_
 #define DT_COMPAT_GET_ANY_STATUS_OKAY(compat) DT_INST(0, compat)
 #define DT_DRV_INST(n)                    DT_INST(n, DT_DRV_COMPAT)
 #define DT_INST_FOREACH_STATUS_OKAY(fn)   CDIS_CAT2(TEST_DT_FOREACH_, DT_DRV_COMPAT)(fn)
+#define DT_PARENT(node)                   CDIS_CAT2(TEST_DT_PARENT_, node)
+#define DT_NODE_HAS_COMPAT(node, compat)  CDIS_CAT4(TEST_DT_COMPAT_, node, _, compat)
+#define DT_INST_FOREACH_CHILD_STATUS_OKAY(n, fn) \
+    CDIS_CAT2(TEST_DT_CHILDREN_, DT_DRV_INST(n))(fn)
 
 #define DT_NODE_HAS_PROP(node, prop)      CDIS_CAT4(TEST_DT_HAS_, node, _, prop)
 #define DT_INST_NODE_HAS_PROP(n, prop)    DT_NODE_HAS_PROP(DT_DRV_INST(n), prop)
@@ -445,13 +449,19 @@ extern const struct device __test_dev_zmk_behavior_chord_input_passthrough_word_
 #define TEST_DT_PROP_thumb_1_side 1
 #define TEST_DT_IDX_thumb_1_bindings_0 dev_kp
 
-/* ── zmk,chord-input-source (4 instances) ───────────────────── */
+/* ── zmk,chord-input-source (4 top-level instances -> default profile) ─ */
 #define TEST_DT_NUM_zmk_chord_input_source 4
 #define TEST_DT_FOREACH_zmk_chord_input_source(fn) fn(0) fn(1) fn(2) fn(3)
 #define TEST_DT_NODE_zmk_chord_input_source_0 src_0
 #define TEST_DT_NODE_zmk_chord_input_source_1 src_1
 #define TEST_DT_NODE_zmk_chord_input_source_2 src_2
 #define TEST_DT_NODE_zmk_chord_input_source_3 src_3
+
+#define TEST_DT_PARENT_src_0 root_node
+#define TEST_DT_PARENT_src_1 root_node
+#define TEST_DT_PARENT_src_2 root_node
+#define TEST_DT_PARENT_src_3 root_node
+#define TEST_DT_COMPAT_root_node_zmk_chord_input_profile 0
 
 #define TEST_DT_PROP_src_0_source_id 0
 #define TEST_DT_HAS_src_0_layer      1
@@ -477,10 +487,62 @@ extern const struct device __test_dev_zmk_behavior_chord_input_passthrough_word_
 #define TEST_DT_HAS_src_3_keycode    1
 #define TEST_DT_PROP_src_3_keycode   0
 
+/* ── zmk,chord-input-profile (2 endpoint-specific profiles: BLE#1 & BLE#2) */
+#define TEST_DT_NUM_zmk_chord_input_profile 2
+#define TEST_DT_FOREACH_zmk_chord_input_profile(fn) fn(0) fn(1)
+#define TEST_DT_NODE_zmk_chord_input_profile_0 prof_win
+#define TEST_DT_NODE_zmk_chord_input_profile_1 prof_ipad
+
+/* prof_win: BLE#1 (17 = CDIS_EP_BLE(1)), keycodes INT5 / INT4, layer 3 */
+#define TEST_DT_HAS_prof_win_endpoints 1
+#define TEST_DT_LEN_prof_win_endpoints 1
+#define TEST_DT_FOREACH_ELEM_prof_win_endpoints(node, prop, fn) fn(node, prop, 0)
+#define TEST_DT_IDX_prof_win_endpoints_0 17
+#define TEST_DT_HAS_prof_win_suppress_layer_default 0
+#define TEST_DT_CHILDREN_prof_win(fn) fn(prof_win_en) fn(prof_win_ja)
+#define TEST_DT_COMPAT_prof_win_en_zmk_chord_input_source 1
+#define TEST_DT_COMPAT_prof_win_ja_zmk_chord_input_source 1
+#define TEST_DT_PARENT_prof_win_en prof_win
+#define TEST_DT_PARENT_prof_win_ja prof_win
+#define TEST_DT_PROP_prof_win_en_source_id 0
+#define TEST_DT_HAS_prof_win_en_layer      1
+#define TEST_DT_PROP_prof_win_en_layer     0
+#define TEST_DT_PROP_prof_win_en_keycode   LC(E)
+#define TEST_DT_PROP_prof_win_ja_source_id 1
+#define TEST_DT_HAS_prof_win_ja_layer      1
+#define TEST_DT_PROP_prof_win_ja_layer     3
+#define TEST_DT_PROP_prof_win_ja_keycode   LC(J)
+
+/* prof_ipad: BLE#2 (18 = CDIS_EP_BLE(2)), suppress-layer-default = true */
+#define TEST_DT_HAS_prof_ipad_endpoints 1
+#define TEST_DT_LEN_prof_ipad_endpoints 1
+#define TEST_DT_FOREACH_ELEM_prof_ipad_endpoints(node, prop, fn) fn(node, prop, 0)
+#define TEST_DT_IDX_prof_ipad_endpoints_0 18
+#define TEST_DT_HAS_prof_ipad_suppress_layer_default 1
+#define TEST_DT_PROP_prof_ipad_suppress_layer_default 1
+#define TEST_DT_CHILDREN_prof_ipad(fn) fn(prof_ipad_en) fn(prof_ipad_ja)
+#define TEST_DT_COMPAT_prof_ipad_en_zmk_chord_input_source 1
+#define TEST_DT_COMPAT_prof_ipad_ja_zmk_chord_input_source 1
+#define TEST_DT_PARENT_prof_ipad_en prof_ipad
+#define TEST_DT_PARENT_prof_ipad_ja prof_ipad
+#define TEST_DT_PROP_prof_ipad_en_source_id 0
+#define TEST_DT_HAS_prof_ipad_en_layer      1
+#define TEST_DT_PROP_prof_ipad_en_layer     0
+#define TEST_DT_PROP_prof_ipad_en_keycode   LANG2
+#define TEST_DT_PROP_prof_ipad_ja_source_id 1
+#define TEST_DT_HAS_prof_ipad_ja_layer      1
+#define TEST_DT_PROP_prof_ipad_ja_layer     2
+#define TEST_DT_PROP_prof_ipad_ja_keycode   LANG1
+
 /* ── zmk,behavior-chord-input-source (1 instance) ───────────── */
 #define TEST_DT_FOREACH_zmk_behavior_chord_input_source(fn) fn(0)
 #define TEST_DT_NODE_zmk_behavior_chord_input_source_0 csrc_0
 #define TEST_DT_DEVNAME_csrc_0 "cdis_src"
+
+/* ── zmk,behavior-chord-input-layer (1 instance) ────────────── */
+#define TEST_DT_FOREACH_zmk_behavior_chord_input_layer(fn) fn(0)
+#define TEST_DT_NODE_zmk_behavior_chord_input_layer_0 clayer_0
+#define TEST_DT_DEVNAME_clayer_0 "cdis_layer"
 
 /* ── zmk,behavior-chord-input-passthrough (2 instances) ─────── */
 #define TEST_DT_FOREACH_zmk_behavior_chord_input_passthrough(fn) fn(0) fn(1)

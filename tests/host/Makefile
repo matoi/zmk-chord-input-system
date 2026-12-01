@@ -30,7 +30,9 @@ ADAPTER_SRCS := \
   $(ROOT)/behaviors/behavior_cdis_kana.c \
   $(ROOT)/behaviors/behavior_cdis_thumb.c \
   $(ROOT)/behaviors/behavior_cdis_source.c \
+  $(ROOT)/behaviors/behavior_cdis_layer.c \
   $(ROOT)/behaviors/behavior_cdis_passthrough.c \
+  $(ROOT)/behaviors/behavior_cdis_passthrough_hold.c \
   $(ROOT)/behaviors/behavior_cdis_passthrough_word.c \
   $(ROOT)/behaviors/chordis_engine.c \
   $(ROOT)/behaviors/chordis_host_sync.c \

@@ -137,10 +137,22 @@ activation 前に未確定入力を commit する責務は adapter/API 側にあ
 
 ## Timer と並行性
 
-ZMK callback と delayable work が同じ状態へ触れるため、engine の更新は lock の下で
-行う。複数 mutex を跨ぐ場合は `host_sync_mutex` → `chordis_engine_mutex` → `retry_mutex`
-の順序を守り、外部 behavior の invoke や HID 出力は再入可能性と lock 順序逆転を
-避けるため、状態遷移を確定して `chordis_engine_mutex` を解放してから実行する。
+ZMK callback と delayable work が同じ状態へ触れるため、共有状態の更新は mutex で保護する。
+モジュール内の mutex とロック階層は次の通り（上位から下位への一方向のみ許可し、循環を禁止する）：
+
+1. **`host_sync_mutex`**（`chordis_host_sync.c`）: ホスト同期状態とプローブ状態
+2. **`chordis_engine_mutex`**（`chordis_engine.c`）: エンジン状態機械・tracker・action queue
+3. **葉ロック（保持中に他 mutex や外部 callback を呼ばない）**:
+   - **`retry_mutex`**（`chordis_release_retry.c`）: release 再試行スロット
+   - **`pt_binding_mutex`**（`chordis_passthrough_state.c`）: passthrough binding スロット
+   - **`ble_profile_conns_mutex`**（`chordis_host_sync_hid.c`）: BLE プロファイル接続参照テーブル
+
+ロック順序逆転と再入によるデッドロックを防ぐため、次の不変条件を守る：
+
+- 外部 behavior の invoke、HID 出力（`action_q` の消化）、および `chordis_host_sync` への通知（`chordis_notify_local_source_change()` など）は、状態遷移を確定して `chordis_engine_mutex` を解放してから実行する。
+- `host_sync_mutex` 保持中に呼ぶのは軽量な状態アクセサ（`chordis_engine_set_sync_state()` 等）までに留め、`apply_source_cb` や HID/BLE 送信（`send_evt_cb`）は `host_sync_mutex` を解放してから実行する。
+- `try_complete_pending_off_locked()` は `chordis_engine_mutex` 保持中に `zmk_keymap_layer_activate()` / `zmk_keymap_layer_deactivate()` を呼ぶため、`chordis_host_sync` など上位ロックを取るモジュールは `zmk_layer_state_changed` を購読してはならない。
+- `retry_mutex` / `pt_binding_mutex` / `ble_profile_conns_mutex` は状態参照・コピー・参照カウント操作のみで即座に解放し、保持したまま外部 API を呼ばない。
 
 timer は tracker の期限を再評価するための wake-up であり、timer callback の実行時刻
 そのものを判定時刻とはみなさない。期限を過ぎた複数候補は engine が決定的な順序で
@@ -153,6 +165,41 @@ retry 中に抑止された press の OFF は consume する。timer による�
 全 release の成功通知後、OFF event を元の時刻順で適用してから、残った期限を再評価
 する。これにより未解放の modifier や layer の影響下へ保留かなを出力せず、tap/hold
 判定に必要な物理 release も失わない。
+
+## メモリ・スタック・通信リソースの設計制約
+
+### スレッドスタック上限
+
+Zephyr では RAM 全体とは別にスレッド単位の固定サイズスタック枠が割り当てられる。
+ZMK（BLE 有効時）の既定値は次の通り小さい：
+
+- `main` スレッド（`SYS_INIT` が実行される）: 既定 **1,024 B**（`CONFIG_MAIN_STACK_SIZE`）
+- `sysworkq`（ZMK イベント・behavior・delayable work が実行される）: 既定 **2,048 B**（`CONFIG_SYSTEM_WORKQUEUE_STACK_SIZE`）
+
+これらを超過すると RAM 全体に残量があってもハードフォルトで起動不能・ハングになるため、
+実装時は以下を徹底する：
+
+- 大きな構造体や配列をローカル変数（スタック）に確保しない。特に `SYS_INIT` 関数内では数十バイト規模に抑える。
+- 再帰呼び出しを避ける。
+- 構造体やコールチェーンを変更した際は、`arm-zephyr-eabi-gcc -fstack-usage` で生成される `.su` ファイルから関数別スタック使用量を確認する。
+
+### Flash / RAM 配置と永続リソース
+
+- Devicetree 由来の不変テーブル（プロファイル定義 `dt_all_profiles[]`、コンボ定義 `dt_char_combos[]` / `dt_combo_bindings[]`）は `static const` として Flash（RODATA）へ直接配置し、起動時の RAM コピーやスタック一時領域を使わない。
+- 動的メモリ確保（`k_malloc` / `malloc`）および内蔵 Flash への設定書き込み（NVS / Settings）は使用しない。
+- 常駐の周期タイマーやポーリングループは持たず、アイドル時のディープスリープを阻害しない。
+
+### ZMK イベント・HID 出力キューのバースト特性
+
+- ZMK の Event Manager はキューを持たず同期実行される。Chordis 内の `action_q`（容量 `CHORDIS_MAX_TRACKERS * 2 + 8` = 既定 40）は満杯になってもロック外で最古エントリを即時実行してから追加するため、Chordis 側で出力がドロップすることはない。
+- 1 仮名のローマ字出力は通常 1〜3 文字（最大 5 文字：`guxwa`, `huxyu` 等）であり、1 文字あたり press + release で 2 HID レポート（`CONFIG_ZMK_HID_SEPARATE_MOD_RELEASE_REPORT=y` かつ Shift 付き記号では最大 3 レポート）を連続送出する。
+- USB 接続時は `zmk_usb_hid_send_report()` が 1 ms ポーリングのセマフォ同期送信を行うため取りこぼしにくい。一方 BLE 接続時は `zmk_hog_keyboard_msgq`（既定 `CONFIG_ZMK_BLE_KEYBOARD_REPORT_QUEUE_SIZE=20`）へ投入され、満杯状態が 100 ms 続くと最古レポートが破棄される。同時打鍵の連続フラッシュ（例: 3〜4 仮名同時解決で 18〜24 レポート）やポインティングデバイスとの BLE 送信競合が起きる構成では、キーボード設定側で `CONFIG_ZMK_BLE_KEYBOARD_REPORT_QUEUE_SIZE`（例: 40）や `CONFIG_BT_L2CAP_TX_BUF_COUNT`（例: 8）を引き上げるのが有効である。
+
+### 他機能併用時の USB / BLE リソース
+
+- `chordis-host-sync-hid` スニペットは、ZMK 標準 HID（`HID_0`）に加えて Vendor HID インターフェース（`HID_1`、`CONFIG_USB_HID_DEVICE_COUNT=2`）と BLE GATT の追加 HID サービスを消費する。
+- USB 側のホスト→キーボード受信は Control 転送（`SET_REPORT`）を用いるため Interrupt OUT エンドポイントは消費せず、消費するのは **Interrupt IN 1 本のみ** である。
+- ただし nRF52840 等の USBD にはハードウェア上のエンドポイント上限（制御 EP0 を除き IN 7 本 / OUT 7 本）がある。ZMK Studio（`studio-rpc-usb-uart`: IN 2 / OUT 1）や USB Logging（`zmk-usb-logging`: IN 2 / OUT 1）と同時併用すると IN が計 6 / 7 本に達するため、さらに USB クラスを追加する構成ではエンドポイント上限と BLE TX バッファ（`BT_L2CAP_TX_BUF_COUNT` / `BT_CONN_TX_MAX`）の競合を実機構成で確認する。
 
 ## Split keyboard
 
@@ -169,7 +216,7 @@ split 固有の遅延や欠落は ZMK transport の責務であり、chordis は
 と `Kconfig` が有効になった behavior の source を build へ追加する。Devicetree の
 compatible が存在する場合に対応する Kconfig symbol が有効になる。
 
-容量上限は固定長 table の RAM 使用量をビルド時に決めるためのもの:
+容量上限はビルド時に固定長テーブルのサイズを決めるためのもの（`MAX_CHAR_COMBOS` はファームウェアでは Flash 上の DT コンボテーブル上限、他 2 つは RAM 上の固定長配列サイズ）:
 
 - `CONFIG_ZMK_CHORDIS_MAX_CHAR_COMBOS`
 - `CONFIG_ZMK_CHORDIS_MAX_TRACKERS`

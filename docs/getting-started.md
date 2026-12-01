@@ -177,6 +177,22 @@ chord-input layer には `&kp LCTRL` ではなく、生成された `&cdis_lctrl
 };
 ```
 
+### BLE / Split 構成での推奨 Kconfig（任意）
+
+ローマ字出力は 1 仮名につき複数文字（press + release で 2〜10 HID レポート）を連続送出するため、
+BLE 接続での高速同時打鍵やトラックボール・`chordis-host-sync-hid` との併用時は、
+キーボード（Split 構成では central 側）の `.conf` ファイルへ ZMK 標準の Kconfig を追記しておくと
+レポート欠落を防ぎやすくなる（ZMK 本体のソース変更は不要）：
+
+```kconfig
+# BLE キーボード HID レポートキューを拡張（既定 20 → 40）
+CONFIG_ZMK_BLE_KEYBOARD_REPORT_QUEUE_SIZE=40
+# BLE L2CAP 送信バッファを増設（Split / ポインティング / Host Sync 併用時の競合緩和）
+CONFIG_BT_L2CAP_TX_BUF_COUNT=8
+# Split BLE の子機→親機キーイベント受信キューを拡張（Split central のみ、既定 5 → 10）
+CONFIG_ZMK_SPLIT_BLE_CENTRAL_POSITION_QUEUE_SIZE=10
+```
+
 これらの正確な動作と追加 property は [Reference](reference.md)から
 [Chordis 入力仕様](chordis-spec.md)をたどること。
 

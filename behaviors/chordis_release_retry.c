@@ -27,11 +27,11 @@ LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 #define CHORDIS_RELEASE_RETRY_SLOTS CONFIG_ZMK_CHORDIS_MAX_TRACKERS
 
 struct chordis_release_retry_slot {
+    struct zmk_behavior_binding_event event;
+    struct zmk_behavior_binding binding;
+    uint8_t attempts;
     bool pending;
     bool retrying;
-    uint8_t attempts;
-    struct zmk_behavior_binding binding;
-    struct zmk_behavior_binding_event event;
 };
 
 static struct chordis_release_retry_slot retry_slots[CHORDIS_RELEASE_RETRY_SLOTS];

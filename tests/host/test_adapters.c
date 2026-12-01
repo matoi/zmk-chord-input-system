@@ -1971,12 +1971,123 @@ static void test_e2e_edge_cases_buffer_full_flush_and_prior_release(void) {
     TEST_END();
 }
 
+static void test_cdis_layer_and_dt_profiles(void) {
+    TEST_BEGIN("adapter layer & profiles: &cdis_layer toggle/enable/disable and DT endpoint profiles");
+    chordis_sources_set_active_endpoint_slot(CDIS_EP_SLOT_USB);
+    chordis_slot_reset_suppress_layer(CDIS_EP_SLOT_USB);
+    chordis_slot_reset_suppress_layer(CDIS_EP_SLOT_BLE(1));
+    chordis_slot_reset_suppress_layer(CDIS_EP_SLOT_BLE(2));
+    chordis_engine_set_sync_state(false, chordis_active_is_layer_suppressed());
+
+    /* 1. USB (default top-level profile): &cdis_src 1 -> layer 2 + LANG1 */
+    CHECK(invoke_behavior("cdis_src", 1, 40, 0, 10, true) == ZMK_BEHAVIOR_OPAQUE,
+          "USB cdis_src 1");
+    CHECK(chordis_engine_get_active_layer() == 2 && (mock_active_layers_mask & (1u << 2)) != 0,
+          "USB layer 2 active");
+    expect_keycode_tap_at(0, LANG1, "USB LANG1");
+
+    /* 2. &cdis_layer DISABLE closes layer 2, emits NO keycode, preserves source_id=1 */
+    mock_event_count = 0;
+    CHECK(invoke_behavior("cdis_layer", CDIS_LAYER_DISABLE, 41, 2, 20, true) == ZMK_BEHAVIOR_OPAQUE,
+          "cdis_layer DISABLE");
+    CHECK(chordis_engine_get_active_layer() == -1 && (mock_active_layers_mask & (1u << 2)) == 0,
+          "layer 2 deactivated on DISABLE");
+    CHECK(chordis_engine_is_layer_suppressed(), "engine layer_suppressed=true");
+    CHECK(chordis_get_current_source_id() == 1, "current_source_id preserved as 1");
+    CHECK(mock_event_count == 0, "cdis_layer emits no OS keycode");
+
+    /* 3. &cdis_src 1 while disabled emits LANG1 without opening layer 2 */
+    CHECK(invoke_behavior("cdis_src", 1, 40, 0, 30, true) == ZMK_BEHAVIOR_OPAQUE,
+          "cdis_src 1 while disabled");
+    CHECK(chordis_engine_get_active_layer() == -1, "layer stays closed while disabled");
+    expect_keycode_tap_at(0, LANG1, "LANG1 still tapped");
+
+    /* 4. &cdis_layer ENABLE restores layer 2 for current_source_id=1 without keycode */
+    mock_event_count = 0;
+    CHECK(invoke_behavior("cdis_layer", CDIS_LAYER_ENABLE, 41, 0, 40, true) == ZMK_BEHAVIOR_OPAQUE,
+          "cdis_layer ENABLE");
+    CHECK(!chordis_engine_is_layer_suppressed(), "engine layer_suppressed=false");
+    CHECK(chordis_engine_get_active_layer() == 2 && (mock_active_layers_mask & (1u << 2)) != 0,
+          "layer 2 restored on ENABLE");
+    CHECK(mock_event_count == 0, "ENABLE emits no OS keycode");
+
+    /* 5. &cdis_layer TOGGLE while pt_word active -> silently clears pt_word and closes layer */
+    CHECK(invoke_behavior("cdis_pt_word", 0, 42, 2, 50, true) == ZMK_BEHAVIOR_OPAQUE,
+          "pt_word activate");
+    CHECK(chordis_is_pt_word_active(), "pt_word active");
+    mock_event_count = 0;
+    CHECK(invoke_behavior("cdis_layer", CDIS_LAYER_TOGGLE, 41, 2, 60, true) == ZMK_BEHAVIOR_OPAQUE,
+          "cdis_layer TOGGLE");
+    CHECK(!chordis_is_pt_word_active(), "pt_word silently cleared");
+    CHECK(chordis_engine_is_layer_suppressed() && chordis_engine_get_active_layer() == -1,
+          "TOGGLE disabled layer");
+    CHECK(mock_event_count == 0, "no restore keycode on silent pt_word clear");
+
+    /* 6. Guard: binding release pending defers &cdis_layer with -EAGAIN */
+    struct zmk_behavior_binding stuck = { .behavior_dev = "kp", .param1 = X };
+    struct zmk_behavior_binding_event sev = { .position = 45, .timestamp = 70 };
+    mock_binding_release_error = -EAGAIN;
+    CHECK(chordis_binding_release_or_defer(&stuck, sev) == -EAGAIN, "arm release retry");
+    CHECK(invoke_behavior("cdis_layer", CDIS_LAYER_ENABLE, 41, 0, 75, true) == -EAGAIN,
+          "cdis_layer returns -EAGAIN during release retry");
+    CHECK(chordis_engine_is_layer_suppressed(), "suppress state unchanged on -EAGAIN");
+    mock_binding_release_error = 0;
+    mock_advance_time(90);
+
+    /* 7. DT profile BLE#1 (prof_win): layer 3 + LC(E)/LC(J), pt_word inherits profile keycodes */
+    chordis_sources_set_active_endpoint_slot(CDIS_EP_SLOT_BLE(1));
+    chordis_engine_set_sync_state(false, chordis_active_is_layer_suppressed());
+    mock_event_count = 0;
+    CHECK(invoke_behavior("cdis_src", 1, 40, 0, 100, true) == ZMK_BEHAVIOR_OPAQUE,
+          "BLE#1 cdis_src 1");
+    CHECK(chordis_engine_get_active_layer() == 3 && (mock_active_layers_mask & (1u << 3)) != 0,
+          "BLE#1 activates prof_win layer 3");
+    expect_keycode_tap_at(0, LC(J), "BLE#1 emits prof_win keycode LC(J)");
+
+    mock_event_count = 0;
+    CHECK(invoke_behavior("cdis_pt_word", 0, 42, 3, 110, true) == ZMK_BEHAVIOR_OPAQUE,
+          "BLE#1 pt_word activate");
+    expect_keycode_tap_at(0, LC(E), "BLE#1 pt_word activation emits prof_win source-0 LC(E)");
+    mock_event_count = 0;
+    /* Non-continuing key SPACE ends pt_word and emits restore LC(J) */
+    mock_dispatch_keycode_event(HID_USAGE_KEY, HID_USAGE_KEY_KEYBOARD_SPACEBAR, 0, true, 120);
+    CHECK(!chordis_is_pt_word_active(), "BLE#1 pt_word ended");
+    expect_keycode_tap_at(0, LC(J), "BLE#1 pt_word restore emits prof_win LC(J)");
+
+    /* 8. DT profile BLE#2 (prof_ipad): suppress-layer-default = true */
+    chordis_engine_sync_switch_layer(0, 130);
+    chordis_sources_set_active_endpoint_slot(CDIS_EP_SLOT_BLE(2));
+    chordis_engine_set_sync_state(false, chordis_active_is_layer_suppressed());
+    CHECK(chordis_engine_is_layer_suppressed(), "BLE#2 starts suppressed via DTS suppress-layer-default");
+    mock_event_count = 0;
+    CHECK(invoke_behavior("cdis_src", 1, 40, 0, 140, true) == ZMK_BEHAVIOR_OPAQUE,
+          "BLE#2 cdis_src 1 while default-suppressed");
+    CHECK(chordis_engine_get_active_layer() == -1, "BLE#2 stays on default layer");
+    expect_keycode_tap_at(0, LANG1, "BLE#2 still taps LANG1");
+
+    /* User enables layer on BLE#2 with &cdis_layer ENABLE -> opens layer 2 */
+    mock_event_count = 0;
+    CHECK(invoke_behavior("cdis_layer", CDIS_LAYER_ENABLE, 41, 0, 150, true) == ZMK_BEHAVIOR_OPAQUE,
+          "BLE#2 cdis_layer ENABLE");
+    CHECK(!chordis_engine_is_layer_suppressed() && chordis_engine_get_active_layer() == 2,
+          "BLE#2 layer 2 activated after ENABLE");
+    CHECK(mock_event_count == 0, "no OS keycode on BLE#2 ENABLE");
+
+    /* Restore USB slot for cleanliness */
+    chordis_engine_sync_switch_layer(0, 160);
+    chordis_sources_set_active_endpoint_slot(CDIS_EP_SLOT_USB);
+    chordis_slot_reset_suppress_layer(CDIS_EP_SLOT_USB);
+    chordis_slot_reset_suppress_layer(CDIS_EP_SLOT_BLE(2));
+    TEST_END();
+}
+
 int main(void) {
     test_cdis_char_normal_and_ht();
     test_cdis_char_passthrough_and_errors();
     test_cdis_pt_binding_table_capacity_and_reuse();
     test_cdis_thumb_normal_and_passthrough();
     test_cdis_source_switch_and_guards();
+    test_cdis_layer_and_dt_profiles();
     test_cdis_deferred_layer_to_layer_switch();
     test_cdis_passthrough_and_boundary_only();
     test_cdis_passthrough_word_lifecycle_and_strict_mods();

@@ -1,0 +1,8 @@
+# Copyright (c) 2026 The ZMK Contributors
+# SPDX-License-Identifier: MIT
+
+description: Chordis Source Layer Enable/Disable Behavior (&cdis_layer <mode>)
+
+compatible: "zmk,behavior-chord-input-layer"
+
+include: one_param.yaml

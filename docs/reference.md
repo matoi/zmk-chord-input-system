@@ -25,6 +25,7 @@ English version: [reference.en.md](reference.en.md)
 | binding | 用途 | parameter |
 | --- | --- | --- |
 | `&cdis_src` | 指定した入力ソース（layer と OS 切替キー）へ切り替える | `source-id` |
+| `&cdis_layer` | 現在接続先のソースレイヤー有効／無効（通常配列モード）を切り替える | `CDIS_LAYER_TOGGLE` / `ENABLE` / `DISABLE` |
 | `&cdis_thumb_l` | 左親指シフト | tap binding の parameter |
 | `&cdis_thumb_r` | 右親指シフト | tap binding の parameter |
 | `&cdis_pt_word` | 一時的な ASCII passthrough（薙刀式 preset が定義） | なし |
@@ -42,10 +43,12 @@ chord-input layer の配置条件と各 behavior の正確な動作は
 | `zmk,behavior-chord-input-kana` | 1 | kana ID の直接出力 |
 | `zmk,behavior-chord-input-thumb` | 1 | シフトと単独 tap |
 | `zmk,behavior-chord-input-source` | 1 | 入力ソース切替（`&cdis_src <source-id>`） |
+| `zmk,behavior-chord-input-layer` | 1 | ソースレイヤー有効／無効切替（`&cdis_layer <mode>`） |
 | `zmk,behavior-chord-input-passthrough` | 0 | 外部 binding wrapper |
 | `zmk,behavior-chord-input-passthrough-hold` | 0 | 押下中のみの default layer passthrough |
 | `zmk,behavior-chord-input-passthrough-word` | 0 | 一時的 ASCII mode |
 | `zmk,chord-input-config` | なし | global config |
+| `zmk,chord-input-profile` | なし | 接続先別プロファイル（`endpoints` / `suppress-layer-default`＋子ソース群） |
 | `zmk,chord-input-source` | なし | 入力ソース定義（`source-id` / `layer` / `keycode`） |
 | `zmk,chord-input-char-combo` | なし | 文字コンボ定義 |
 
@@ -360,62 +363,89 @@ node は不要。`kana-c` を指定すると、2 キー部分集合では出力�
 | `CONFIG_ZMK_CHORDIS_HT_MAX_CAPTURED_EVENTS` | 8 | 4–32 | 未確定 hold-tap 中に捕捉するイベント上限 |
 | `CONFIG_ZMK_CHORDIS_HOST_SYNC` | `n` | `y`/`n` | ベンダー HID によるホスト IME 同期を有効化（central のみ） |
 | `CONFIG_ZMK_CHORDIS_HOST_SYNC_USB_DEVICE` | `"HID_1"` | 文字列 | ホスト IME 同期が使用する USB HID デバイス名（`CONFIG_ZMK_USB=y` 時） |
+| `CONFIG_ZMK_CHORDIS_HOST_SYNC_PROBE_TIMEOUT_MS` | 500 | 100–5000 | オンデマンド生存確認（`EVT(SYNC_REQ)`）の未到達タイムアウト（ms） |
 
-文字コンボ 1 件は 20 bytes の RAM を使用する。tracker 上限は論理文字、物理文字、
-物理親指の各 table に独立して適用される。
+文字コンボ 1 件は Flash（RODATA）上に 20 bytes を使用する（RAM は消費しない）。
+tracker 上限は論理文字、物理文字、物理親指の各 table に独立して適用される。
 
-## 入力ソース定義（`zmk,chord-input-source`）
+### 関連する ZMK 側の Kconfig（BLE / Split 構成での推奨値）
 
-`&cdis_src <source-id>` とホスト入力ソース同期は、名前付きの `zmk,chord-input-source`
-ノード定義を共通に参照する（最大 16 件）。
+以下はいずれも ZMK / Zephyr 標準の Kconfig シンボルであり、ZMK ソースを変更せずキーボード（Split 構成では central 側）の `.conf` で調整できる。BLE 接続時のローマ字バースト出力やポインティングデバイス・ホスト同期併用時のレポート欠落防止に有効（背景と制約は [Design and Architecture](design.md) を参照）：
+
+| symbol | ZMK 既定値 | 推奨目安 | 用途 |
+| --- | ---: | ---: | --- |
+| `CONFIG_ZMK_BLE_KEYBOARD_REPORT_QUEUE_SIZE` | 20 | 40 | BLE キーボード HID レポート送信キュー長（複数仮名の同時フラッシュ吸収） |
+| `CONFIG_BT_L2CAP_TX_BUF_COUNT` | 5（Split Central） | 8 | BLE L2CAP 送信バッファ数（ポインティング・ホスト同期との帯域競合緩和） |
+| `CONFIG_ZMK_SPLIT_BLE_CENTRAL_POSITION_QUEUE_SIZE` | 5 | 10 | Split BLE 子機からのキーイベント受信キュー長（Split central のみ） |
+
+## 入力ソース定義（`zmk,chord-input-source`）と接続先プロファイル（`zmk,chord-input-profile`）
+
+`&cdis_src <source-id>`、`&cdis_layer <mode>`、およびホスト入力ソース同期は、名前付きの
+`zmk,chord-input-source` ノード定義を共通に参照する（プロファイルごとに最大 16 件）。
+
+単一のソース定義を全接続先で共有する場合は従来どおりトップレベルへ配置する。接続先
+（`CDIS_EP_USB` / `CDIS_EP_BLE(n)`、`n = 0..15`）ごとに keycode やレイヤー・既定抑止状態を
+分けたい場合は、`zmk,chord-input-profile` ノード（最大 8 件）の子ノードとして配置する。
 
 ```dts
+#include <zmk-chordis/keys.h> /* CDIS_EP_USB / CDIS_EP_BLE(n) / CDIS_LAYER_* */
+
 / {
-    cdis_src_abc: cdis_src_abc {
-        compatible = "zmk,chord-input-source";
-        source-id = <0>;
-        layer = <0>;
-        keycode = <LANG2>;
+    /* USB と BLE#0 は macOS 用プロファイル */
+    cdis_profile_mac: cdis_profile_mac {
+        compatible = "zmk,chord-input-profile";
+        endpoints = <CDIS_EP_USB CDIS_EP_BLE(0)>;
+
+        en { compatible = "zmk,chord-input-source"; source-id = <0>; layer = <0>; keycode = <LANG2>; };
+        ja { compatible = "zmk,chord-input-source"; source-id = <1>; layer = <LAYER_NAGINATA>; keycode = <LANG1>; };
     };
 
-    cdis_src_ja: cdis_src_ja {
-        compatible = "zmk,chord-input-source";
-        source-id = <1>;
-        layer = <LAYER_NAGINATA>;
-        keycode = <LANG1>;
+    /* BLE#1 は Windows 用プロファイル */
+    cdis_profile_win: cdis_profile_win {
+        compatible = "zmk,chord-input-profile";
+        endpoints = <CDIS_EP_BLE(1)>;
+
+        en { compatible = "zmk,chord-input-source"; source-id = <0>; layer = <0>; keycode = <INT5>; };
+        ja { compatible = "zmk,chord-input-source"; source-id = <1>; layer = <LAYER_NAGINATA>; keycode = <INT4>; };
     };
 
-    /* 複数ソースを同一レイヤーや別レイヤーへマップ可能 */
-    cdis_src_ko: cdis_src_ko {
-        compatible = "zmk,chord-input-source";
-        source-id = <2>;
-        layer = <LAYER_KOREAN>;
-        keycode = <LC(LS(K))>;
+    /* endpoints 省略は既定（フォールバック）プロファイル */
+    cdis_profile_default: cdis_profile_default {
+        compatible = "zmk,chord-input-profile";
+        suppress-layer-default; /* 起動時デフォルト通常配列 */
+
+        en { compatible = "zmk,chord-input-source"; source-id = <0>; layer = <0>; keycode = <LANG2>; };
+        ja { compatible = "zmk,chord-input-source"; source-id = <1>; layer = <LAYER_NAGINATA>; keycode = <LANG1>; };
     };
 };
 ```
 
 | property | 必須 / 既定 | 用途 |
 | --- | --- | --- |
-| `source-id` | 必須（`0..=254`） | 入力ソース ID（重複・`255` はビルドエラー）。`0` が基準の英数ソース、`1..=254` は対等 |
-| `layer` | 任意（既定 `0`） | 対応するキーボードレイヤー（`0` は default layer） |
-| `keycode` | 必須 | `&cdis_src` 押下時に OS へ送る単一 ZMK encoded keycode（無送信なら明示的に `0` または `NONE`） |
+| `endpoints`（profile） | 任意（省略時は既定プロファイル） | 適用する接続先 ID 配列（`CDIS_EP_USB`, `CDIS_EP_BLE(0..15)`） |
+| `suppress-layer-default`（profile） | 任意（boolean、既定 `false`） | 起動時およびリセット時のレイヤー抑止初期値 |
+| `source-id`（source） | 必須（`0..=254`） | 入力ソース ID（同一プロファイル内の重複・`255` はビルドエラー）。`0` が基準の英数ソース、`1..=254` は対等 |
+| `layer`（source） | 任意（既定 `0`） | 対応するキーボードレイヤー（`0` は default layer） |
+| `keycode`（source） | 必須 | `&cdis_src` 押下時に OS へ送る単一 ZMK encoded keycode（無送信なら明示的に `0` または `NONE`） |
 
-keymap には `&cdis_src 0`（英数）、`&cdis_src 1`（日本語）のように配置する。
+keymap には `&cdis_src 0`（英数）、`&cdis_src 1`（日本語）、および必要に応じて
+`&cdis_layer CDIS_LAYER_TOGGLE` / `CDIS_LAYER_ENABLE` / `CDIS_LAYER_DISABLE` を配置する。
+プロファイル定義と `&cdis_layer` は `CONFIG_ZMK_CHORDIS_HOST_SYNC=n` でも動作する。
 
-## ホスト入力ソース同期（オプトイン・プロトコル v2）
+## ホスト入力ソース同期（オプトイン・プロトコル v3）
 
 `build.yaml` の central ターゲットに `snippet: chordis-host-sync-hid` を追加し、
-上記の `zmk,chord-input-source` ノードで各入力ソース ID とレイヤーの対応を定義する。
-`zmk,chord-input-source` が未定義、または `layer > 0` のソースが 0 件のままビルドした場合は
+上記の `zmk,chord-input-source` / `zmk,chord-input-profile` ノードで各入力ソース ID と
+レイヤーの対応を定義する。アクティブプロファイルに `layer > 0` のソースが 0 件の場合は
 ビルドエラーにはならず、レイヤー自動連動が自動で無効（`source_id` 同期のみ）になる。
-ホスト OS に `chordis-bridge` を入れていない端末でも、同じ `zmk,chord-input-source`
-定義を使って手動の `&cdis_src <id>` でそのまま動作する。
+ホスト OS に `chordis-bridge` を入れていない端末でも、同じプロファイル定義を使って手動の
+`&cdis_src <id>` / `&cdis_layer <mode>` でそのまま動作する。
 
-- **多言語・複数入力ソースマッピング**:
-  プロトコル v2 ではホストから数値入力ソース ID（`0..=254`、`0xFF` = 未マップ）を
-  受信し、`zmk,chord-input-source` で定義した `layer` へ自動的に切り替える。
-  複数の `source-id` が同じレイヤーを共有することも、別々のレイヤーを持つこともできる。
+- **多言語・複数入力ソースマッピング＋双方向同期**:
+  プロトコル v3 ではホストから数値入力ソース ID（`0..=254`、`0xFF` = 未マップ）と
+  `SUPPRESS_LAYER` を受信して自動同期するとともに、キーボード側の `&cdis_layer` 切替を
+  `EVT` でホスト UI へ即時反映し、`&cdis_src`・`&cdis_layer`・エンドポイント切替時の
+  オンデマンド生存確認（既定 500 ms）により bridge 異常終了時も自動で通常動作へ復帰する。
 - **通常配列（Chordis 未使用）での単体利用**: `CONFIG_ZMK_BEHAVIOR_CHORDIS=n` の
   キーボードでも `CONFIG_ZMK_CHORDIS_HOST_SYNC=y`（または snippet）を有効化できる。
   この場合 `zmk,chord-input-source` を定義しなくてもビルドでき、数値 `source_id` /

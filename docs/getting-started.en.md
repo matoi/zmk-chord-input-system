@@ -180,6 +180,23 @@ continuation list:
 };
 ```
 
+### Recommended ZMK Kconfig for BLE / Split setups (optional)
+
+Because romaji output emits multiple keystrokes per kana (2–10 HID reports
+including press and release), rapid chorded bursts over BLE—especially when
+combined with a pointing device or `chordis-host-sync-hid`—benefit from raising
+ZMK's standard BLE queue/buffer Kconfig options in your keyboard (or split
+central) `.conf` file (no ZMK source changes required):
+
+```kconfig
+# Expand BLE keyboard HID report queue (default 20 -> 40)
+CONFIG_ZMK_BLE_KEYBOARD_REPORT_QUEUE_SIZE=40
+# Increase BLE L2CAP TX buffers (helps with split / pointing / host sync contention)
+CONFIG_BT_L2CAP_TX_BUF_COUNT=8
+# Expand split peripheral-to-central key event queue (split central only; default 5 -> 10)
+CONFIG_ZMK_SPLIT_BLE_CENTRAL_POSITION_QUEUE_SIZE=10
+```
+
 For exact behavior and additional properties, follow the links from
 [Reference](reference.en.md) to the
 [Chordis Input Specification](chordis-spec.md).
