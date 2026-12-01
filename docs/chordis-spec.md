@@ -137,6 +137,7 @@ positionによってキーの役割を決める。
 - `&cdis_thumb_*`: 親指または追加シフトキー
 - `&cdis_src <source_id>`: 入力ソース（layer および OS 入力ソース）切替
 - `&cdis_pt_word`: 一時的ASCII passthrough
+- `&cdis_pt_hold`: 押下中のみのdefault layer passthrough（IME非切替）
 - その他のbinding: Chordis文法に直接参加しないキー
 
 Chord Input layerは最下位のnon-default layer、すなわちdefault layerの直上へ
@@ -1068,6 +1069,22 @@ deactivation:
 継続対象は英字、数字、modifierおよび`continue-list`とする。`strict-modifiers`が
 有効でexplicit modifierが押されている場合、英字・数字のbuilt-in継続を使わず
 `continue-list`で判定する。
+
+### 10.1 Passthrough Hold（`&cdis_pt_hold`）
+
+`&cdis_pt_hold`は押下している間だけChordisのpassthrough状態を有効化し、Chord Input
+layer上の全文字キー・親指キー・非`boundary-only`のpassthrough wrapperをdefault
+layerの同位置bindingへ直接透過させる（ZMKの`&mo 0`は下位レイヤーのため上位の
+Chord Input layerを覆せない代替）。
+
+- **press**: 保留中のChordis入力をcommit（`chordis_engine_commit_before_external_binding()`）
+  してからpassthrough状態をacquireする。commitに失敗した場合はacquireせずエラーを返す
+- **release**: 対応するpressでacquireしていた場合のみpassthrough状態をreleaseする
+- **IME・レイヤー非変更**: OSのIME切替keycodeは送信せず、active layerも変更しない。
+  押下中に押された透過先キー（マウスドラッグや修飾キー等）はpress時にdefault layer
+  bindingが固定されるため、`&cdis_pt_hold`を先に離しても物理releaseまで正常に継続する
+- **複数同時押下・他provider共存**: 位置別の押下状態と共有参照カウントにより、複数の
+  `&cdis_pt_hold`や`&cdis_pt_word`が重なっても互いの状態を壊さない
 
 ## 11. Implicit modifier provider
 

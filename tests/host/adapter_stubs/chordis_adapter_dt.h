@@ -493,6 +493,11 @@ extern const struct device __test_dev_zmk_behavior_chord_input_passthrough_word_
 #define TEST_DT_BINDING_pt_1_0 { .behavior_dev = "caps_word", .param1 = 0, .param2 = 0 }
 #define TEST_DT_PROP_pt_1_boundary_only 1
 
+/* ── zmk,behavior-chord-input-passthrough-hold (1 instance) ── */
+#define TEST_DT_FOREACH_zmk_behavior_chord_input_passthrough_hold(fn) fn(0)
+#define TEST_DT_NODE_zmk_behavior_chord_input_passthrough_hold_0 pt_hold_0
+#define TEST_DT_DEVNAME_pt_hold_0 "cdis_pt_hold"
+
 /* ── zmk,behavior-chord-input-passthrough-word (2 instances) ── */
 #define TEST_DT_FOREACH_zmk_behavior_chord_input_passthrough_word(fn) fn(0) fn(1)
 #define TEST_DT_NODE_zmk_behavior_chord_input_passthrough_word_0 ptw_0

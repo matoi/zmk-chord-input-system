@@ -28,6 +28,7 @@ keymaps.
 | `&cdis_thumb_l` | left thumb shift | tap-binding parameter |
 | `&cdis_thumb_r` | right thumb shift | tap-binding parameter |
 | `&cdis_pt_word` | temporary ASCII passthrough (defined by Naginata preset) | none |
+| `&cdis_pt_hold` | default-layer passthrough while held (no IME switch, defined by both presets) | none |
 | `&cdis_*` | preset or user-defined character | none |
 
 The layer-placement constraint and exact behavior are normative in the
@@ -42,6 +43,7 @@ Public Devicetree compatibles:
 | `zmk,behavior-chord-input-thumb` | 1 | shift and standalone tap |
 | `zmk,behavior-chord-input-source` | 1 | input source switching (`&cdis_src <source-id>`) |
 | `zmk,behavior-chord-input-passthrough` | 0 | external-binding wrapper |
+| `zmk,behavior-chord-input-passthrough-hold` | 0 | default-layer passthrough while held |
 | `zmk,behavior-chord-input-passthrough-word` | 0 | temporary ASCII mode |
 | `zmk,chord-input-config` | none | global configuration |
 | `zmk,chord-input-source` | none | input source definition (`source-id` / `layer` / `keycode`) |
@@ -220,6 +222,17 @@ layer).
 | `ime-keycode` | IME key on activation; defaults to `source-id = 0`'s `keycode` (`LANG2` if unregistered); `0` disables it |
 | `ime-restore-keycode` | IME key on deactivation; defaults to the saved pre-activation source's `keycode` (`LANG1` if unregistered); `0` disables it |
 | `strict-modifiers` | check alphanumerics against `continue-list` while modified |
+
+### Passthrough hold (`&cdis_pt_hold`)
+
+Enables default-layer passthrough while held without switching the OS IME or
+changing active layers. Useful for accessing default-layer mouse buttons or
+hold behaviors from a Chord Input layer (defined by both presets).
+
+```dts
+/* Place on a thumb or utility position on the Chord Input layer */
+&cdis_pt_hold
+```
 
 ### Stateful behaviors
 

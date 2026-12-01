@@ -1,0 +1,14 @@
+# Copyright (c) 2026 The ZMK Contributors
+# SPDX-License-Identifier: MIT
+
+description: |
+  Chordis Passthrough Hold Behavior.
+  Enables default-layer passthrough while held without switching the OS IME or
+  changing active layers. On press, pending chord input is committed before
+  passthrough is acquired; on release, passthrough is released. Useful for
+  accessing default-layer bindings (such as mouse buttons or hold behaviors)
+  while a Chord Input layer is active.
+
+compatible: "zmk,behavior-chord-input-passthrough-hold"
+
+include: zero_param.yaml

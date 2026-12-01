@@ -24,6 +24,10 @@ if ((NOT CONFIG_ZMK_SPLIT) OR CONFIG_ZMK_SPLIT_ROLE_CENTRAL)
     behaviors/behavior_cdis_passthrough.c
   )
   target_sources_ifdef(
+    CONFIG_ZMK_BEHAVIOR_CHORDIS_PASSTHROUGH_HOLD app PRIVATE
+    behaviors/behavior_cdis_passthrough_hold.c
+  )
+  target_sources_ifdef(
     CONFIG_ZMK_BEHAVIOR_CHORDIS_PASSTHROUGH_WORD app PRIVATE
     behaviors/behavior_cdis_passthrough_word.c
   )

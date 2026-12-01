@@ -122,6 +122,12 @@
             continue-list = <UNDERSCORE BACKSPACE DELETE MINUS>;
         };
 
+        /* === Passthrough hold (default layer while held, no IME switch) === */
+        cdis_pt_hold: cdis_pt_hold {
+            compatible = "zmk,behavior-chord-input-passthrough-hold";
+            #binding-cells = <0>;
+        };
+
         /* === Unified input source switch (&cdis_src <source_id>) === */
         cdis_src: cdis_src {
             compatible = "zmk,behavior-chord-input-source";
@@ -182,3 +188,6 @@
 
 /* Passthrough word (temporary ASCII mode) */
 #define CDIS_PT_WORD  &cdis_pt_word
+
+/* Passthrough hold (default layer while held, no IME switch) */
+#define CDIS_PT_HOLD  &cdis_pt_hold

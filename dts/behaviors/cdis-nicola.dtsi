@@ -138,6 +138,12 @@
          *                       unshifted  shift0   shift1  shift2    shift3
          */
 
+        /* === Passthrough hold (default layer while held, no IME switch) === */
+        cdis_pt_hold: cdis_pt_hold {
+            compatible = "zmk,behavior-chord-input-passthrough-hold";
+            #binding-cells = <0>;
+        };
+
         /* === Unified input source switch (&cdis_src <source_id>) === */
         cdis_src: cdis_src {
             compatible = "zmk,behavior-chord-input-source";
@@ -169,3 +175,6 @@
 /* Thumbs */
 #define CDIS_NICOLA_LH  &cdis_thumb_l SPACE
 #define CDIS_NICOLA_RH  &cdis_thumb_r SPACE
+
+/* Passthrough hold (default layer while held, no IME switch) */
+#define CDIS_PT_HOLD    &cdis_pt_hold

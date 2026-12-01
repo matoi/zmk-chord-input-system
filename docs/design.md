@@ -30,6 +30,7 @@ chordis は、ZMK 上で親指シフト系・同時打鍵系の日本語入力�
 | `behaviors/chordis_sources.c` | 統一入力ソース定義（`zmk,chord-input-source`）の登録と参照 |
 | `behaviors/behavior_cdis_source.c` | 入力ソース（layer と OS 切替キー）の切替（`&cdis_src`） |
 | `behaviors/behavior_cdis_passthrough.c` | modifier 等を包む passthrough adapter |
+| `behaviors/behavior_cdis_passthrough_hold.c` | 押下中のみの default layer passthrough |
 | `behaviors/behavior_cdis_passthrough_word.c` | 一時的な ASCII passthrough |
 | `behaviors/chordis_passthrough_state.c` | passthrough / passthrough-word の共有状態 |
 | `behaviors/behavior_cdis_kana.c` | 確定した kana ID の ZMK behavior 出力 |

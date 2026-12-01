@@ -8,6 +8,7 @@
  *   - behaviors/behavior_cdis_thumb.c
  *   - behaviors/behavior_cdis_source.c
  *   - behaviors/behavior_cdis_passthrough.c
+ *   - behaviors/behavior_cdis_passthrough_hold.c
  *   - behaviors/behavior_cdis_passthrough_word.c
  *   - behaviors/chordis_engine.c (with auto-off & position listeners enabled)
  *   - behaviors/chordis_host_sync.c
@@ -777,6 +778,151 @@ static void test_cdis_passthrough_word_lifecycle_and_strict_mods(void) {
           ZMK_BEHAVIOR_OPAQUE, "manual deactivate");
     CHECK(!chordis_is_pt_word_active(), "deactivated");
     expect_keycode_tap_at(0, LANG1, "LANG1 on manual off");
+
+    TEST_END();
+}
+
+/* ── 7b. behavior_cdis_passthrough_hold.c: passthrough hold ── */
+static void test_cdis_passthrough_hold_lifecycle(void) {
+    TEST_BEGIN("adapter pt_hold: commit, default-layer drag, overlap, pt_word coexistence, EAGAIN");
+
+    mock_set_keymap_binding(10, "mkp", 1);
+    mock_set_keymap_binding(15, "kp", X);
+    mock_set_keymap_binding(16, "kp", C);
+    mock_set_keymap_binding(30, "kp", SPACE);
+
+    /* 1. Pre-activation commit: pending kana commits before passthrough activates,
+     *    with zero OS IME keycodes emitted. */
+    CHECK(invoke_behavior("cdis_plain", 0, 5, CHORDIS_TEST_LAYER, 10, true) ==
+          ZMK_BEHAVIOR_OPAQUE, "buffer ka");
+    CHECK(invoke_behavior("cdis_plain", 0, 5, CHORDIS_TEST_LAYER, 15, false) ==
+          ZMK_BEHAVIOR_OPAQUE, "release ka before timeout");
+    CHECK(mock_event_count == 0, "ka still pending before pt_hold");
+
+    CHECK(invoke_behavior("cdis_pt_hold", 0, 35, CHORDIS_TEST_LAYER, 20, true) ==
+          ZMK_BEHAVIOR_OPAQUE, "pt_hold press");
+    CHECK(chordis_is_passthrough_behavior_active(), "pt_hold active");
+    CHECK(chordis_should_passthrough(), "passthrough active while pt_hold held");
+    CHECK(mock_event_count == 4, "expected ka (4) and no IME keycode, got %d",
+          mock_event_count);
+    expect_romaji_at(0, "ka");
+
+    /* 2. While held: HT char key, thumb key, and conditional passthrough all
+     *    invoke layer-0 bindings directly; boundary-only keeps inner binding. */
+    mock_event_count = 0;
+    CHECK(invoke_behavior("cdis_ht", 0, 10, CHORDIS_TEST_LAYER, 30, true) ==
+          ZMK_BEHAVIOR_OPAQUE, "HT char passes through to default layer");
+    expect_binding_at(0, MOCK_EVT_BINDING_PRESS, "mkp", 1, 0);
+
+    CHECK(invoke_behavior("cdis_thumb_l", SPACE, 30, CHORDIS_TEST_LAYER, 35, true) ==
+          ZMK_BEHAVIOR_OPAQUE, "thumb passes through to default layer");
+    CHECK(invoke_behavior("cdis_thumb_l", SPACE, 30, CHORDIS_TEST_LAYER, 40, false) ==
+          ZMK_BEHAVIOR_OPAQUE, "thumb release");
+    expect_binding_at(1, MOCK_EVT_BINDING_PRESS, "kp", SPACE, 0);
+    expect_binding_at(2, MOCK_EVT_BINDING_RELEASE, "kp", SPACE, 0);
+
+    CHECK(invoke_behavior("cdis_pt_ctrl", 0, 15, CHORDIS_TEST_LAYER, 45, true) ==
+          ZMK_BEHAVIOR_OPAQUE, "pt wrapper falls back to default layer");
+    CHECK(invoke_behavior("cdis_pt_ctrl", 0, 15, CHORDIS_TEST_LAYER, 50, false) ==
+          ZMK_BEHAVIOR_OPAQUE, "pt wrapper release");
+    expect_binding_at(3, MOCK_EVT_BINDING_PRESS, "kp", X, 0);
+    expect_binding_at(4, MOCK_EVT_BINDING_RELEASE, "kp", X, 0);
+
+    CHECK(invoke_behavior("cdis_bd_caps", 0, 16, CHORDIS_TEST_LAYER, 55, true) ==
+          ZMK_BEHAVIOR_OPAQUE, "boundary-only keeps inner binding during pt_hold");
+    CHECK(invoke_behavior("cdis_bd_caps", 0, 16, CHORDIS_TEST_LAYER, 60, false) ==
+          ZMK_BEHAVIOR_OPAQUE, "boundary-only release");
+    expect_binding_at(5, MOCK_EVT_BINDING_PRESS, "caps_word", 0, CHORDIS_TEST_LAYER);
+    expect_binding_at(6, MOCK_EVT_BINDING_RELEASE, "caps_word", 0, CHORDIS_TEST_LAYER);
+    CHECK(mock_event_count == 7, "exact passthrough binding events, got %d",
+          mock_event_count);
+
+    /* 3. Drag / release-order safety: releasing pt_hold BEFORE releasing pos 10
+     *    deactivates passthrough immediately yet still releases pos 10's saved
+     *    default-layer binding cleanly. */
+    mock_event_count = 0;
+    CHECK(invoke_behavior("cdis_pt_hold", 0, 35, CHORDIS_TEST_LAYER, 70, false) ==
+          ZMK_BEHAVIOR_OPAQUE, "pt_hold release while dragged key still held");
+    CHECK(!chordis_is_passthrough_behavior_active(), "pt_hold inactive after release");
+    CHECK(!chordis_should_passthrough(), "passthrough inactive after release");
+    CHECK(mock_event_count == 0, "no IME keycode emitted on pt_hold release");
+
+    CHECK(invoke_behavior("cdis_ht", 0, 10, CHORDIS_TEST_LAYER, 80, false) ==
+          ZMK_BEHAVIOR_OPAQUE, "dragged key release after pt_hold release");
+    CHECK(mock_event_count == 1, "saved default-layer release only, got %d",
+          mock_event_count);
+    expect_binding_at(0, MOCK_EVT_BINDING_RELEASE, "mkp", 1, 0);
+
+    /* Normal kana input resumes cleanly */
+    mock_event_count = 0;
+    CHECK(invoke_behavior("cdis_plain", 0, 5, CHORDIS_TEST_LAYER, 100, true) ==
+          ZMK_BEHAVIOR_OPAQUE, "kana after pt_hold");
+    CHECK(invoke_behavior("cdis_plain", 0, 5, CHORDIS_TEST_LAYER, 120, false) ==
+          ZMK_BEHAVIOR_OPAQUE, "kana release");
+    mock_advance_time(250);
+    CHECK(mock_event_count == 4, "normal ka output after pt_hold, got %d",
+          mock_event_count);
+    expect_romaji_at(0, "ka");
+
+    /* 4. Overlapping positions, duplicate press, spurious release, OOB pos */
+    CHECK(invoke_behavior("cdis_pt_hold", 0, 35, CHORDIS_TEST_LAYER, 300, true) ==
+          ZMK_BEHAVIOR_OPAQUE, "pt_hold pos 35 press");
+    CHECK(invoke_behavior("cdis_pt_hold", 0, 36, CHORDIS_TEST_LAYER, 305, true) ==
+          ZMK_BEHAVIOR_OPAQUE, "pt_hold pos 36 press");
+    CHECK(invoke_behavior("cdis_pt_hold", 0, 36, CHORDIS_TEST_LAYER, 308, true) ==
+          ZMK_BEHAVIOR_OPAQUE, "duplicate press on pos 36 ignored");
+    CHECK(invoke_behavior("cdis_pt_hold", 0, 35, CHORDIS_TEST_LAYER, 310, false) ==
+          ZMK_BEHAVIOR_OPAQUE, "pt_hold pos 35 release");
+    CHECK(chordis_is_passthrough_behavior_active(), "still active while pos 36 held");
+    CHECK(invoke_behavior("cdis_pt_hold", 0, 36, CHORDIS_TEST_LAYER, 320, false) ==
+          ZMK_BEHAVIOR_OPAQUE, "pt_hold pos 36 release");
+    CHECK(!chordis_is_passthrough_behavior_active(), "inactive once both released");
+    CHECK(invoke_behavior("cdis_pt_hold", 0, 36, CHORDIS_TEST_LAYER, 325, false) ==
+          ZMK_BEHAVIOR_OPAQUE, "extra release safe no-op");
+    CHECK(!chordis_is_passthrough_behavior_active(), "no underflow on extra release");
+    CHECK(invoke_behavior("cdis_pt_hold", 0, ZMK_KEYMAP_LEN, CHORDIS_TEST_LAYER, 330, true) ==
+          ZMK_BEHAVIOR_OPAQUE, "OOB press safely ignored");
+    CHECK(!chordis_is_passthrough_behavior_active(), "OOB press does not acquire");
+    CHECK(invoke_behavior("cdis_pt_hold", 0, ZMK_KEYMAP_LEN, CHORDIS_TEST_LAYER, 335, false) ==
+          ZMK_BEHAVIOR_OPAQUE, "OOB release safely ignored");
+
+    /* 5. Coexistence with &cdis_pt_word via shared refcount */
+    mock_dispatch_emitted_keycodes = true;
+    CHECK(invoke_behavior("cdis_pt_word", 0, 42, CHORDIS_TEST_LAYER, 400, true) ==
+          ZMK_BEHAVIOR_OPAQUE, "activate pt_word");
+    CHECK(chordis_is_pt_word_active(), "pt_word active");
+    mock_event_count = 0;
+    CHECK(invoke_behavior("cdis_pt_hold", 0, 35, CHORDIS_TEST_LAYER, 410, true) ==
+          ZMK_BEHAVIOR_OPAQUE, "pt_hold press during pt_word");
+    CHECK(invoke_behavior("cdis_pt_hold", 0, 35, CHORDIS_TEST_LAYER, 420, false) ==
+          ZMK_BEHAVIOR_OPAQUE, "pt_hold release during pt_word");
+    CHECK(chordis_is_pt_word_active(), "pt_word remains active after pt_hold release");
+    CHECK(chordis_is_passthrough_behavior_active(), "passthrough stays active for pt_word");
+    CHECK(mock_event_count == 0, "no spurious IME events during coexistence");
+    CHECK(invoke_behavior("cdis_pt_word", 0, 42, CHORDIS_TEST_LAYER, 430, true) ==
+          ZMK_BEHAVIOR_OPAQUE, "deactivate pt_word");
+    CHECK(!chordis_is_pt_word_active(), "pt_word deactivated");
+    CHECK(!chordis_is_passthrough_behavior_active(), "passthrough fully inactive");
+
+    /* 6. Release-pending guard: press returns -EAGAIN without acquiring */
+    mock_binding_release_error = -EAGAIN;
+    struct zmk_behavior_binding stuck = { .behavior_dev = "kp", .param1 = A };
+    struct zmk_behavior_binding_event ev = { .position = 9, .timestamp = 500 };
+    CHECK(chordis_binding_release_or_defer(&stuck, ev) == -EAGAIN, "arm retry");
+    CHECK(invoke_behavior("cdis_pt_hold", 0, 35, CHORDIS_TEST_LAYER, 505, true) ==
+          -EAGAIN, "pt_hold press blocked while release pending");
+    CHECK(!chordis_is_passthrough_behavior_active(), "must not acquire on EAGAIN");
+    CHECK(invoke_behavior("cdis_pt_hold", 0, 35, CHORDIS_TEST_LAYER, 510, false) ==
+          ZMK_BEHAVIOR_OPAQUE, "release after blocked press is safe no-op");
+    mock_binding_release_error = 0;
+    mock_advance_time(530);
+    CHECK(!chordis_binding_release_pending(), "retry cleared");
+    CHECK(invoke_behavior("cdis_pt_hold", 0, 35, CHORDIS_TEST_LAYER, 540, true) ==
+          ZMK_BEHAVIOR_OPAQUE, "pt_hold recovers after retry cleared");
+    CHECK(chordis_is_passthrough_behavior_active(), "acquired after recovery");
+    CHECK(invoke_behavior("cdis_pt_hold", 0, 35, CHORDIS_TEST_LAYER, 550, false) ==
+          ZMK_BEHAVIOR_OPAQUE, "pt_hold cleanup release");
+    CHECK(!chordis_is_passthrough_behavior_active(), "cleanly released");
 
     TEST_END();
 }
@@ -1834,6 +1980,7 @@ int main(void) {
     test_cdis_deferred_layer_to_layer_switch();
     test_cdis_passthrough_and_boundary_only();
     test_cdis_passthrough_word_lifecycle_and_strict_mods();
+    test_cdis_passthrough_hold_lifecycle();
     test_cdis_kana_behavior();
     test_external_passthrough_provider_abi();
     test_auto_off_keycode_listener();

@@ -49,6 +49,7 @@ compile_runner "$test_tmp/test_tracker_overflow" \
     "$repo_root/behaviors/behavior_cdis_thumb.c" \
     "$repo_root/behaviors/behavior_cdis_source.c" \
     "$repo_root/behaviors/behavior_cdis_passthrough.c" \
+    "$repo_root/behaviors/behavior_cdis_passthrough_hold.c" \
     "$repo_root/behaviors/behavior_cdis_passthrough_word.c" \
     "$repo_root/behaviors/chordis_char_combo.c" \
     "$repo_root/behaviors/chordis_engine.c" \

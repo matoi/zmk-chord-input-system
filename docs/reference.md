@@ -28,6 +28,7 @@ English version: [reference.en.md](reference.en.md)
 | `&cdis_thumb_l` | 左親指シフト | tap binding の parameter |
 | `&cdis_thumb_r` | 右親指シフト | tap binding の parameter |
 | `&cdis_pt_word` | 一時的な ASCII passthrough（薙刀式 preset が定義） | なし |
+| `&cdis_pt_hold` | 押下中のみの default layer passthrough（IME 非切替、両 preset が定義） | なし |
 | `&cdis_*` | プリセットまたは macro で定義した文字 | なし |
 
 chord-input layer の配置条件と各 behavior の正確な動作は
@@ -42,6 +43,7 @@ chord-input layer の配置条件と各 behavior の正確な動作は
 | `zmk,behavior-chord-input-thumb` | 1 | シフトと単独 tap |
 | `zmk,behavior-chord-input-source` | 1 | 入力ソース切替（`&cdis_src <source-id>`） |
 | `zmk,behavior-chord-input-passthrough` | 0 | 外部 binding wrapper |
+| `zmk,behavior-chord-input-passthrough-hold` | 0 | 押下中のみの default layer passthrough |
 | `zmk,behavior-chord-input-passthrough-word` | 0 | 一時的 ASCII mode |
 | `zmk,chord-input-config` | なし | global config |
 | `zmk,chord-input-source` | なし | 入力ソース定義（`source-id` / `layer` / `keycode`） |
@@ -215,6 +217,17 @@ Chord Input layer 側の独自配置同士で modifier を重ね押し（modifie
 | `ime-keycode` | activation 時の IME key。省略時は `source-id = 0` の `keycode`（未登録なら `LANG2`）、`0` で無効 |
 | `ime-restore-keycode` | deactivation 時の IME key。省略時は起動前ソースの `keycode`（未登録なら `LANG1`）、`0` で無効 |
 | `strict-modifiers` | modifier 中は英数キーも `continue-list` で判定 |
+
+### Passthrough Hold（`&cdis_pt_hold`）
+
+押下している間だけ default layer の同位置 binding へ透過させる behavior。IME 切替や
+レイヤー切替を行わずにマウスキーや default layer 固有の binding を使いたい場合に
+配置する（両プリセットが `&cdis_pt_hold` を定義）。
+
+```dts
+/* Chord Input layer の親指位置などに配置 */
+&cdis_pt_hold
+```
 
 ### 状態を持つ Behavior
 
