@@ -258,7 +258,7 @@
 #define KANA_HANDAKUTEN_L 187  /* 左手半濁音マーカー (V key in naginata; right-hand kana) */
 #define KANA_HANDAKUTEN_R 188  /* 右手半濁音マーカー (M key in naginata; left-hand kana) */
 
-/* === Additional extended kana (外来音: ヴァ行・てゅ・でゅ・ふゅ) === */
+/* === Additional extended kana (外来音: ヴァ行・てゅ・でゅ・ふゅ・ぢぇ・つぁ・クァ/グァ行) === */
 #define KANA_VA   189  /* ゔぁ → va    */
 #define KANA_VI   190  /* ゔぃ → vi    */
 #define KANA_VE   191  /* ゔぇ → ve    */
@@ -267,8 +267,20 @@
 #define KANA_TYU2 194  /* てゅ → thu   */
 #define KANA_DYU2 195  /* でゅ → dhu   */
 #define KANA_FYU  196  /* ふゅ → huxyu */
+#define KANA_DYE  197  /* ぢぇ → dixe  */
+#define KANA_TSA  198  /* つぁ → tuxa  */
+#define KANA_KWA  199  /* くぁ → kuxa  */
+#define KANA_KWI  200  /* くぃ → kuxi  */
+#define KANA_KWE  201  /* くぇ → kuxe  */
+#define KANA_KWO  202  /* くぉ → kuxo  */
+#define KANA_KWA2 203  /* くゎ → kuxwa */
+#define KANA_GWA  204  /* ぐぁ → guxa  */
+#define KANA_GWI  205  /* ぐぃ → guxi  */
+#define KANA_GWE  206  /* ぐぇ → guxe  */
+#define KANA_GWO  207  /* ぐぉ → guxo  */
+#define KANA_GWA2 208  /* ぐゎ → guxwa */
 
-#define KANA_COUNT 197
+#define KANA_COUNT 209
 
 /*
  * CDIS_KEY — embed a raw ZMK keycode in a kana face slot.

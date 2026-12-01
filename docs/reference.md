@@ -297,7 +297,9 @@ property 間の意味的な関係は [Chordis 入力仕様](chordis-spec.md)を�
 
 独自の 2 文字または 3 文字コンボは Devicetree node で登録する。順序を入れ替えた
 node は不要。`kana-c` を指定すると、2 キー部分集合では出力せず 3 キー同時押し
-だけで成立する直接 3 キーコンボになる。
+だけで成立する直接 3 キーコンボになる。出力先には `result`（かな ID または
+`CDIS_KEY()`）または `bindings`（単一の ZMK behavior binding。成立時に tap 実行）
+のいずれか一方を指定する。
 
 ```dts
 / {
@@ -317,6 +319,14 @@ node は不要。`kana-c` を指定すると、2 キー部分集合では出力�
         kana-c = <KANA_I>;
         result = <KANA_TI2>;
     };
+
+    cdis_combo_eisu: cdis_combo_eisu {
+        compatible = "zmk,chord-input-char-combo";
+        kana-a = <KANA_KA>;
+        kana-b = <KANA_SMALL_TU>;
+        bindings = <&cdis_src 0>;
+        match-mode = "unshifted-only";
+    };
 };
 ```
 
@@ -324,11 +334,15 @@ node は不要。`kana-c` を指定すると、2 キー部分集合では出力�
 `kana[0]` 同士のみ）、`"active-face-only"`（非シフト時は `kana[0]` 同士、シフト時は
 現在シフト面同士のみ）、`"shifted-only"`（シフト中のみ）を指定できる。
 
+プリセットの特定コンボを無効化したい場合は、include 後に `status = "disabled";` を
+設定する（例: `&cdis_combo_ng_eisu { status = "disabled"; };`）。
+
 ## Kconfig
 
 | symbol | default | range | 用途 |
 | --- | ---: | ---: | --- |
-| `CONFIG_ZMK_CHORDIS_MAX_CHAR_COMBOS` | 128 | 1–512 | 登録できる文字コンボ数 |
+| `CONFIG_ZMK_CHORDIS_MAX_CHAR_COMBOS` | 160 | 1–512 | 登録できる文字コンボ数 |
+| `CONFIG_ZMK_CHORDIS_MAX_COMBO_BINDINGS` | 16 | 1–64 | `bindings` を使う文字コンボ数 |
 | `CONFIG_ZMK_CHORDIS_MAX_TRACKERS` | 10 | 2–32 | tracker table ごとの要素数 |
 | `CONFIG_ZMK_CHORDIS_HT_MAX_CAPTURED_EVENTS` | 8 | 4–32 | 未確定 hold-tap 中に捕捉するイベント上限 |
 | `CONFIG_ZMK_CHORDIS_HOST_SYNC` | `n` | `y`/`n` | ベンダー HID によるホスト IME 同期を有効化（central のみ） |

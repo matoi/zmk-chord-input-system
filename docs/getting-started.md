@@ -73,8 +73,10 @@ English version: [getting-started.en.md](getting-started.en.md)
 macro。実機の物理 layout に合わせてブロックの間へ追加 binding を置くか、
 個々の `&cdis_ng_*` binding を直接配置する。
 
-この preset は文字 behavior、center-shift thumb、拗音・濁音・半濁音・小書き・
-外来音の文字コンボを含む。一部の文字面には cursor や backspace も含まれる。
+この preset は薙刀式（v18 トップ版）の文字 behavior、center-shift thumb、
+拗音・濁音・半濁音・小書き・外来音・特殊 2 キーコンボ（`V+M`→`RET`、
+`F+G`→`&cdis_src 0`、`H+J`→`&cdis_src 1`）を含む。一部の文字面には cursor や
+backspace も含まれる。
 
 ## NICOLA プリセット
 

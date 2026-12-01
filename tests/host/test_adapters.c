@@ -965,6 +965,53 @@ static void test_dt_char_combo_2key_and_3key(void) {
     chordis_on_char_released(r2);
     chordis_on_char_released(r1);
 
+    /* Behavior-binding 2-key combo registered with bindings = <&cdis_src 0>
+     * and match-mode = "unshifted-only": NU/MA + NE/TI. */
+    mock_event_count = 0;
+    uint32_t k_nu[CHORDIS_KANA_SLOTS] = { KANA_NU, KANA_MA, KANA_NONE, KANA_NONE, KANA_NONE };
+    uint32_t k_ne[CHORDIS_KANA_SLOTS] = { KANA_NE, KANA_TI, KANA_NONE, KANA_NONE, KANA_NONE };
+    struct zmk_behavior_binding_event fp = { .layer = CHORDIS_TEST_LAYER, .position = 13, .timestamp = 250 };
+    struct zmk_behavior_binding_event gp = { .layer = CHORDIS_TEST_LAYER, .position = 14, .timestamp = 265 };
+    struct zmk_behavior_binding_event gr = { .layer = CHORDIS_TEST_LAYER, .position = 14, .timestamp = 285 };
+    struct zmk_behavior_binding_event fr = { .layer = CHORDIS_TEST_LAYER, .position = 13, .timestamp = 295 };
+
+    chordis_on_char_pressed(k_nu, fp, NULL);
+    chordis_on_char_pressed(k_ne, gp, NULL);
+    chordis_on_char_released(gr);
+    chordis_on_char_released(fr);
+    CHECK(mock_event_count == 2,
+          "DT binding combo tapped &cdis_src 0 (press+release), got %d events", mock_event_count);
+    CHECK(mock_event_log[0].kind == MOCK_EVT_BINDING_PRESS &&
+              mock_event_log[0].behavior_dev != NULL &&
+              strcmp(mock_event_log[0].behavior_dev, "cdis_src") == 0 &&
+              mock_event_log[0].value == 0,
+          "DT binding combo pressed cdis_src 0");
+    CHECK(mock_event_log[1].kind == MOCK_EVT_BINDING_RELEASE &&
+              mock_event_log[1].behavior_dev != NULL &&
+              strcmp(mock_event_log[1].behavior_dev, "cdis_src") == 0 &&
+              mock_event_log[1].value == 0,
+          "DT binding combo released cdis_src 0");
+
+    /* Shifted NU+NE must NOT trigger unshifted-only &cdis_src 0: emits "mati". */
+    mock_event_count = 0;
+    struct zmk_behavior_binding thumb_tap = { .behavior_dev = "kp", .param1 = SPACE, .param2 = 0 };
+    struct zmk_behavior_binding_event tp  = { .layer = CHORDIS_TEST_LAYER, .position = 30, .timestamp = 400 };
+    struct zmk_behavior_binding_event sfp = { .layer = CHORDIS_TEST_LAYER, .position = 13, .timestamp = 410 };
+    struct zmk_behavior_binding_event sgp = { .layer = CHORDIS_TEST_LAYER, .position = 14, .timestamp = 420 };
+    struct zmk_behavior_binding_event sgr = { .layer = CHORDIS_TEST_LAYER, .position = 14, .timestamp = 440 };
+    struct zmk_behavior_binding_event sfr = { .layer = CHORDIS_TEST_LAYER, .position = 13, .timestamp = 450 };
+    struct zmk_behavior_binding_event tr  = { .layer = CHORDIS_TEST_LAYER, .position = 30, .timestamp = 460 };
+
+    chordis_on_thumb_pressed(CHORDIS_SHIFT_0, &thumb_tap, tp);
+    chordis_on_char_pressed(k_nu, sfp, NULL);
+    chordis_on_char_pressed(k_ne, sgp, NULL);
+    chordis_on_char_released(sgr);
+    chordis_on_char_released(sfr);
+    chordis_on_thumb_released(CHORDIS_SHIFT_0, tr);
+    CHECK(mock_event_count == 8,
+          "shifted NU+NE emitted mati (8 events), got %d", mock_event_count);
+    expect_romaji_at(0, "mati");
+
     TEST_END();
 }
 

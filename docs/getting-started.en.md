@@ -73,9 +73,10 @@ The `CDIS_NAGINATA_*` macros expand to five-key left/right blocks and thumb
 bindings. Add intervening bindings to fit the physical layout, or place the
 individual `&cdis_ng_*` bindings directly.
 
-This preset includes character behaviors, center-shift thumbs, and yōon,
-dakuten, handakuten, small-kana, and gairaion character combos. Some faces
-produce cursor or backspace keycodes.
+This preset implements Naginata (v18 Top Edition), including character
+behaviors, center-shift thumbs, yōon, dakuten, handakuten, small-kana,
+gairaion, and special 2-key combos (`V+M`→`RET`, `F+G`→`&cdis_src 0`,
+`H+J`→`&cdis_src 1`). Some faces produce cursor or backspace keycodes.
 
 ## NICOLA Preset
 

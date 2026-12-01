@@ -1040,6 +1040,8 @@ static void tracker_free(struct key_tracker *t) {
 }
 
 static void output_kana(uint32_t kana_code, int64_t timestamp);
+static void output_combo_result(uint32_t result, uint32_t position,
+                                int64_t pressed_ts, int64_t invoke_ts);
 
 static struct zmk_behavior_binding_event
 tracker_event_at(const struct key_tracker *t, int64_t timestamp) {
@@ -1517,10 +1519,29 @@ struct char_combo {
     uint8_t  match_mode; /* enum chordis_combo_match_mode */
 };
 
+/* Behavior-binding combo results are encoded in [CHORDIS_COMBO_BINDING_BASE,
+ * CDIS_RAW_KEYCODE_THRESHOLD) so they never collide with kana IDs (< KANA_COUNT)
+ * or ZMK encoded keycodes (>= CDIS_RAW_KEYCODE_THRESHOLD), keeping struct
+ * char_combo compact at 20 bytes. */
+#define CHORDIS_COMBO_BINDING_BASE 0xF000u
+
+_Static_assert(KANA_COUNT < CHORDIS_COMBO_BINDING_BASE,
+               "KANA_COUNT overlaps CHORDIS_COMBO_BINDING_BASE");
+_Static_assert(CHORDIS_COMBO_BINDING_BASE + CONFIG_ZMK_CHORDIS_MAX_COMBO_BINDINGS <=
+                   CDIS_RAW_KEYCODE_THRESHOLD,
+               "combo binding handles overlap CDIS_RAW_KEYCODE_THRESHOLD");
+
 static struct char_combo combo_table[CONFIG_ZMK_CHORDIS_MAX_CHAR_COMBOS];
 static int combo_count = 0;
+static struct zmk_behavior_binding combo_bindings[CONFIG_ZMK_CHORDIS_MAX_COMBO_BINDINGS];
+static uint32_t combo_binding_count = 0;
 static enum chordis_combo_match_mode default_combo_match_mode =
     CHORDIS_COMBO_MATCH_ANY_FACE;
+
+static inline bool is_combo_binding_result(uint32_t result) {
+    return result >= CHORDIS_COMBO_BINDING_BASE &&
+           result < CDIS_RAW_KEYCODE_THRESHOLD;
+}
 
 #define COMBO_MODE_BIT(m) (UINT8_C(1) << (m))
 #define COMBO_UNSHIFTED_FACE0_MASK                                                                 \
@@ -1616,7 +1637,7 @@ static void ensure_combo_index_locked(void) {
         uint32_t cc = combo_table[i].kana_c;
         uint32_t cr = combo_table[i].result;
         if (ca >= KANA_COUNT || cb >= KANA_COUNT || cc >= KANA_COUNT ||
-            cr >= KANA_COUNT) {
+            (!is_combo_binding_result(cr) && cr >= KANA_COUNT)) {
             combo_has_ext_id = true;
         }
         if (cc != KANA_NONE) {
@@ -1653,6 +1674,9 @@ static void ensure_combo_index_locked(void) {
             continue;
         }
         uint32_t cr = combo_table[c].result;
+        if (is_combo_binding_result(cr)) {
+            continue;
+        }
         bool cr_chains = cr < KANA_COUNT
                              ? kana_bm_test(unshifted_face0_bm, cr)
                              : is_combo_candidate_linear(cr, COMBO_UNSHIFTED_FACE0_MASK, false);
@@ -1747,6 +1771,58 @@ void chordis_register_char_combo_with_mode(uint32_t kana_a, uint32_t kana_b,
 void chordis_register_char_combo(uint32_t kana_a, uint32_t kana_b, uint32_t result) {
     chordis_register_char_combo3_with_mode(kana_a, kana_b, KANA_NONE, result,
                                            CHORDIS_COMBO_MATCH_INHERIT);
+}
+
+void chordis_register_char_combo3_binding_with_mode(
+    uint32_t kana_a, uint32_t kana_b, uint32_t kana_c,
+    const struct zmk_behavior_binding *binding,
+    enum chordis_combo_match_mode match_mode) {
+    if (binding == NULL || binding->behavior_dev == NULL) {
+        LOG_ERR("char combo binding is NULL");
+        return;
+    }
+    ENGINE_LOCK();
+    if (combo_count >= CONFIG_ZMK_CHORDIS_MAX_CHAR_COMBOS) {
+        LOG_WRN("char combo table full (%d)", CONFIG_ZMK_CHORDIS_MAX_CHAR_COMBOS);
+        ENGINE_UNLOCK();
+        return;
+    }
+    if (combo_binding_count >= CONFIG_ZMK_CHORDIS_MAX_COMBO_BINDINGS) {
+        LOG_WRN("char combo binding table full (%d)",
+                CONFIG_ZMK_CHORDIS_MAX_COMBO_BINDINGS);
+        ENGINE_UNLOCK();
+        return;
+    }
+    uint32_t bidx = combo_binding_count++;
+    combo_bindings[bidx] = *binding;
+    uint32_t handle = CHORDIS_COMBO_BINDING_BASE + bidx;
+    combo_table[combo_count].kana_a = kana_a;
+    combo_table[combo_count].kana_b = kana_b;
+    combo_table[combo_count].kana_c = kana_c;
+    combo_table[combo_count].result = handle;
+    combo_table[combo_count].match_mode = (uint8_t)match_mode;
+    combo_count++;
+    combo_index_dirty = true;
+    LOG_DBG("registered char combo binding: %d + %d (+ %d) -> %s(%u) mode=%d (total=%d)",
+            kana_a, kana_b, kana_c, binding->behavior_dev, binding->param1,
+            match_mode, combo_count);
+    ENGINE_UNLOCK();
+}
+
+void chordis_register_char_combo_binding_with_mode(
+    uint32_t kana_a, uint32_t kana_b,
+    const struct zmk_behavior_binding *binding,
+    enum chordis_combo_match_mode match_mode) {
+    chordis_register_char_combo3_binding_with_mode(kana_a, kana_b, KANA_NONE,
+                                                   binding, match_mode);
+}
+
+void chordis_register_char_combo_binding(
+    uint32_t kana_a, uint32_t kana_b,
+    const struct zmk_behavior_binding *binding) {
+    chordis_register_char_combo3_binding_with_mode(kana_a, kana_b, KANA_NONE,
+                                                   binding,
+                                                   CHORDIS_COMBO_MATCH_INHERIT);
 }
 
 static bool is_combo_candidate(uint32_t kana_id) {
@@ -1864,6 +1940,9 @@ static bool any_face_is_stage2_partner(const uint32_t kana[CHORDIS_KANA_SLOTS]) 
 
 static uint32_t lookup_chain_stage2_unshifted(
     uint32_t inter, const uint32_t key3[CHORDIS_KANA_SLOTS]) {
+    if (is_combo_binding_result(inter)) {
+        return KANA_NONE;
+    }
     for (int k = 0; k < CHORDIS_KANA_SLOTS; k++) {
         if (key3[k] == KANA_NONE) {
             continue;
@@ -2182,6 +2261,8 @@ static uint32_t lookup_shifted_combo(const uint32_t kana_a[CHORDIS_KANA_SLOTS],
 /* ── Forward declarations ─────────────────────────────────── */
 
 static void output_kana(uint32_t kana_code, int64_t timestamp);
+static void output_combo_result(uint32_t result, uint32_t position,
+                                int64_t pressed_ts, int64_t invoke_ts);
 static void output_shifted_kana(const uint32_t kana[CHORDIS_KANA_SLOTS],
                                 enum chordis_thumb_side side,
                                 int64_t timestamp);
@@ -3455,7 +3536,8 @@ static void chordis_on_char_pressed_locked(const uint32_t kana[CHORDIS_KANA_SLOT
             if (chain_result != KANA_NONE) {
                 /* Chained 3-key combo resolved (e.g. じょ) */
                 LOG_DBG("chained combo: → %d", chain_result);
-                output_kana(chain_result, t1->pressed_ts);
+                output_combo_result(chain_result, t1->position,
+                                    t1->pressed_ts, event.timestamp);
                 tracker_free(t1);
                 tracker_free(t2);
                 combo_pending_clear();
@@ -3517,7 +3599,8 @@ static void chordis_on_char_pressed_locked(const uint32_t kana[CHORDIS_KANA_SLOT
                 /* Case B (or Case C with d1 <= d2, or released t2): resolve
                  * (t1, t2) and buffer t3 in CHAR_WAIT. */
                 if (direct12 != KANA_NONE) {
-                    output_kana(direct12, t1->pressed_ts);
+                    output_combo_result(direct12, t1->position,
+                                        t1->pressed_ts, event.timestamp);
                 } else {
                     output_kana(t1->kana[0], t1->pressed_ts);
                     output_kana(t2->kana[0], t2->pressed_ts);
@@ -3619,7 +3702,8 @@ static void chordis_on_char_pressed_locked(const uint32_t kana[CHORDIS_KANA_SLOT
 
         if (combo_result != KANA_NONE) {
             LOG_DBG("CHAR_THUMB_WAIT combo: → %d", combo_result);
-            output_kana(combo_result, t1->pressed_ts);
+            output_combo_result(combo_result, t1->position,
+                                t1->pressed_ts, event.timestamp);
             tracker_free(t1);
             sm.thumb_used = true;
             buffered_interaction_clear();
@@ -3682,7 +3766,8 @@ static void chordis_on_char_pressed_locked(const uint32_t kana[CHORDIS_KANA_SLOT
 
         if (combo_result != KANA_NONE) {
             LOG_DBG("shifted combo: → %d", combo_result);
-            output_kana(combo_result, t1->pressed_ts);
+            output_combo_result(combo_result, t1->position,
+                                t1->pressed_ts, event.timestamp);
         } else {
             /* No combo — output buffered shifted, then new shifted.
              * The new char is emitted with the buffered side to preserve
@@ -3923,7 +4008,8 @@ static void chordis_on_char_released_locked(struct zmk_behavior_binding_event ev
             return;
         }
         if (result != KANA_NONE) {
-            output_kana(result, t1->pressed_ts);
+            output_combo_result(result, t1->position,
+                                t1->pressed_ts, event.timestamp);
         } else {
             output_kana(t1->kana[0], t1->pressed_ts);
             output_kana(t2->kana[0], t2->pressed_ts);
@@ -4126,7 +4212,9 @@ static void chordis_on_thumb_pressed_locked(enum chordis_thumb_side side,
                     uint32_t result =
                         lookup_any_combo(combo_first->kana, combo_second->kana);
                     if (result != KANA_NONE) {
-                        output_kana(result, combo_first->pressed_ts);
+                        output_combo_result(result, combo_first->position,
+                                            combo_first->pressed_ts,
+                                            event.timestamp);
                     } else {
                         output_kana(combo_first->kana[0],
                                     combo_first->pressed_ts);
@@ -4208,7 +4296,8 @@ static void chordis_on_thumb_pressed_locked(enum chordis_thumb_side side,
             }
             if (result != KANA_NONE) {
                 LOG_DBG("combo+thumb: → %d", result);
-                output_kana(result, t1->pressed_ts);
+                output_combo_result(result, t1->position,
+                                    t1->pressed_ts, event.timestamp);
             } else {
                 /* No combo — flush both as shifted */
                 output_shifted_kana(t1->kana, side, t1->pressed_ts);
@@ -4489,7 +4578,8 @@ static int chordis_engine_flush_locked(int64_t timestamp) {
             } else {
                 uint32_t result = lookup_any_combo(t1->kana, t2->kana);
                 if (result != KANA_NONE) {
-                    output_kana(result, t1->pressed_ts);
+                    output_combo_result(result, t1->position,
+                                        t1->pressed_ts, timestamp);
                 } else {
                     output_kana(t1->kana[0], t1->pressed_ts);
                     output_kana(t2->kana[0], t2->pressed_ts);
@@ -4736,7 +4826,7 @@ static void timeout_handler_locked(struct k_work *work) {
 
             uint32_t result = lookup_any_combo(t1->kana, t2->kana);
             if (result != KANA_NONE) {
-                output_kana(result, t1->pressed_ts);
+                output_combo_result(result, t1->position, t1->pressed_ts, now);
             } else {
                 output_kana(t1->kana[0], t1->pressed_ts);
                 output_kana(t2->kana[0], t2->pressed_ts);
@@ -5164,12 +5254,13 @@ static void watchdog_handler_locked(struct k_work *work) {
 /* ── Romaji output table ──────────────────────────────────── */
 
 /*
- * Each kana ID maps to a romaji string (up to 4 characters).
+ * Each kana ID maps to a romaji string (up to 5 characters).
  * The OS IME in romaji input mode converts these to kana.
  *
  * Convention: nihon-shiki (si, ti, tu, hu) which all major Japanese
  * IMEs accept. x-prefix for small kana (xa, xtu) and portable
- * decomposed spellings (uxi/uxe/uxo, toxu/doxu) for extended kana.
+ * decomposed spellings (uxi/uxe/uxo, toxu/doxu, dixe, tuxa, kuxa..kuxwa,
+ * guxa..guxwa) for extended kana.
  */
 static const char * const romaji_table[KANA_COUNT] = {
     [KANA_NONE] = "",
@@ -5264,6 +5355,11 @@ static const char * const romaji_table[KANA_COUNT] = {
     [KANA_VA] = "va", [KANA_VI] = "vi", [KANA_VE] = "ve", [KANA_VO] = "vo",
     [KANA_VYU] = "vuxyu",
     [KANA_TYU2] = "thu", [KANA_DYU2] = "dhu", [KANA_FYU] = "huxyu",
+    [KANA_DYE] = "dixe", [KANA_TSA] = "tuxa",
+    [KANA_KWA] = "kuxa", [KANA_KWI] = "kuxi", [KANA_KWE] = "kuxe",
+    [KANA_KWO] = "kuxo", [KANA_KWA2] = "kuxwa",
+    [KANA_GWA] = "guxa", [KANA_GWI] = "guxi", [KANA_GWE] = "guxe",
+    [KANA_GWO] = "guxo", [KANA_GWA2] = "guxwa",
 };
 
 /*
@@ -5367,6 +5463,37 @@ static void output_kana(uint32_t kana_id, int64_t timestamp) {
         .timestamp = timestamp,
     };
     push_action_locked(&act);
+}
+
+static void output_combo_result(uint32_t result, uint32_t position,
+                                int64_t pressed_ts, int64_t invoke_ts) {
+    if (result == KANA_NONE) {
+        return;
+    }
+    if (is_combo_binding_result(result)) {
+        uint32_t idx = result - CHORDIS_COMBO_BINDING_BASE;
+        if (idx >= combo_binding_count) {
+            LOG_ERR("combo binding index out of range: %u", idx);
+            return;
+        }
+        zmk_keymap_layer_id_t layer =
+            chordis_active_layer > 0
+                ? (zmk_keymap_layer_id_t)chordis_active_layer
+                : zmk_keymap_layer_default();
+        struct chordis_action act = {
+            .kind = CHORDIS_ACT_BINDING_TAP,
+            .timestamp = invoke_ts,
+            .binding = combo_bindings[idx],
+            .event = {
+                .position = position,
+                .timestamp = invoke_ts,
+                .layer = layer,
+            },
+        };
+        push_action_locked(&act);
+        return;
+    }
+    output_kana(result, pressed_ts);
 }
 
 /* Public API — usable from &cdis_kana behavior */

@@ -306,7 +306,8 @@ Semantic relationships among these properties are defined in the
 Register a custom 2-key or direct 3-key combo with a Devicetree node. Additional
 nodes with reordered operands are unnecessary. Adding `kana-c` defines a direct
 3-key combo that matches only when all three keys overlap and produces no output
-for any 2-key subset.
+for any 2-key subset. Specify either `result` (a kana ID or `CDIS_KEY()` raw
+keycode) or `bindings` (a single ZMK behavior binding invoked as a tap on match).
 
 ```dts
 / {
@@ -326,6 +327,14 @@ for any 2-key subset.
         kana-c = <KANA_I>;
         result = <KANA_TI2>;
     };
+
+    cdis_combo_eisu: cdis_combo_eisu {
+        compatible = "zmk,chord-input-char-combo";
+        kana-a = <KANA_KA>;
+        kana-b = <KANA_SMALL_TU>;
+        bindings = <&cdis_src 0>;
+        match-mode = "unshifted-only";
+    };
 };
 ```
 
@@ -334,11 +343,15 @@ for any 2-key subset.
 unshifted; active shift face + active shift face when shifted), or
 `"shifted-only"` (shifted contexts only).
 
+To disable an individual preset combo in an overlay, set `status = "disabled";`
+after including the preset (for example, `&cdis_combo_ng_eisu { status = "disabled"; };`).
+
 ## Kconfig
 
 | symbol | default | range | purpose |
 | --- | ---: | ---: | --- |
-| `CONFIG_ZMK_CHORDIS_MAX_CHAR_COMBOS` | 128 | 1–512 | registered character combos |
+| `CONFIG_ZMK_CHORDIS_MAX_CHAR_COMBOS` | 160 | 1–512 | registered character combos |
+| `CONFIG_ZMK_CHORDIS_MAX_COMBO_BINDINGS` | 16 | 1–64 | character combos using `bindings` |
 | `CONFIG_ZMK_CHORDIS_MAX_TRACKERS` | 10 | 2–32 | entries in each tracker table |
 | `CONFIG_ZMK_CHORDIS_HT_MAX_CAPTURED_EVENTS` | 8 | 4–32 | max captured events during undecided hold-tap |
 | `CONFIG_ZMK_CHORDIS_HOST_SYNC` | `n` | `y`/`n` | enable opt-in host IME sync over vendor HID (central only) |

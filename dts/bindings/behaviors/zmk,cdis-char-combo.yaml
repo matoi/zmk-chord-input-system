@@ -36,8 +36,17 @@ properties:
     description: Optional third kana ID for a direct 3-key combo (no 2-key output)
   result:
     type: int
-    required: true
-    description: Output kana ID (or CDIS_KEY encoded keycode) when matched
+    required: false
+    description: |
+      Output kana ID (or CDIS_KEY encoded keycode) when matched.
+      Mutually exclusive with bindings; exactly one of result or bindings must be set.
+  bindings:
+    type: phandle-array
+    required: false
+    description: |
+      Single ZMK behavior binding to tap (press then release) when matched,
+      e.g. bindings = <&cdis_src 0>;.
+      Mutually exclusive with result; exactly one of result or bindings must be set.
   match-mode:
     type: string
     required: false

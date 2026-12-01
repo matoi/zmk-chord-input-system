@@ -342,7 +342,15 @@ void chordis_engine_reset_test_state(void);
  * Set via Kconfig CONFIG_ZMK_CHORDIS_MAX_CHAR_COMBOS.
  */
 #ifndef CONFIG_ZMK_CHORDIS_MAX_CHAR_COMBOS
-#define CONFIG_ZMK_CHORDIS_MAX_CHAR_COMBOS 128
+#define CONFIG_ZMK_CHORDIS_MAX_CHAR_COMBOS 160
+#endif
+
+/**
+ * Maximum number of character combos that invoke a ZMK behavior binding.
+ * Set via Kconfig CONFIG_ZMK_CHORDIS_MAX_COMBO_BINDINGS.
+ */
+#ifndef CONFIG_ZMK_CHORDIS_MAX_COMBO_BINDINGS
+#define CONFIG_ZMK_CHORDIS_MAX_COMBO_BINDINGS 16
 #endif
 
 /**
@@ -372,6 +380,32 @@ void chordis_register_char_combo3_with_mode(uint32_t kana_a, uint32_t kana_b,
  */
 void chordis_register_char_combo3(uint32_t kana_a, uint32_t kana_b,
                                   uint32_t kana_c, uint32_t result);
+
+/**
+ * Register a 2-key or direct 3-key character combo that taps a ZMK behavior
+ * binding (press then release, outside the engine lock) when matched.
+ */
+void chordis_register_char_combo3_binding_with_mode(
+    uint32_t kana_a, uint32_t kana_b, uint32_t kana_c,
+    const struct zmk_behavior_binding *binding,
+    enum chordis_combo_match_mode match_mode);
+
+/**
+ * Register a 2-key character combo tapping a ZMK behavior binding with
+ * explicit match mode.
+ */
+void chordis_register_char_combo_binding_with_mode(
+    uint32_t kana_a, uint32_t kana_b,
+    const struct zmk_behavior_binding *binding,
+    enum chordis_combo_match_mode match_mode);
+
+/**
+ * Register a 2-key character combo tapping a ZMK behavior binding, inheriting
+ * default-combo-match-mode.
+ */
+void chordis_register_char_combo_binding(
+    uint32_t kana_a, uint32_t kana_b,
+    const struct zmk_behavior_binding *binding);
 
 /**
  * Override hold-tap globals at runtime. Primarily for host tests, which

@@ -4183,46 +4183,82 @@ static void test_direct_triple_combo_match_modes_and_shifted(void) {
     TEST_END();
 }
 
-static void test_naginata_v15fix_preset_fixes_and_gairaion(void) {
-    TEST_BEGIN("Naginata v15fix: F+L->du, Q->vu/kogaki, V handakuten, gairaion 3-key");
-    /* Register the v15fix preset combos exercised here */
+static void test_naginata_v18_preset_and_gairaion(void) {
+    TEST_BEGIN("Naginata v18: Q kogaki, F+L+;->vu, ;+F V-row, gairaion, V+M RET, H+J binding");
+    /* Register the v18 preset combos exercised here */
     chordis_register_char_combo(KANA_DAKUTEN_L, KANA_TU, KANA_DU);
+    chordis_register_char_combo(KANA_DAKUTEN_L, KANA_HU, KANA_BU);
     chordis_register_char_combo(KANA_KOGAKI, KANA_U, KANA_SMALL_U);
+    chordis_register_char_combo(KANA_KOGAKI, KANA_A, KANA_SMALL_A);
     chordis_register_char_combo(KANA_HANDAKUTEN_L, KANA_HU, KANA_PU);
     chordis_register_char_combo(KANA_DAKUTEN_R, KANA_TI, KANA_DI);
     chordis_register_char_combo(KANA_DI, KANA_YA, KANA_DYA);
     chordis_register_char_combo3(KANA_HU, KANA_HANDAKUTEN_L, KANA_A, KANA_FA);
     chordis_register_char_combo3(KANA_HU, KANA_HANDAKUTEN_L, KANA_YU, KANA_FYU);
+    chordis_register_char_combo3(KANA_HU, KANA_DAKUTEN_L, KANA_A, KANA_VA);
+    chordis_register_char_combo3(KANA_HU, KANA_DAKUTEN_L, KANA_YU, KANA_VYU);
+    chordis_register_char_combo3(KANA_DAKUTEN_L, KANA_U, KANA_CHOUON, KANA_VU);
     chordis_register_char_combo3(KANA_TE, KANA_DAKUTEN_R, KANA_YU, KANA_DYU2);
     chordis_register_char_combo3(KANA_U, KANA_HANDAKUTEN_L, KANA_I, KANA_WI);
-    chordis_register_char_combo3(KANA_VU, KANA_HANDAKUTEN_R, KANA_A, KANA_VA);
-    chordis_register_char_combo3(KANA_VU, KANA_HANDAKUTEN_R, KANA_YU, KANA_VYU);
+    chordis_register_char_combo3(KANA_TU, KANA_HANDAKUTEN_L, KANA_A, KANA_TSA);
+    chordis_register_char_combo3(KANA_TI, KANA_DAKUTEN_R, KANA_E, KANA_DYE);
+    chordis_register_char_combo3(KANA_KU, KANA_HANDAKUTEN_L, KANA_A, KANA_KWA);
+    chordis_register_char_combo3(KANA_KU, KANA_HANDAKUTEN_L, KANA_WA, KANA_KWA2);
+    chordis_register_char_combo3(KANA_KU, KANA_DAKUTEN_L, KANA_A, KANA_GWA);
+    chordis_register_char_combo3(KANA_KU, KANA_DAKUTEN_L, KANA_WA, KANA_GWA2);
+    chordis_register_char_combo_with_mode(KANA_KO, KANA_NA, CDIS_KEY(RET),
+                                          CHORDIS_COMBO_MATCH_UNSHIFTED_ONLY);
+    struct zmk_behavior_binding hj_binding = {
+        .behavior_dev = "cdis_src",
+        .param1 = 1,
+        .param2 = 0,
+    };
+    chordis_register_char_combo_binding_with_mode(KANA_KU, KANA_A, &hj_binding,
+                                                  CHORDIS_COMBO_MATCH_UNSHIFTED_ONLY);
 
-    uint32_t key_q[CHORDIS_KANA_SLOTS] = { KANA_VU, KANA_VU, KANA_NONE, KANA_KOGAKI, KANA_NONE };
-    uint32_t key_e[CHORDIS_KANA_SLOTS] = { KANA_TE, KANA_RI, KANA_NONE, KANA_NONE, KANA_NONE };
-    uint32_t key_f[CHORDIS_KANA_SLOTS] = { KANA_KA, KANA_MA, KANA_NONE, KANA_DAKUTEN_L, KANA_NONE };
-    uint32_t key_g[CHORDIS_KANA_SLOTS] = { KANA_SMALL_TU, KANA_TI, KANA_NONE, KANA_NONE, KANA_NONE };
-    uint32_t key_h[CHORDIS_KANA_SLOTS] = { KANA_KU, KANA_YA, KANA_NONE, KANA_NONE, KANA_NONE };
-    uint32_t key_j[CHORDIS_KANA_SLOTS] = { KANA_A, KANA_NO, KANA_NONE, KANA_DAKUTEN_R, KANA_NONE };
-    uint32_t key_k[CHORDIS_KANA_SLOTS] = { KANA_I, KANA_MO, KANA_NONE, KANA_NONE, KANA_NONE };
-    uint32_t key_l[CHORDIS_KANA_SLOTS] = { KANA_U, KANA_TU, KANA_NONE, KANA_NONE, KANA_NONE };
-    uint32_t key_p[CHORDIS_KANA_SLOTS] = { KANA_HE, KANA_YU, KANA_NONE, KANA_NONE, KANA_NONE };
-    uint32_t key_sc[CHORDIS_KANA_SLOTS] = { KANA_CHOUON, KANA_HU, KANA_NONE, KANA_NONE, KANA_NONE };
-    uint32_t key_v[CHORDIS_KANA_SLOTS] = { KANA_KO, KANA_TOUTEN, KANA_NONE, KANA_NONE, KANA_HANDAKUTEN_L };
-    uint32_t key_m[CHORDIS_KANA_SLOTS] = { KANA_NA, KANA_KUTEN, KANA_NONE, KANA_NONE, KANA_HANDAKUTEN_R };
+    uint32_t key_q[CHORDIS_KANA_SLOTS]   = { KANA_KOGAKI, KANA_KOGAKI, KANA_NONE, KANA_NONE, KANA_NONE };
+    uint32_t key_e[CHORDIS_KANA_SLOTS]   = { KANA_TE, KANA_RI, KANA_NONE, KANA_NONE, KANA_NONE };
+    uint32_t key_f[CHORDIS_KANA_SLOTS]   = { KANA_KA, KANA_MA, KANA_NONE, KANA_DAKUTEN_L, KANA_NONE };
+    uint32_t key_g[CHORDIS_KANA_SLOTS]   = { KANA_SMALL_TU, KANA_TI, KANA_NONE, KANA_NONE, KANA_NONE };
+    uint32_t key_h[CHORDIS_KANA_SLOTS]   = { KANA_KU, KANA_YA, KANA_NONE, KANA_NONE, KANA_NONE };
+    uint32_t key_j[CHORDIS_KANA_SLOTS]   = { KANA_A, KANA_NO, KANA_NONE, KANA_DAKUTEN_R, KANA_NONE };
+    uint32_t key_k[CHORDIS_KANA_SLOTS]   = { KANA_I, KANA_MO, KANA_NONE, KANA_NONE, KANA_NONE };
+    uint32_t key_l[CHORDIS_KANA_SLOTS]   = { KANA_U, KANA_TU, KANA_NONE, KANA_NONE, KANA_NONE };
+    uint32_t key_o[CHORDIS_KANA_SLOTS]   = { KANA_SU, KANA_E, KANA_NONE, KANA_NONE, KANA_NONE };
+    uint32_t key_p[CHORDIS_KANA_SLOTS]   = { KANA_HE, KANA_YU, KANA_NONE, KANA_NONE, KANA_NONE };
+    uint32_t key_sc[CHORDIS_KANA_SLOTS]  = { KANA_CHOUON, KANA_HU, KANA_NONE, KANA_NONE, KANA_NONE };
+    uint32_t key_v[CHORDIS_KANA_SLOTS]   = { KANA_KO, KANA_TOUTEN, KANA_NONE, KANA_NONE, KANA_HANDAKUTEN_L };
+    uint32_t key_m[CHORDIS_KANA_SLOTS]   = { KANA_NA, KANA_KUTEN, KANA_NONE, KANA_NONE, KANA_HANDAKUTEN_R };
+    uint32_t key_dot[CHORDIS_KANA_SLOTS] = { KANA_RA, KANA_WA, KANA_NONE, KANA_NONE, KANA_NONE };
 
-    /* 1. F + L unshifted -> "du" (づ), no longer shadowed by vu */
+    /* 1. F + L -> "du" (づ), F + ; -> "bu" (ぶ), F + L + ; -> "vu" (ヴ) */
     press_kana(key_f, 10, 0);
     press_kana(key_l, 11, 15);
     release_char(11, 40);
     release_char(10, 50);
     expect_romaji("du");
 
-    /* 2. Q alone -> "vu" (ヴ); Q + L -> "xu" (ぅ); Q + J -> "xa" (ぁ) */
+    mock_reset();
+    press_kana(key_f, 10, 200);
+    press_kana(key_sc, 11, 215);
+    release_char(11, 240);
+    release_char(10, 250);
+    expect_romaji("bu");
+
+    mock_reset();
+    press_kana(key_f, 10, 350);
+    press_kana(key_l, 11, 365);
+    press_kana(key_sc, 12, 380);
+    expect_romaji("vu");
+    release_char(12, 400);
+    release_char(11, 410);
+    release_char(10, 420);
+
+    /* 2. Q alone -> no output (v18 kogaki-only); Q + L -> "xu"; Q + J -> "xa" */
     mock_reset();
     press_kana(key_q, 10, 500);
     release_char(10, 530);
-    expect_romaji("vu");
+    CHECK(mock_event_count == 0, "Q alone produces no output in v18");
 
     mock_reset();
     press_kana(key_q, 10, 1000);
@@ -4238,7 +4274,7 @@ static void test_naginata_v15fix_preset_fixes_and_gairaion(void) {
     release_char(10, 1550);
     expect_romaji("xa");
 
-    /* 3. V(左半濁音) + ;(ふ) -> "pu" (ぷ); ; + V + J -> "fa" (ふぁ); ; + V + P -> "huxyu" (ふゅ) */
+    /* 3. Symmetric F-row (V) & V-row (F): ;+V+J->fa, ;+V+P->huxyu, ;+F+J->va, ;+F+P->vuxyu */
     mock_reset();
     press_kana(key_v, 10, 2000);
     press_kana(key_sc, 11, 2015);
@@ -4264,43 +4300,60 @@ static void test_naginata_v15fix_preset_fixes_and_gairaion(void) {
     release_char(11, 3060);
     release_char(10, 3070);
 
-    /* 4. Direct 3-key gairaion: L+V+K -> うぃ (uxi), E+J+P -> でゅ (dhu),
-     *    Q+M+J -> ゔぁ (va), Q+M+P -> ゔゅ (vuxyu) */
     mock_reset();
-    press_kana(key_l, 10, 3500);
-    press_kana(key_v, 11, 3515);
-    press_kana(key_k, 12, 3530);
-    expect_romaji("uxi");
+    press_kana(key_sc, 10, 3500);
+    press_kana(key_f, 11, 3515);
+    press_kana(key_j, 12, 3530);
+    expect_romaji("va");
     release_char(12, 3550);
     release_char(11, 3560);
     release_char(10, 3570);
 
     mock_reset();
-    press_kana(key_e, 10, 4000);
-    press_kana(key_j, 11, 4015);
+    press_kana(key_sc, 10, 4000);
+    press_kana(key_f, 11, 4015);
     press_kana(key_p, 12, 4030);
-    expect_romaji("dhu");
+    expect_romaji("vuxyu");
     release_char(12, 4050);
     release_char(11, 4060);
     release_char(10, 4070);
 
+    /* 4. Direct 3-key gairaion: L+V+K->uxi, L+V+J->tuxa, E+J+P->dhu, G+J+O->dixe */
     mock_reset();
-    press_kana(key_q, 10, 4500);
-    press_kana(key_m, 11, 4515);
-    press_kana(key_j, 12, 4530);
-    expect_romaji("va");
+    press_kana(key_l, 10, 4500);
+    press_kana(key_v, 11, 4515);
+    press_kana(key_k, 12, 4530);
+    expect_romaji("uxi");
     release_char(12, 4550);
     release_char(11, 4560);
     release_char(10, 4570);
 
     mock_reset();
-    press_kana(key_q, 10, 5000);
-    press_kana(key_m, 11, 5015);
+    press_kana(key_l, 10, 4700);
+    press_kana(key_v, 11, 4715);
+    press_kana(key_j, 12, 4730);
+    expect_romaji("tuxa");
+    release_char(12, 4750);
+    release_char(11, 4760);
+    release_char(10, 4770);
+
+    mock_reset();
+    press_kana(key_e, 10, 5000);
+    press_kana(key_j, 11, 5015);
     press_kana(key_p, 12, 5030);
-    expect_romaji("vuxyu");
+    expect_romaji("dhu");
     release_char(12, 5050);
     release_char(11, 5060);
     release_char(10, 5070);
+
+    mock_reset();
+    press_kana(key_g, 10, 5200);
+    press_kana(key_j, 11, 5215);
+    press_kana(key_o, 12, 5230);
+    expect_romaji("dixe");
+    release_char(12, 5250);
+    release_char(11, 5260);
+    release_char(10, 5270);
 
     /* 5. Symmetric D-row voiced yōon: G(っ/ち) + J(濁点R) + H(く/や) -> "dya" */
     mock_reset();
@@ -4311,6 +4364,103 @@ static void test_naginata_v15fix_preset_fixes_and_gairaion(void) {
     release_char(12, 5550);
     release_char(11, 5560);
     release_char(10, 5570);
+
+    /* 6. Kwa/Gwa rows AND coexistence with H+J binding combo:
+     *    H+J+V -> "kuxa" (3-key beats H+J), H+J+F -> "guxa", H+V+. -> "kuxwa", H+F+. -> "guxwa" */
+    mock_reset();
+    press_kana(key_h, 10, 6000);
+    press_kana(key_j, 11, 6015);
+    press_kana(key_v, 12, 6030);
+    expect_romaji("kuxa");
+    release_char(12, 6050);
+    release_char(11, 6060);
+    release_char(10, 6070);
+
+    mock_reset();
+    press_kana(key_h, 10, 6200);
+    press_kana(key_j, 11, 6215);
+    press_kana(key_f, 12, 6230);
+    expect_romaji("guxa");
+    release_char(12, 6250);
+    release_char(11, 6260);
+    release_char(10, 6270);
+
+    mock_reset();
+    press_kana(key_h, 10, 6400);
+    press_kana(key_v, 11, 6415);
+    press_kana(key_dot, 12, 6430);
+    expect_romaji("kuxwa");
+    release_char(12, 6450);
+    release_char(11, 6460);
+    release_char(10, 6470);
+
+    mock_reset();
+    press_kana(key_h, 10, 6600);
+    press_kana(key_f, 11, 6615);
+    press_kana(key_dot, 12, 6630);
+    expect_romaji("guxwa");
+    release_char(12, 6650);
+    release_char(11, 6660);
+    release_char(10, 6670);
+
+    /* 7. H+J (2-key unshifted) invokes &cdis_src 1 binding (press + release);
+     *    shifted Space+H+J emits "yano" without invoking binding. */
+    mock_reset();
+    press_kana(key_h, 10, 7000);
+    press_kana(key_j, 11, 7015);
+    release_char(11, 7040);
+    release_char(10, 7050);
+    CHECK(mock_event_count == 2, "H+J taps binding (press+release), got %d", mock_event_count);
+    CHECK(mock_event_log[0].kind == MOCK_EVT_BINDING_PRESS &&
+              mock_event_log[0].behavior_dev != NULL &&
+              strcmp(mock_event_log[0].behavior_dev, "cdis_src") == 0 &&
+              mock_event_log[0].value == 1,
+          "H+J pressed &cdis_src 1");
+    CHECK(mock_event_log[1].kind == MOCK_EVT_BINDING_RELEASE &&
+              mock_event_log[1].behavior_dev != NULL &&
+              strcmp(mock_event_log[1].behavior_dev, "cdis_src") == 0 &&
+              mock_event_log[1].value == 1,
+          "H+J released &cdis_src 1");
+
+    mock_reset();
+    press_thumb(CHORDIS_SHIFT_0, 30, 7500);
+    press_kana(key_h, 10, 7510);
+    press_kana(key_j, 11, 7520);
+    release_char(11, 7540);
+    release_char(10, 7550);
+    release_thumb(CHORDIS_SHIFT_0, 30, 7560);
+    expect_romaji("yano");
+
+    /* 8. V+M (2-key unshifted) emits raw RET; shifted Space+V+M emits ",." */
+    mock_reset();
+    press_kana(key_v, 10, 8000);
+    press_kana(key_m, 11, 8015);
+    release_char(11, 8040);
+    release_char(10, 8050);
+    CHECK(mock_event_count == 2, "V+M emits RET press+release, got %d", mock_event_count);
+    CHECK(mock_event_log[0].kind == MOCK_EVT_KEYCODE_PRESS &&
+              mock_event_log[0].value == RET,
+          "V+M emitted RET press");
+    CHECK(mock_event_log[1].kind == MOCK_EVT_KEYCODE_RELEASE &&
+              mock_event_log[1].value == RET,
+          "V+M emitted RET release");
+
+    mock_reset();
+    press_thumb(CHORDIS_SHIFT_0, 30, 8500);
+    press_kana(key_v, 10, 8510);
+    press_kana(key_m, 11, 8520);
+    release_char(11, 8540);
+    release_char(10, 8550);
+    release_thumb(CHORDIS_SHIFT_0, 30, 8560);
+    CHECK(mock_event_count == 4, "shifted V+M emits ',' and '.' (4 events), got %d", mock_event_count);
+    CHECK(mock_event_log[0].kind == MOCK_EVT_KEYCODE_PRESS &&
+              mock_event_log[0].value ==
+                  ZMK_HID_USAGE(HID_USAGE_KEY, HID_USAGE_KEY_KEYBOARD_COMMA_AND_LESS_THAN),
+          "shifted V+M emitted ','");
+    CHECK(mock_event_log[2].kind == MOCK_EVT_KEYCODE_PRESS &&
+              mock_event_log[2].value ==
+                  ZMK_HID_USAGE(HID_USAGE_KEY, HID_USAGE_KEY_KEYBOARD_PERIOD_AND_GREATER_THAN),
+          "shifted V+M emitted '.'");
     TEST_END();
 }
 
@@ -4481,7 +4631,7 @@ int main(int argc, char **argv) {
     test_chain_failure_fallback_and_d1_d2_partition();
     test_direct_triple_combo_all_orders_and_no_2key_output();
     test_direct_triple_combo_match_modes_and_shifted();
-    test_naginata_v15fix_preset_fixes_and_gairaion();
+    test_naginata_v18_preset_and_gairaion();
 
     fprintf(stderr, "\n%d run, %d failed\n", tests_run, tests_failed);
     return tests_failed == 0 ? 0 : 1;

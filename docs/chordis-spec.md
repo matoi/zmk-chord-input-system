@@ -169,8 +169,9 @@ shift 3は使用しない。
 
 ### 3.3 薙刀式プリセット
 
-`cdis-naginata.dtsi`は薙刀式（v15 fix）の文字配置、center shift、拗音、濁音、
-半濁音、小書き、外来音の文字comboおよび非かなkeycode面を提供する。
+`cdis-naginata.dtsi`は薙刀式（v18 トップ版）の文字配置、center shift、拗音、濁音、
+半濁音、小書き、外来音、特殊2キーコンボ（`V+M`→`RET`、`F+G`→`&cdis_src 0`、`H+J`→`&cdis_src 1`）
+および非かなkeycode面を提供する。
 
 プリセットが提供する論理配置は次のとおりである。
 
@@ -223,7 +224,7 @@ shift 3は使用しない。
 - `KANA_KA` → `k`, `a`
 - `KANA_SI` → `s`, `i`
 - `KANA_KYA` → `k`, `y`, `a`
-- `KANA_WI` → `u`, `x`, `i`（主要IME間で共通に変換される分解綴りを採用。同様に `KANA_WE`→`uxe`、`KANA_WO2`→`uxo`、`KANA_TU2`→`toxu`、`KANA_DU2`→`doxu`、`KANA_VYU`→`vuxyu`、`KANA_FYU`→`huxyu`）
+- `KANA_WI` → `u`, `x`, `i`（主要IME間で共通に変換される分解綴りを採用。同様に `KANA_WE`→`uxe`、`KANA_WO2`→`uxo`、`KANA_TU2`→`toxu`、`KANA_DU2`→`doxu`、`KANA_VYU`→`vuxyu`、`KANA_FYU`→`huxyu`、`KANA_DYE`→`dixe`、`KANA_TSA`→`tuxa`、`KANA_KWA`/`KWI`/`KWE`/`KWO`/`KWA2`→`kuxa`/`kuxi`/`kuxe`/`kuxo`/`kuxwa`、`KANA_GWA`/`GWI`/`GWE`/`GWO`/`GWA2`→`guxa`/`guxi`/`guxe`/`guxo`/`guxwa`）
 
 句読点のうち `KANA_KUTEN` と `KANA_PERIOD` はともに `.`、`KANA_TOUTEN` と `KANA_COMMA` は
 ともに `,` として送出し、実際に確定する全角記号はOS側IMEの句読点設定に従う。
@@ -243,7 +244,16 @@ ChordisはOSのIMEがこれらをかなへ変換することを前提とする�
 
 ### 4.5 文字コンボによる選択
 
-登録された`kana-a`と`kana-b`の組は、押下順に関係なく`result`へ変換する。
+登録された`kana-a`と`kana-b`の組（または`kana-c`を含む3つ組）は、押下順に関係なく
+成立時に出力を実行する。出力先には次のいずれか一方を排他的に指定する（両方未指定
+または両方指定はビルドエラーとする）。
+
+- `result`: かなIDまたは`CDIS_KEY()`でエンコードした生のZMK keycode
+- `bindings`: 単一のZMK behavior binding（例: `<&cdis_src 0>`）。成立時はengine lock
+  解放後にpress、releaseの順で1回tap実行し、release失敗時は5.9.8のbinding release
+  再試行へ委ねる。behavior bindingを結果に持つコンボは2段chain comboの1段目中間値に
+  はならない
+
 どのかな面とシフト状態を探索対象とするかは、コンボごとの`match-mode`
 （省略時は`cdis_config`の`default-combo-match-mode`を継承、既定値`"any-face"`）
 で制御する。
@@ -1134,9 +1144,11 @@ ZMK behaviorに従う。
 
 ### 14.2 combo上限
 
-combo tableは`CONFIG_ZMK_CHORDIS_MAX_CHAR_COMBOS`件を保持する。既定値は128、設定範囲
-は1〜512であり、1件あたり20 bytesのRAMを使用する。有効combo nodeが上限を超える
-場合はbuildを失敗させ、末尾を黙って切り捨てない。
+combo tableは`CONFIG_ZMK_CHORDIS_MAX_CHAR_COMBOS`件を保持する。既定値は160、設定範囲
+は1〜512であり、1件あたり20 bytesのRAMを使用する。`bindings`を指定したbehavior実行型
+コンボは`CONFIG_ZMK_CHORDIS_MAX_COMBO_BINDINGS`件（既定値16、設定範囲1〜64）を保持
+する。有効combo nodeがいずれかの上限を超える場合はbuildを失敗させ、末尾を黙って切り
+捨てない。
 
 ### 14.3 release欠落
 

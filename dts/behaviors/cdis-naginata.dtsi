@@ -3,7 +3,7 @@
  *
  * SPDX-License-Identifier: MIT
  *
- * zmk-chord-input-system: Naginata-style (薙刀式) behavior instances (v15 fix).
+ * zmk-chord-input-system: Naginata-style (薙刀式) behavior instances (v18 Top Edition).
  *
  * Shift structure:
  *   SHIFT_0 = center shift (Space, both thumbs)
@@ -17,7 +17,8 @@
  *   - char-combos-youon.dtsi: yōon (き+や→きゃ etc.)
  *   - char-combos-dakuten.dtsi: dakuten/handakuten (し+J→じ etc.)
  *   - char-combos-kogaki.dtsi: small kana (Q+あ→ぁ etc.)
- *   - char-combos-gairaion.dtsi: 3-key gairaion (て+M+い→てぃ etc.)
+ *   - char-combos-gairaion.dtsi: 3-key gairaion (て+M+い→てぃ, ;+F+あ→ゔぁ, F+L+;→ゔ etc.)
+ *   - Special 2-key combos (below): V+M→RET, F+G→&cdis_src 0, H+J→&cdis_src 1
  *
  * Usage:
  *   #include <behaviors/cdis-naginata.dtsi>
@@ -65,10 +66,10 @@
          */
 
         /* === Top row === */
-        /* Q */ CHORD_INPUT_BEHAVIOR5(ng_kogaki, KANA_VU,     KANA_VU,       KANA_NONE, KANA_KOGAKI, KANA_NONE)
-        /* W */ CHORD_INPUT_BEHAVIOR5(ng_ki,   KANA_KI,       KANA_ME,       KANA_NONE, KANA_NONE, KANA_NONE)
+        /* Q */ CHORD_INPUT_BEHAVIOR5(ng_kogaki, KANA_KOGAKI, KANA_KOGAKI,   KANA_NONE, KANA_NONE, KANA_NONE)
+        /* W */ CHORD_INPUT_BEHAVIOR5(ng_ki,   KANA_KI,       KANA_NE,       KANA_NONE, KANA_NONE, KANA_NONE)
         /* E */ CHORD_INPUT_BEHAVIOR5(ng_te,   KANA_TE,       KANA_RI,       KANA_NONE, KANA_NONE, KANA_NONE)
-        /* R */ CHORD_INPUT_BEHAVIOR5(ng_si,   KANA_SI,       KANA_NE,       KANA_NONE, KANA_NONE, KANA_NONE)
+        /* R */ CHORD_INPUT_BEHAVIOR5(ng_si,   KANA_SI,       KANA_ME,       KANA_NONE, KANA_NONE, KANA_NONE)
         /* T */ CHORD_INPUT_BEHAVIOR5(ng_left, CDIS_KEY(LEFT),  CDIS_KEY(LEFT),  KANA_NONE, KANA_NONE, KANA_NONE)
         /* Y */ CHORD_INPUT_BEHAVIOR5(ng_right,CDIS_KEY(RIGHT), CDIS_KEY(RIGHT), KANA_NONE, KANA_NONE, KANA_NONE)
         /* U */ CHORD_INPUT_BEHAVIOR5(ng_bspc, CDIS_KEY(BSPC),  KANA_SA,         KANA_NONE, KANA_NONE, KANA_NONE)
@@ -126,6 +127,38 @@
             compatible = "zmk,behavior-chord-input-source";
             #binding-cells = <1>;
         };
+    };
+
+    /* === Naginata special 2-key combos (unshifted-only) ===
+     * Individual combos may be disabled in a user overlay via:
+     *   &cdis_combo_ng_eisu { status = "disabled"; };
+     */
+    /* V(こ) + M(な) → Enter */
+    cdis_combo_ng_enter: cdis_combo_ng_enter {
+        compatible = "zmk,chord-input-char-combo";
+        kana-a = <KANA_KO>;
+        kana-b = <KANA_NA>;
+        result = <CDIS_KEY(RET)>;
+        match-mode = "unshifted-only";
+    };
+
+    /* F(か) + G(っ) → 英数 OFF (&cdis_src 0) */
+    cdis_combo_ng_eisu: cdis_combo_ng_eisu {
+        compatible = "zmk,chord-input-char-combo";
+        kana-a = <KANA_KA>;
+        kana-b = <KANA_SMALL_TU>;
+        bindings = <&cdis_src 0>;
+        match-mode = "unshifted-only";
+    };
+
+    /* H(く) + J(あ) → かな ON 再同期 (&cdis_src 1).
+     * Note: H+J+V (クァ) and H+J+F (グァ) take priority via direct 3-key combos. */
+    cdis_combo_ng_kana: cdis_combo_ng_kana {
+        compatible = "zmk,chord-input-char-combo";
+        kana-a = <KANA_KU>;
+        kana-b = <KANA_A>;
+        bindings = <&cdis_src 1>;
+        match-mode = "unshifted-only";
     };
 };
 

@@ -523,21 +523,36 @@ extern const struct device __test_dev_zmk_behavior_chord_input_passthrough_word_
 #define TEST_DT_NODE_zmk_behavior_chord_input_kana_0 kana_0
 #define TEST_DT_DEVNAME_kana_0 "cdis_kana"
 
-/* ── zmk,chord-input-char-combo (2 instances: 2-key + direct 3-key) */
-#define TEST_DT_NUM_zmk_chord_input_char_combo 2
-#define TEST_DT_FOREACH_zmk_chord_input_char_combo(fn) fn(0) fn(1)
+/* ── zmk,chord-input-char-combo (3 instances: 2-key, direct 3-key, binding) */
+#define TEST_DT_NUM_zmk_chord_input_char_combo 3
+#define TEST_DT_FOREACH_zmk_chord_input_char_combo(fn) fn(0) fn(1) fn(2)
 #define TEST_DT_NODE_zmk_chord_input_char_combo_0 combo_0
 #define TEST_DT_NODE_zmk_chord_input_char_combo_1 combo_1
+#define TEST_DT_NODE_zmk_chord_input_char_combo_2 combo_2
 
-#define TEST_DT_PROP_combo_0_kana_a     KANA_NO
-#define TEST_DT_PROP_combo_0_kana_b     KANA_MO
-#define TEST_DT_HAS_combo_0_kana_c      0
-#define TEST_DT_PROP_combo_0_result     KANA_ME
-#define TEST_DT_HAS_combo_0_match_mode  0
+#define TEST_DT_PROP_combo_0_kana_a       KANA_NO
+#define TEST_DT_PROP_combo_0_kana_b       KANA_MO
+#define TEST_DT_HAS_combo_0_kana_c        0
+#define TEST_DT_HAS_combo_0_result        1
+#define TEST_DT_PROP_combo_0_result       KANA_ME
+#define TEST_DT_HAS_combo_0_bindings      0
+#define TEST_DT_HAS_combo_0_match_mode    0
 
-#define TEST_DT_PROP_combo_1_kana_a     KANA_TE
-#define TEST_DT_PROP_combo_1_kana_b     KANA_HANDAKUTEN_R
-#define TEST_DT_HAS_combo_1_kana_c      1
-#define TEST_DT_PROP_combo_1_kana_c     KANA_I
-#define TEST_DT_PROP_combo_1_result     KANA_TI2
-#define TEST_DT_HAS_combo_1_match_mode  0
+#define TEST_DT_PROP_combo_1_kana_a       KANA_TE
+#define TEST_DT_PROP_combo_1_kana_b       KANA_HANDAKUTEN_R
+#define TEST_DT_HAS_combo_1_kana_c        1
+#define TEST_DT_PROP_combo_1_kana_c       KANA_I
+#define TEST_DT_HAS_combo_1_result        1
+#define TEST_DT_PROP_combo_1_result       KANA_TI2
+#define TEST_DT_HAS_combo_1_bindings      0
+#define TEST_DT_HAS_combo_1_match_mode    0
+
+#define TEST_DT_PROP_combo_2_kana_a       KANA_NU
+#define TEST_DT_PROP_combo_2_kana_b       KANA_NE
+#define TEST_DT_HAS_combo_2_kana_c        0
+#define TEST_DT_HAS_combo_2_result        0
+#define TEST_DT_HAS_combo_2_bindings      1
+#define TEST_DT_LEN_combo_2_bindings      1
+#define TEST_DT_BINDING_combo_2_0         { .behavior_dev = "cdis_src", .param1 = 0, .param2 = 0 }
+#define TEST_DT_HAS_combo_2_match_mode    1
+#define TEST_DT_PROP_combo_2_match_mode   1 /* unshifted-only */

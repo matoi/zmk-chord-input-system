@@ -26,12 +26,20 @@ config ZMK_BEHAVIOR_CHORDIS_PASSTHROUGH_WORD
 
 config ZMK_CHORDIS_MAX_CHAR_COMBOS
     int "Maximum number of character-character combos"
-    default 128
+    default 160
     range 1 512
     help
       Maximum number of character-character combo entries
       (e.g. き+や → きゃ for naginata-style yōon input, or 3-key gairaion combos).
       Each entry takes 20 bytes of RAM.
+
+config ZMK_CHORDIS_MAX_COMBO_BINDINGS
+    int "Maximum number of character combos invoking a ZMK behavior binding"
+    default 16
+    range 1 64
+    help
+      Maximum number of zmk,chord-input-char-combo entries that specify a
+      bindings property (e.g. F+G → &cdis_src 0) instead of a kana/keycode result.
 
 config ZMK_CHORDIS_MAX_TRACKERS
     int "Per-table capacity for tracked character and thumb keys"

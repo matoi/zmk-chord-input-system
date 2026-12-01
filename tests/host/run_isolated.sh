@@ -63,9 +63,9 @@ compile_runner "$test_tmp/test_tracker_overflow" \
 combo_count=$(awk '
     /compatible = "zmk,chord-input-char-combo"/ { count++ }
     END { print count + 0 }
-' "$repo_root"/dts/behaviors/char-combos-*.dtsi)
-if [ "$combo_count" -ne 107 ]; then
-    echo "preset combo count changed: expected documented count 107, got $combo_count" >&2
+' "$repo_root"/dts/behaviors/char-combos-*.dtsi "$repo_root"/dts/behaviors/cdis-naginata.dtsi)
+if [ "$combo_count" -ne 123 ]; then
+    echo "preset combo count changed: expected documented count 123, got $combo_count" >&2
     exit 1
 fi
 
