@@ -19,6 +19,8 @@ English version: [reference.en.md](reference.en.md)
 
 各プリセットの layout macro と最小 keymap は
 [Getting Started](getting-started.md)を参照すること。
+薙刀式プリセットの配列図と全コンボ一覧は
+[薙刀式プリセット チートシート](naginata-cheatsheet.md)を参照すること。
 
 ## 基本 Behavior
 
@@ -468,4 +470,5 @@ keymap には `&cdis_src 0`（英数）、`&cdis_src 1`（日本語）、およ�
 - [Chordis 入力仕様](chordis-spec.md)
 - [ホスト IME 同期 設計仕様書](host-ime-sync-spec.md)
 - [Getting Started](getting-started.md)
+- [薙刀式プリセット チートシート](naginata-cheatsheet.md)
 - [Design and Architecture](design.md)

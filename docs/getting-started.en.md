@@ -77,6 +77,8 @@ This preset implements Naginata (v18 Top Edition), including character
 behaviors, center-shift thumbs, yōon, dakuten, handakuten, small-kana,
 gairaion, and special 2-key combos (`V+M`→`RET`, `F+G`→`&cdis_src 0`,
 `H+J`→`&cdis_src 1`). Some faces produce cursor or backspace keycodes.
+See the [Naginata Preset Cheatsheet](naginata-cheatsheet.md) (Japanese)
+for the layout diagram and full combo tables.
 
 ## NICOLA Preset
 

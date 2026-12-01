@@ -76,7 +76,8 @@ macro。実機の物理 layout に合わせてブロックの間へ追加 bindin
 この preset は薙刀式（v18 トップ版）の文字 behavior、center-shift thumb、
 拗音・濁音・半濁音・小書き・外来音・特殊 2 キーコンボ（`V+M`→`RET`、
 `F+G`→`&cdis_src 0`、`H+J`→`&cdis_src 1`）を含む。一部の文字面には cursor や
-backspace も含まれる。
+backspace も含まれる。配列図と全コンボの一覧は
+[薙刀式プリセット チートシート](naginata-cheatsheet.md)を参照すること。
 
 ## NICOLA プリセット
 

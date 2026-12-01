@@ -26,6 +26,17 @@ Exact behavior and deliberate differences from the original NICOLA standard
 are defined in the Japanese
 [Chordis Input Specification](docs/chordis-spec.md).
 
+## Naginata Preset Layout (v18 Top Edition)
+
+Base layout provided by the built-in Naginata preset (`cdis-naginata.dtsi`),
+based on Toshihiko Ooka's [Naginata layout](https://oookaworks.seesaa.net/article/456099128.html) (v18 Top Edition):
+
+![Naginata Preset Layout](docs/images/naginata-layout.svg)
+
+For the chord map and full tables of dakuten/handakuten, yōon, small kana,
+gairaion (35 direct 3-key combos), and special 2-key combos, see the
+[Naginata Preset Cheatsheet](docs/naginata-cheatsheet.md) (Japanese).
+
 ## Installation
 
 Add the module to the ZMK config's `west.yml`:
@@ -106,6 +117,7 @@ the NICOLA preset.
 - [Host IME Sync Specification](docs/host-ime-sync-spec.md) (Japanese): vendor
   Raw HID protocol and host helper architecture
 - [Getting Started](docs/getting-started.en.md): preset setup
+- [Naginata Preset Cheatsheet](docs/naginata-cheatsheet.md) (Japanese): full layout diagram and combo tables
 - [Reference](docs/reference.en.md): behaviors, macros, and properties
 - [Design and Architecture](docs/design.md) (Japanese): implementation
   structure and rationale

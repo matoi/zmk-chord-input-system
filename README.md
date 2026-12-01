@@ -25,6 +25,15 @@ OS やアプリケーション側の IME 変化を検出できませんが、オ
 詳しい動作と NICOLA 原規格との相違点については、
 [Chordis 入力仕様](docs/chordis-spec.md)を参照してください。
 
+## 薙刀式プリセット配列（v18 トップ版）
+
+大岡俊彦氏考案の[薙刀式](https://oookaworks.seesaa.net/article/456099128.html)（v18 トップ版）に基づく、付属プリセット（`cdis-naginata.dtsi`）の基本配列です。
+
+![薙刀式プリセット基本配列](docs/images/naginata-layout.svg)
+
+濁音・半濁音（異手同時押し）、拗音、小書き、外来音（全 35 種）、特殊 2 キーコンボの詳しい一覧と同時押しマップは、
+[薙刀式プリセット チートシート](docs/naginata-cheatsheet.md)を参照してください。
+
 ## インストール
 
 ZMK の設定リポジトリにある `west.yml` へ、次のようにモジュールを追加します。
@@ -103,6 +112,7 @@ manifest:
 - [Chordis 入力仕様](docs/chordis-spec.md): 動作を定める唯一の規範仕様
 - [ホスト IME 同期 設計仕様書](docs/host-ime-sync-spec.md): ベンダー Raw HID プロトコルとホスト連携仕様
 - [導入ガイド](docs/getting-started.md): プリセットの導入方法
+- [薙刀式プリセット チートシート](docs/naginata-cheatsheet.md): 単打・シフト・濁音・拗音・小書き・外来音・特殊コンボ一覧
 - [リファレンス](docs/reference.md): behavior、マクロ、プロパティの一覧
 - [設計とアーキテクチャ](docs/design.md): 実装の構造と設計上の判断
 - [英語版の導入ガイド](docs/getting-started.en.md)

@@ -18,7 +18,8 @@ handakuten, small-kana, and gairaion combos. The NICOLA preset includes the
 standard layout's character behaviors and two thumb behaviors.
 
 See [Getting Started](getting-started.en.md) for layout macros and minimal
-keymaps.
+keymaps, and the [Naginata Preset Cheatsheet](naginata-cheatsheet.md)
+(Japanese) for the Naginata layout diagram and full combo tables.
 
 ## Core Behaviors
 
@@ -487,4 +488,5 @@ details.
 - [Chordis Input Specification](chordis-spec.md) (Japanese)
 - [Host IME Sync Specification](host-ime-sync-spec.md) (Japanese)
 - [Getting Started](getting-started.en.md)
+- [Naginata Preset Cheatsheet](naginata-cheatsheet.md) (Japanese)
 - [Design and Architecture](design.md) (Japanese)

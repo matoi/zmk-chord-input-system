@@ -1,0 +1,218 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 466" width="960" height="466" role="img" aria-label="Chordis 薙刀式プリセット 濁音・半濁音・小書き・拗音マップ">
+  <title>Chordis 薙刀式プリセット 濁音・半濁音・小書き・拗音マップ</title>
+  <defs>
+    <style>
+      .sans { font-family: 'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', 'Yu Gothic UI', 'Meiryo', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
+      .mono { font-family: ui-monospace, 'SFMono-Regular', Menlo, Monaco, Consolas, monospace; }
+    </style>
+  </defs>
+  <rect x="1" y="1" width="958" height="464" rx="16" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
+
+  <text x="32" y="38" class="sans" font-size="19" font-weight="700" fill="#0f172a">同時押しマップ（濁音・半濁音・小書き・拗音）</text>
+  <text x="32" y="58" class="sans" font-size="12" fill="#475569">Space シフト不要 — 対象文字キーとマーカー／拗音キーの同時押しだけで成立</text>
+  <rect x="626" y="18" width="302" height="46" rx="10" fill="#ffffff" stroke="#e2e8f0" stroke-width="1"/>
+  <rect x="638" y="25" width="12" height="12" rx="3" fill="#ffe4e6" stroke="#be123c" stroke-width="1"/>
+  <text x="656" y="35" class="sans" font-size="11" font-weight="600" fill="#be123c">濁音 (+J / +F)</text>
+  <rect x="780" y="25" width="12" height="12" rx="3" fill="#d1fae5" stroke="#047857" stroke-width="1"/>
+  <text x="798" y="35" class="sans" font-size="11" font-weight="600" fill="#047857">半濁音 (+M / +V)</text>
+  <rect x="638" y="45" width="12" height="12" rx="3" fill="#f3e8ff" stroke="#7e22ce" stroke-width="1"/>
+  <text x="656" y="55" class="sans" font-size="11" font-weight="600" fill="#7e22ce">小書き (+Q)</text>
+  <rect x="780" y="45" width="12" height="12" rx="3" fill="#fef3c7" stroke="#b45309" stroke-width="1"/>
+  <text x="798" y="55" class="sans" font-size="11" font-weight="600" fill="#b45309">拗音 (+H/P/I)</text>
+  <text x="248.0" y="82" class="sans" font-size="11" font-weight="600" text-anchor="middle" fill="#475569">左手かな → 右手 J(濁) / M(半濁) / H・P・I(拗音) と同時押し</text>
+  <text x="712.0" y="82" class="sans" font-size="11" font-weight="600" text-anchor="middle" fill="#475569">右手かな → 左手 F(濁) / V(半濁) / Q(小書き) と同時押し</text>
+  <line x1="480.0" y1="92" x2="480.0" y2="364" stroke="#e2e8f0" stroke-width="1.5" stroke-dasharray="4 4"/>
+  <rect x="32" y="94" width="80" height="84" rx="10" fill="#e2e8f0"/>
+  <rect x="32" y="92" width="80" height="84" rx="10" fill="#faf5ff" stroke="#d8b4fe" stroke-width="1.2"/>
+  <text x="40" y="108" class="mono" font-size="10.5" font-weight="600" fill="#94a3b8">Q</text>
+  <text x="72.0" y="138" class="sans" font-size="14" font-weight="700" text-anchor="middle" fill="#7e22ce">小書き</text>
+  <text x="72.0" y="156" class="sans" font-size="9.5" text-anchor="middle" fill="#475569">+ 右手かな</text>
+  <rect x="120" y="94" width="80" height="84" rx="10" fill="#e2e8f0"/>
+  <rect x="120" y="92" width="80" height="84" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="128" y="108" class="mono" font-size="10.5" font-weight="600" fill="#94a3b8">W</text>
+  <text x="192" y="108" class="sans" font-size="10" text-anchor="end" fill="#94a3b8">き</text>
+  <text x="160.0" y="140" class="sans" font-size="22" font-weight="700" text-anchor="middle" fill="#be123c">ぎ</text>
+  <rect x="126" y="152" width="68" height="18" rx="5" fill="#fef3c7"/>
+  <text x="160.0" y="165" class="sans" font-size="10" font-weight="700" text-anchor="middle" fill="#b45309">き+ゃゅょ</text>
+  <rect x="208" y="94" width="80" height="84" rx="10" fill="#e2e8f0"/>
+  <rect x="208" y="92" width="80" height="84" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="216" y="108" class="mono" font-size="10.5" font-weight="600" fill="#94a3b8">E</text>
+  <text x="280" y="108" class="sans" font-size="10" text-anchor="end" fill="#94a3b8">て/り</text>
+  <text x="248.0" y="140" class="sans" font-size="22" font-weight="700" text-anchor="middle" fill="#be123c">で</text>
+  <rect x="214" y="152" width="68" height="18" rx="5" fill="#fef3c7"/>
+  <text x="248.0" y="165" class="sans" font-size="10" font-weight="700" text-anchor="middle" fill="#b45309">り+ゃゅょ</text>
+  <rect x="296" y="94" width="80" height="84" rx="10" fill="#e2e8f0"/>
+  <rect x="296" y="92" width="80" height="84" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="304" y="108" class="mono" font-size="10.5" font-weight="600" fill="#94a3b8">R</text>
+  <text x="368" y="108" class="sans" font-size="10" text-anchor="end" fill="#94a3b8">し</text>
+  <text x="336.0" y="140" class="sans" font-size="22" font-weight="700" text-anchor="middle" fill="#be123c">じ</text>
+  <rect x="302" y="152" width="68" height="18" rx="5" fill="#fef3c7"/>
+  <text x="336.0" y="165" class="sans" font-size="10" font-weight="700" text-anchor="middle" fill="#b45309">し+ゃゅょ</text>
+  <rect x="384" y="94" width="80" height="84" rx="10" fill="#e2e8f0"/>
+  <rect x="384" y="92" width="80" height="84" rx="10" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.2"/>
+  <text x="392" y="108" class="mono" font-size="10.5" font-weight="600" fill="#94a3b8">T</text>
+  <text x="456" y="108" class="sans" font-size="10" text-anchor="end" fill="#94a3b8">←</text>
+  <text x="424.0" y="142" class="sans" font-size="14" text-anchor="middle" fill="#94a3b8">—</text>
+  <rect x="496" y="94" width="80" height="84" rx="10" fill="#e2e8f0"/>
+  <rect x="496" y="92" width="80" height="84" rx="10" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.2"/>
+  <text x="504" y="108" class="mono" font-size="10.5" font-weight="600" fill="#94a3b8">Y</text>
+  <text x="568" y="108" class="sans" font-size="10" text-anchor="end" fill="#94a3b8">→</text>
+  <text x="536.0" y="142" class="sans" font-size="14" text-anchor="middle" fill="#94a3b8">—</text>
+  <rect x="584" y="94" width="80" height="84" rx="10" fill="#e2e8f0"/>
+  <rect x="584" y="92" width="80" height="84" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="592" y="108" class="mono" font-size="10.5" font-weight="600" fill="#94a3b8">U</text>
+  <text x="656" y="108" class="sans" font-size="10" text-anchor="end" fill="#94a3b8">さ</text>
+  <text x="624.0" y="146" class="sans" font-size="22" font-weight="700" text-anchor="middle" fill="#be123c">ざ</text>
+  <rect x="672" y="94" width="80" height="84" rx="10" fill="#e2e8f0"/>
+  <rect x="672" y="92" width="80" height="84" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="680" y="108" class="mono" font-size="10.5" font-weight="600" fill="#94a3b8">I</text>
+  <text x="744" y="108" class="sans" font-size="10" text-anchor="end" fill="#94a3b8">よ</text>
+  <text x="712.0" y="140" class="sans" font-size="22" font-weight="700" text-anchor="middle" fill="#7e22ce">ょ</text>
+  <rect x="678" y="152" width="68" height="18" rx="5" fill="#fef3c7"/>
+  <text x="712.0" y="165" class="sans" font-size="10" font-weight="700" text-anchor="middle" fill="#b45309">拗音 よ</text>
+  <rect x="760" y="94" width="80" height="84" rx="10" fill="#e2e8f0"/>
+  <rect x="760" y="92" width="80" height="84" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="768" y="108" class="mono" font-size="10.5" font-weight="600" fill="#94a3b8">O</text>
+  <text x="832" y="108" class="sans" font-size="10" text-anchor="end" fill="#94a3b8">す/え</text>
+  <text x="784" y="146" class="sans" font-size="20" font-weight="700" text-anchor="middle" fill="#be123c">ず</text>
+  <text x="816" y="146" class="sans" font-size="20" font-weight="700" text-anchor="middle" fill="#7e22ce">ぇ</text>
+  <rect x="848" y="94" width="80" height="84" rx="10" fill="#e2e8f0"/>
+  <rect x="848" y="92" width="80" height="84" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="856" y="108" class="mono" font-size="10.5" font-weight="600" fill="#94a3b8">P</text>
+  <text x="920" y="108" class="sans" font-size="10" text-anchor="end" fill="#94a3b8">へ/ゆ</text>
+  <text x="864" y="140" class="sans" font-size="18" font-weight="700" text-anchor="middle" fill="#be123c">べ</text>
+  <text x="888" y="140" class="sans" font-size="18" font-weight="700" text-anchor="middle" fill="#047857">ぺ</text>
+  <text x="912" y="140" class="sans" font-size="18" font-weight="700" text-anchor="middle" fill="#7e22ce">ゅ</text>
+  <rect x="854" y="152" width="68" height="18" rx="5" fill="#fef3c7"/>
+  <text x="888.0" y="165" class="sans" font-size="10" font-weight="700" text-anchor="middle" fill="#b45309">拗音 ゆ</text>
+  <rect x="32" y="188" width="80" height="84" rx="10" fill="#e2e8f0"/>
+  <rect x="32" y="186" width="80" height="84" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="40" y="202" class="mono" font-size="10.5" font-weight="600" fill="#94a3b8">A</text>
+  <text x="104" y="202" class="sans" font-size="10" text-anchor="end" fill="#94a3b8">せ</text>
+  <text x="72.0" y="240" class="sans" font-size="22" font-weight="700" text-anchor="middle" fill="#be123c">ぜ</text>
+  <rect x="120" y="188" width="80" height="84" rx="10" fill="#e2e8f0"/>
+  <rect x="120" y="186" width="80" height="84" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="128" y="202" class="mono" font-size="10.5" font-weight="600" fill="#94a3b8">S</text>
+  <text x="192" y="202" class="sans" font-size="10" text-anchor="end" fill="#94a3b8">け/み</text>
+  <text x="160.0" y="234" class="sans" font-size="22" font-weight="700" text-anchor="middle" fill="#be123c">げ</text>
+  <rect x="126" y="246" width="68" height="18" rx="5" fill="#fef3c7"/>
+  <text x="160.0" y="259" class="sans" font-size="10" font-weight="700" text-anchor="middle" fill="#b45309">み+ゃゅょ</text>
+  <rect x="208" y="188" width="80" height="84" rx="10" fill="#e2e8f0"/>
+  <rect x="208" y="186" width="80" height="84" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="216" y="202" class="mono" font-size="10.5" font-weight="600" fill="#94a3b8">D</text>
+  <text x="280" y="202" class="sans" font-size="10" text-anchor="end" fill="#94a3b8">と/に</text>
+  <text x="248.0" y="234" class="sans" font-size="22" font-weight="700" text-anchor="middle" fill="#be123c">ど</text>
+  <rect x="214" y="246" width="68" height="18" rx="5" fill="#fef3c7"/>
+  <text x="248.0" y="259" class="sans" font-size="10" font-weight="700" text-anchor="middle" fill="#b45309">に+ゃゅょ</text>
+  <rect x="296" y="188" width="80" height="84" rx="10" fill="#e2e8f0"/>
+  <rect x="296" y="186" width="80" height="84" rx="10" fill="#fff1f2" stroke="#fda4af" stroke-width="1.2"/>
+  <text x="304" y="202" class="mono" font-size="10.5" font-weight="600" fill="#94a3b8">F</text>
+  <text x="368" y="202" class="sans" font-size="10" text-anchor="end" fill="#94a3b8">か</text>
+  <text x="336.0" y="234" class="sans" font-size="22" font-weight="700" text-anchor="middle" fill="#be123c">が</text>
+  <rect x="302" y="246" width="68" height="18" rx="5" fill="#ffe4e6"/>
+  <text x="336.0" y="259" class="sans" font-size="10" font-weight="700" text-anchor="middle" fill="#be123c">左濁音キー</text>
+  <rect x="384" y="188" width="80" height="84" rx="10" fill="#e2e8f0"/>
+  <rect x="384" y="186" width="80" height="84" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="392" y="202" class="mono" font-size="10.5" font-weight="600" fill="#94a3b8">G</text>
+  <text x="456" y="202" class="sans" font-size="10" text-anchor="end" fill="#94a3b8">ち</text>
+  <text x="424.0" y="234" class="sans" font-size="22" font-weight="700" text-anchor="middle" fill="#be123c">ぢ</text>
+  <rect x="390" y="246" width="68" height="18" rx="5" fill="#fef3c7"/>
+  <text x="424.0" y="259" class="sans" font-size="10" font-weight="700" text-anchor="middle" fill="#b45309">ち+ゃゅょ</text>
+  <rect x="496" y="188" width="80" height="84" rx="10" fill="#e2e8f0"/>
+  <rect x="496" y="186" width="80" height="84" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="504" y="202" class="mono" font-size="10.5" font-weight="600" fill="#94a3b8">H</text>
+  <text x="568" y="202" class="sans" font-size="10" text-anchor="end" fill="#94a3b8">く/や</text>
+  <text x="520" y="234" class="sans" font-size="20" font-weight="700" text-anchor="middle" fill="#be123c">ぐ</text>
+  <text x="552" y="234" class="sans" font-size="20" font-weight="700" text-anchor="middle" fill="#7e22ce">ゃ</text>
+  <rect x="502" y="246" width="68" height="18" rx="5" fill="#fef3c7"/>
+  <text x="536.0" y="259" class="sans" font-size="10" font-weight="700" text-anchor="middle" fill="#b45309">拗音 や</text>
+  <rect x="584" y="188" width="80" height="84" rx="10" fill="#e2e8f0"/>
+  <rect x="584" y="186" width="80" height="84" rx="10" fill="#fff1f2" stroke="#fda4af" stroke-width="1.2"/>
+  <text x="592" y="202" class="mono" font-size="10.5" font-weight="600" fill="#94a3b8">J</text>
+  <text x="656" y="202" class="sans" font-size="10" text-anchor="end" fill="#94a3b8">あ</text>
+  <text x="624.0" y="234" class="sans" font-size="22" font-weight="700" text-anchor="middle" fill="#7e22ce">ぁ</text>
+  <rect x="590" y="246" width="68" height="18" rx="5" fill="#ffe4e6"/>
+  <text x="624.0" y="259" class="sans" font-size="10" font-weight="700" text-anchor="middle" fill="#be123c">右濁音キー</text>
+  <rect x="672" y="188" width="80" height="84" rx="10" fill="#e2e8f0"/>
+  <rect x="672" y="186" width="80" height="84" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="680" y="202" class="mono" font-size="10.5" font-weight="600" fill="#94a3b8">K</text>
+  <text x="744" y="202" class="sans" font-size="10" text-anchor="end" fill="#94a3b8">い</text>
+  <text x="712.0" y="240" class="sans" font-size="22" font-weight="700" text-anchor="middle" fill="#7e22ce">ぃ</text>
+  <rect x="760" y="188" width="80" height="84" rx="10" fill="#e2e8f0"/>
+  <rect x="760" y="186" width="80" height="84" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="768" y="202" class="mono" font-size="10.5" font-weight="600" fill="#94a3b8">L</text>
+  <text x="832" y="202" class="sans" font-size="10" text-anchor="end" fill="#94a3b8">う/つ</text>
+  <text x="784" y="240" class="sans" font-size="20" font-weight="700" text-anchor="middle" fill="#be123c">づ</text>
+  <text x="816" y="240" class="sans" font-size="20" font-weight="700" text-anchor="middle" fill="#7e22ce">ぅ</text>
+  <rect x="848" y="188" width="80" height="84" rx="10" fill="#e2e8f0"/>
+  <rect x="848" y="186" width="80" height="84" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="856" y="202" class="mono" font-size="10.5" font-weight="600" fill="#94a3b8">;</text>
+  <text x="920" y="202" class="sans" font-size="10" text-anchor="end" fill="#94a3b8">ふ</text>
+  <text x="872" y="240" class="sans" font-size="20" font-weight="700" text-anchor="middle" fill="#be123c">ぶ</text>
+  <text x="904" y="240" class="sans" font-size="20" font-weight="700" text-anchor="middle" fill="#047857">ぷ</text>
+  <rect x="32" y="282" width="80" height="84" rx="10" fill="#e2e8f0"/>
+  <rect x="32" y="280" width="80" height="84" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="40" y="296" class="mono" font-size="10.5" font-weight="600" fill="#94a3b8">Z</text>
+  <text x="104" y="296" class="sans" font-size="10" text-anchor="end" fill="#94a3b8">ほ</text>
+  <text x="56" y="334" class="sans" font-size="20" font-weight="700" text-anchor="middle" fill="#be123c">ぼ</text>
+  <text x="88" y="334" class="sans" font-size="20" font-weight="700" text-anchor="middle" fill="#047857">ぽ</text>
+  <rect x="120" y="282" width="80" height="84" rx="10" fill="#e2e8f0"/>
+  <rect x="120" y="280" width="80" height="84" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="128" y="296" class="mono" font-size="10.5" font-weight="600" fill="#94a3b8">X</text>
+  <text x="192" y="296" class="sans" font-size="10" text-anchor="end" fill="#94a3b8">ひ</text>
+  <text x="144" y="328" class="sans" font-size="20" font-weight="700" text-anchor="middle" fill="#be123c">び</text>
+  <text x="176" y="328" class="sans" font-size="20" font-weight="700" text-anchor="middle" fill="#047857">ぴ</text>
+  <rect x="126" y="340" width="68" height="18" rx="5" fill="#fef3c7"/>
+  <text x="160.0" y="353" class="sans" font-size="10" font-weight="700" text-anchor="middle" fill="#b45309">ひ+ゃゅょ</text>
+  <rect x="208" y="282" width="80" height="84" rx="10" fill="#e2e8f0"/>
+  <rect x="208" y="280" width="80" height="84" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="216" y="296" class="mono" font-size="10.5" font-weight="600" fill="#94a3b8">C</text>
+  <text x="280" y="296" class="sans" font-size="10" text-anchor="end" fill="#94a3b8">は</text>
+  <text x="232" y="334" class="sans" font-size="20" font-weight="700" text-anchor="middle" fill="#be123c">ば</text>
+  <text x="264" y="334" class="sans" font-size="20" font-weight="700" text-anchor="middle" fill="#047857">ぱ</text>
+  <rect x="296" y="282" width="80" height="84" rx="10" fill="#e2e8f0"/>
+  <rect x="296" y="280" width="80" height="84" rx="10" fill="#ecfdf5" stroke="#6ee7b7" stroke-width="1.2"/>
+  <text x="304" y="296" class="mono" font-size="10.5" font-weight="600" fill="#94a3b8">V</text>
+  <text x="368" y="296" class="sans" font-size="10" text-anchor="end" fill="#94a3b8">こ</text>
+  <text x="336.0" y="328" class="sans" font-size="22" font-weight="700" text-anchor="middle" fill="#be123c">ご</text>
+  <rect x="302" y="340" width="68" height="18" rx="5" fill="#d1fae5"/>
+  <text x="336.0" y="353" class="sans" font-size="10" font-weight="700" text-anchor="middle" fill="#047857">左半濁音</text>
+  <rect x="384" y="282" width="80" height="84" rx="10" fill="#e2e8f0"/>
+  <rect x="384" y="280" width="80" height="84" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="392" y="296" class="mono" font-size="10.5" font-weight="600" fill="#94a3b8">B</text>
+  <text x="456" y="296" class="sans" font-size="10" text-anchor="end" fill="#94a3b8">そ</text>
+  <text x="424.0" y="334" class="sans" font-size="22" font-weight="700" text-anchor="middle" fill="#be123c">ぞ</text>
+  <rect x="496" y="282" width="80" height="84" rx="10" fill="#e2e8f0"/>
+  <rect x="496" y="280" width="80" height="84" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="504" y="296" class="mono" font-size="10.5" font-weight="600" fill="#94a3b8">N</text>
+  <text x="568" y="296" class="sans" font-size="10" text-anchor="end" fill="#94a3b8">た/お</text>
+  <text x="520" y="334" class="sans" font-size="20" font-weight="700" text-anchor="middle" fill="#be123c">だ</text>
+  <text x="552" y="334" class="sans" font-size="20" font-weight="700" text-anchor="middle" fill="#7e22ce">ぉ</text>
+  <rect x="584" y="282" width="80" height="84" rx="10" fill="#e2e8f0"/>
+  <rect x="584" y="280" width="80" height="84" rx="10" fill="#ecfdf5" stroke="#6ee7b7" stroke-width="1.2"/>
+  <text x="592" y="296" class="mono" font-size="10.5" font-weight="600" fill="#94a3b8">M</text>
+  <text x="656" y="296" class="sans" font-size="10" text-anchor="end" fill="#94a3b8">な</text>
+  <text x="624.0" y="324" class="sans" font-size="11" text-anchor="middle" fill="#475569">+V→Enter</text>
+  <rect x="590" y="340" width="68" height="18" rx="5" fill="#d1fae5"/>
+  <text x="624.0" y="353" class="sans" font-size="10" font-weight="700" text-anchor="middle" fill="#047857">右半濁音</text>
+  <rect x="672" y="282" width="80" height="84" rx="10" fill="#e2e8f0"/>
+  <rect x="672" y="280" width="80" height="84" rx="10" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.2"/>
+  <text x="680" y="296" class="mono" font-size="10.5" font-weight="600" fill="#94a3b8">,</text>
+  <text x="744" y="296" class="sans" font-size="10" text-anchor="end" fill="#94a3b8">ん/む</text>
+  <text x="712.0" y="330" class="sans" font-size="14" text-anchor="middle" fill="#94a3b8">—</text>
+  <rect x="760" y="282" width="80" height="84" rx="10" fill="#e2e8f0"/>
+  <rect x="760" y="280" width="80" height="84" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>
+  <text x="768" y="296" class="mono" font-size="10.5" font-weight="600" fill="#94a3b8">.</text>
+  <text x="832" y="296" class="sans" font-size="10" text-anchor="end" fill="#94a3b8">わ</text>
+  <text x="800.0" y="334" class="sans" font-size="22" font-weight="700" text-anchor="middle" fill="#7e22ce">ゎ</text>
+  <rect x="848" y="282" width="80" height="84" rx="10" fill="#e2e8f0"/>
+  <rect x="848" y="280" width="80" height="84" rx="10" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1.2"/>
+  <text x="856" y="296" class="mono" font-size="10.5" font-weight="600" fill="#94a3b8">/</text>
+  <text x="920" y="296" class="sans" font-size="10" text-anchor="end" fill="#94a3b8">れ</text>
+  <text x="888.0" y="330" class="sans" font-size="14" text-anchor="middle" fill="#94a3b8">—</text>
+  <rect x="32" y="382" width="896" height="68" rx="12" fill="#ffffff" stroke="#e2e8f0" stroke-width="1"/>
+  <text x="48" y="408" class="sans" font-size="11.5" font-weight="700" fill="#0f172a">3キー同時押し:</text>
+  <text x="176" y="408" class="sans" font-size="11.5" fill="#475569">濁音拗音（きしちひ+J+やゆよ）／ 半濁音拗音（ひ+M+やゆよ）／ 単独 ゔ（F+L+;）／ 外来音35種</text>
+  <text x="48" y="432" class="sans" font-size="11.5" font-weight="700" fill="#0f172a">特殊2キー (非シフト):</text>
+  <text x="176" y="432" class="sans" font-size="11.5" fill="#475569">V+M → Enter ／ F+G → 英数 (&amp;cdis_src 0) ／ H+J → かな (&amp;cdis_src 1)　※ H+J+V(くぁ)・H+J+F(ぐぁ) 優先</text>
+</svg>

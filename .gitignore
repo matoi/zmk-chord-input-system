@@ -3,3 +3,4 @@ docs/spec/
 tests/host/test_runner
 tests/host/test_runner.dSYM/
 AGENTS.local.md
+docs/backlog.local.md
