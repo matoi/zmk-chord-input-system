@@ -189,7 +189,7 @@ ZMK（BLE 有効時）の既定値は次の通り小さい：
 
 ### Flash / RAM 配置と永続リソース
 
-- Devicetree 由来の不変テーブル（プロファイル定義 `dt_all_profiles[]`、コンボ定義 `dt_char_combos[]` / `dt_combo_bindings[]`、配列設定 `dt_chordis_layouts[]`）は `static const` として Flash（RODATA）へ直接配置し、起動時の RAM コピーやスタック一時領域を使わない。コンボの所属セット ID（`set_id`）は `chordis_char_combo_entry` の末尾パディングへ収めて 1 件 20 bytes を維持し、コンボ検索用ビットマップはエンジン内に 1 セットだけ共用して配列切替時のみ遅延再構築する。
+- Devicetree 由来の不変テーブル（プロファイル定義 `dt_all_profiles[]`、コンボ定義 `dt_char_combos[]` / `dt_combo_bindings[]`、配列設定 `dt_chordis_layouts[]` および `combo-sets` 優先順位配列 `dt_lay_csets_*[]`）は `static const` として Flash（RODATA）へ直接配置し、起動時の RAM コピーやスタック一時領域を使わない。コンボの所属セット ID（`set_id`）は `chordis_char_combo_entry` の末尾パディングへ収めて 1 件 20 bytes を維持し、コンボ検索用ビットマップ群（優先順位・打ち消し解決済みの `effective_combo_bm` を含む）はエンジン内に 1 セットだけ共用する。さらに最後に構築した配列インデックスを保持し、デフォルトレイヤー往復（英数 ↔ かな）時はキャッシュを破棄せず維持して、実際に別配列へ切り替えた場合のみ遅延再構築する。
 - 動的メモリ確保（`k_malloc` / `malloc`）および内蔵 Flash への設定書き込み（NVS / Settings）は使用しない。
 - 常駐の周期タイマーやポーリングループは持たず、アイドル時のディープスリープを阻害しない。
 

@@ -361,7 +361,7 @@ property 間の意味的な関係は [Chordis 入力仕様](chordis-spec.md)を�
 | property | 必須 / 既定 | 用途 |
 | --- | --- | --- |
 | `layers` | **必須** | この配列設定を適用する ZMK レイヤー番号配列（`> 0`、レイヤー数未満、複数 layout 間の重複はビルドエラー） |
-| `combo-sets` | 任意（省略時はコンボ無効） | この配列で有効化する `zmk,chord-input-combo-set` ノード群（phandles）。複数 layout で同一セットを共有可能 |
+| `combo-sets` | 任意（省略時はコンボ無効） | この配列で有効化する `zmk,chord-input-combo-set` ノード群（phandles、**先勝ち優先**）。複数 layout で同一セットを共有しつつ、先頭に上書き用セットを並べて一部変更・打ち消し可能 |
 | 上記グローバル表の全タイミング／親指シフト／コンボ／hold-tap 項目 | 任意（省略時は `cdis_config` を継承） | 配列固有の上書き値。`default-hold-trigger-on-release` は `per-key \|\| layout \|\| global` の OR 合成 |
 
 ### 文字コンボ（`zmk,chord-input-combo-set`）
@@ -415,10 +415,39 @@ property 間の意味的な関係は [Chordis 入力仕様](chordis-spec.md)を�
 `keys[0]` 同士のみ）、`"active-face-only"`（非シフト時は `keys[0]` 同士、シフト時は
 現在シフト面同士のみ）、`"shifted-only"`（シフト中のみ）を指定できる。
 
-プリセットの特定コンボを無効化したい場合は、include 後に `status = "disabled";` を
-設定する（例: `&cdis_combo_ng_eisu { status = "disabled"; };`）。プリセットの既存セットへ
-コンボを 1 件追加したい場合は `&cdis_combos_naginata_special { my_combo { ... }; };` のように
-再オープンできる。
+プリセットの特定コンボを全配列まとめて無効化したい場合は、include 後に
+`status = "disabled";` を設定する（例: `&cdis_combo_ng_eisu { status = "disabled"; };`）。
+プリセットの既存セットへコンボを 1 件追加したい場合は
+`&cdis_combos_naginata_special { my_combo { ... }; };` のように再オープンできる。
+
+共有セットを複数配列で使い回しつつ **片方の配列だけ一部コンボを上書き／打ち消し** したい
+場合は、専用の上書き用 `zmk,chord-input-combo-set` を作成して対象配列の `combo-sets` の
+先頭に配置する（記述順の先勝ち）。打ち消し（無効化）は `result = <KANA_NONE>;` で指定する
+（2 キー・直接 3 キーの両方に対応し、打ち消されたペアのキーは `is_combo_candidate` からも
+除外される）。
+
+```dts
+/ {
+    my_nicola_override: my_nicola_override {
+        compatible = "zmk,chord-input-combo-set";
+
+        override_kya {
+            keys = <KANA_KI KANA_YA>;
+            result = <KANA_KYU>;
+        };
+
+        cancel_nya {
+            keys = <KANA_NI KANA_YA>;
+            result = <KANA_NONE>;
+        };
+    };
+};
+
+&cdis_layout_nicola {
+    layers = <LAYER_NICOLA>;
+    combo-sets = <&my_nicola_override &cdis_combos_youon>;
+};
+```
 
 ## Kconfig
 

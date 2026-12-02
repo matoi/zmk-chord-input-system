@@ -5432,7 +5432,7 @@ static void test_multi_layout_nicola_vs_naginata_and_combo_isolation(void) {
                                         CHORDIS_COMBO_MATCH_INHERIT);
 
     struct chordis_timing_config base = chordis_engine_get_global_timing_for_test();
-    struct chordis_layout_config layouts[2];
+    struct chordis_layout_config layouts[2] = { 0 };
     /* Layer 1: Naginata-like (continuous, sets 1|2, timeout=100) */
     layouts[0].layer_mask = (1u << 1);
     layouts[0].combo_set_mask = (1u << 1) | (1u << 2);
@@ -5535,7 +5535,7 @@ static void test_multi_layout_shared_combo_set_and_match_mode(void) {
                                         CHORDIS_COMBO_MATCH_INHERIT);
 
     struct chordis_timing_config base = chordis_engine_get_global_timing_for_test();
-    struct chordis_layout_config layouts[2];
+    struct chordis_layout_config layouts[2] = { 0 };
     /* Layer 1: ANY_FACE -> KI(face0) + YA(face1 on H) matches unshifted */
     layouts[0].layer_mask = (1u << 1);
     layouts[0].combo_set_mask = (1u << 3);
@@ -5578,7 +5578,7 @@ static void test_multi_layout_zmk_layer_switch_auto_flush_and_fallback(void) {
                                         CHORDIS_COMBO_MATCH_ANY_FACE);
 
     struct chordis_timing_config base = chordis_engine_get_global_timing_for_test();
-    struct chordis_layout_config layouts[2];
+    struct chordis_layout_config layouts[2] = { 0 };
     layouts[0].layer_mask = (1u << 1);
     layouts[0].combo_set_mask = (1u << 4);
     layouts[0].timing = base;
@@ -5628,7 +5628,7 @@ static void test_multi_layout_per_layout_hold_tap_defaults(void) {
     TEST_BEGIN("multi-layout: per-layout hold-tap defaults override global");
 
     struct chordis_timing_config base = chordis_engine_get_global_timing_for_test();
-    struct chordis_layout_config layouts[2];
+    struct chordis_layout_config layouts[2] = { 0 };
     /* Layer 1: fast tapping-term = 120ms */
     layouts[0].layer_mask = (1u << 1);
     layouts[0].combo_set_mask = 0u;
@@ -5672,6 +5672,218 @@ static void test_multi_layout_per_layout_hold_tap_defaults(void) {
     release_char(10, 640);
     mock_advance_time(760);
     expect_romaji("si");
+
+    TEST_END();
+}
+
+static void test_combo_set_priority_override_cancel_and_cache(void) {
+    TEST_BEGIN("multi-layout: combo-sets first-listed priority, KANA_NONE cancel, and cache reuse");
+
+    /* Shared set 6:
+     *  - 2-key override target: WA + WO -> WI (ANY_FACE)
+     *  - 2-key cancel target:   WE + WO2 -> VA (UNSHIFTED_ONLY)
+     *  - 2-stage chain:         NU + NE -> GA,  GA + NO -> GYA
+     *  - 3-key override target: HA + HI + HU -> TI2
+     *  - 3-key cancel target:   HE + HO + MA -> FI
+     */
+    chordis_register_char_combo3_in_set(6, KANA_WA, KANA_WO, KANA_NONE, KANA_WI,
+                                        CHORDIS_COMBO_MATCH_ANY_FACE);
+    chordis_register_char_combo3_in_set(6, KANA_WE, KANA_WO2, KANA_NONE, KANA_VA,
+                                        CHORDIS_COMBO_MATCH_UNSHIFTED_ONLY);
+    chordis_register_char_combo3_in_set(6, KANA_NU, KANA_NE, KANA_NONE, KANA_GA,
+                                        CHORDIS_COMBO_MATCH_UNSHIFTED_ONLY);
+    chordis_register_char_combo3_in_set(6, KANA_GA, KANA_NO, KANA_NONE, KANA_GYA,
+                                        CHORDIS_COMBO_MATCH_UNSHIFTED_ONLY);
+    chordis_register_char_combo3_in_set(6, KANA_HA, KANA_HI, KANA_HU, KANA_TI2,
+                                        CHORDIS_COMBO_MATCH_UNSHIFTED_ONLY);
+    chordis_register_char_combo3_in_set(6, KANA_HE, KANA_HO, KANA_MA, KANA_FI,
+                                        CHORDIS_COMBO_MATCH_UNSHIFTED_ONLY);
+
+    /* Higher-priority override set 7 (higher set_id placed FIRST in combo_set_order):
+     *  - Override WA + WO (reversed order, narrowed to UNSHIFTED_ONLY) -> KANA_RYU
+     *  - Cancel WE + WO2 -> KANA_NONE
+     *  - Override chain stage 1 NU + NE -> KANA_ZA (breaks GA + NO chain)
+     *  - Override 3-key HU + HA + HI (reordered) -> KANA_DI2
+     *  - Cancel 3-key MA + HE + HO (reordered) -> KANA_NONE
+     */
+    chordis_register_char_combo3_in_set(7, KANA_WO, KANA_WA, KANA_NONE, KANA_RYU,
+                                        CHORDIS_COMBO_MATCH_UNSHIFTED_ONLY);
+    chordis_register_char_combo3_in_set(7, KANA_WO2, KANA_WE, KANA_NONE, KANA_NONE,
+                                        CHORDIS_COMBO_MATCH_ANY_FACE);
+    chordis_register_char_combo3_in_set(7, KANA_NE, KANA_NU, KANA_NONE, KANA_ZA,
+                                        CHORDIS_COMBO_MATCH_UNSHIFTED_ONLY);
+    chordis_register_char_combo3_in_set(7, KANA_HU, KANA_HA, KANA_HI, KANA_DI2,
+                                        CHORDIS_COMBO_MATCH_UNSHIFTED_ONLY);
+    chordis_register_char_combo3_in_set(7, KANA_MA, KANA_HE, KANA_HO, KANA_NONE,
+                                        CHORDIS_COMBO_MATCH_UNSHIFTED_ONLY);
+
+    struct chordis_timing_config base = chordis_engine_get_global_timing_for_test();
+    struct chordis_layout_config layouts[2] = { 0 };
+    static const uint8_t order_l1[] = { 7, 6 };
+    static const uint8_t order_l2[] = { 6 };
+
+    /* Layer 1: override set 7 first, then shared set 6 */
+    layouts[0].layer_mask = (1u << 1);
+    layouts[0].combo_set_mask = (1u << 7) | (1u << 6);
+    layouts[0].combo_set_order = order_l1;
+    layouts[0].combo_set_count = 2;
+    layouts[0].timing = base;
+    /* Layer 2: shared set 6 only */
+    layouts[1].layer_mask = (1u << 2);
+    layouts[1].combo_set_mask = (1u << 6);
+    layouts[1].combo_set_order = order_l2;
+    layouts[1].combo_set_count = 1;
+    layouts[1].timing = base;
+
+    chordis_engine_set_layouts_for_test(layouts, 2);
+
+    uint32_t k_wa[CHORDIS_KANA_SLOTS]  = { KANA_WA,  KANA_WO,  KANA_NONE, KANA_NONE, KANA_NONE };
+    uint32_t k_wo[CHORDIS_KANA_SLOTS]  = { KANA_WO,  KANA_WA,  KANA_NONE, KANA_NONE, KANA_NONE };
+    uint32_t k_we[CHORDIS_KANA_SLOTS]  = { KANA_WE,  KANA_NONE, KANA_NONE, KANA_NONE, KANA_NONE };
+    uint32_t k_wo2[CHORDIS_KANA_SLOTS] = { KANA_WO2, KANA_NONE, KANA_NONE, KANA_NONE, KANA_NONE };
+    uint32_t k_nu[CHORDIS_KANA_SLOTS]  = { KANA_NU,  KANA_NONE, KANA_NONE, KANA_NONE, KANA_NONE };
+    uint32_t k_ne[CHORDIS_KANA_SLOTS]  = { KANA_NE,  KANA_NONE, KANA_NONE, KANA_NONE, KANA_NONE };
+    uint32_t k_no[CHORDIS_KANA_SLOTS]  = { KANA_NO,  KANA_NONE, KANA_NONE, KANA_NONE, KANA_NONE };
+    uint32_t k_ha[CHORDIS_KANA_SLOTS]  = { KANA_HA,  KANA_NONE, KANA_NONE, KANA_NONE, KANA_NONE };
+    uint32_t k_hi[CHORDIS_KANA_SLOTS]  = { KANA_HI,  KANA_NONE, KANA_NONE, KANA_NONE, KANA_NONE };
+    uint32_t k_hu[CHORDIS_KANA_SLOTS]  = { KANA_HU,  KANA_NONE, KANA_NONE, KANA_NONE, KANA_NONE };
+    uint32_t k_he[CHORDIS_KANA_SLOTS]  = { KANA_HE,  KANA_NONE, KANA_NONE, KANA_NONE, KANA_NONE };
+    uint32_t k_ho[CHORDIS_KANA_SLOTS]  = { KANA_HO,  KANA_NONE, KANA_NONE, KANA_NONE, KANA_NONE };
+    uint32_t k_ma[CHORDIS_KANA_SLOTS]  = { KANA_MA,  KANA_NONE, KANA_NONE, KANA_NONE, KANA_NONE };
+
+    /* 1. Layer 1: override WA+WO -> RYU unshifted, and does NOT leak shared ANY_FACE when shifted */
+    chordis_set_active_layer(1);
+    uint32_t rebuilds_before = chordis_engine_get_combo_index_rebuild_count_for_test();
+    press_kana(k_wa, 10, 0);
+    press_kana(k_wo, 11, 10);
+    release_char(11, 25);
+    release_char(10, 35);
+    expect_romaji("ryu");
+    uint32_t rebuilds_after_l1 = chordis_engine_get_combo_index_rebuild_count_for_test();
+    CHECK(rebuilds_after_l1 == rebuilds_before + 1,
+          "first use of layout 1 rebuilds combo index once (got %u -> %u)",
+          rebuilds_before, rebuilds_after_l1);
+
+    mock_reset();
+    press_thumb(CHORDIS_SIDE_LEFT, 40, 100);
+    press_kana(k_wa, 10, 110);
+    press_kana(k_wo, 11, 120);
+    release_char(11, 135);
+    release_char(10, 145);
+    release_thumb(CHORDIS_SIDE_LEFT, 40, 160);
+    expect_romaji("wowa"); /* shifted WA/WO emits shift faces, NOT shadowed WI */
+
+    /* 2. Layer 1: cancelled WE+WO2 emits standalone keys AND WE is no longer a combo candidate */
+    mock_reset();
+    press_kana(k_we, 10, 300);
+    release_char(10, 320);
+    /* Plain non-combo key waits for timeout_ms (100ms) after release, NOT immediate flush on release! */
+    CHECK(mock_event_count == 0,
+          "cancelled combo key WE acts as plain char (no immediate release flush)");
+    mock_advance_time(450);
+    expect_romaji("uxe");
+
+    mock_reset();
+    press_kana(k_we, 10, 500);
+    press_kana(k_wo2, 11, 510);
+    release_char(11, 525);
+    release_char(10, 535);
+    mock_advance_time(650);
+    expect_romaji("uxeuxo");
+
+    /* 3. Layer 1: overridden stage-1 NU+NE -> ZA breaks GA+NO chain (NU+NO does not hold pending) */
+    mock_reset();
+    press_kana(k_nu, 10, 800);
+    press_kana(k_no, 11, 810);
+    expect_romaji("nu"); /* NU flushed immediately when NO arrives -> no broken potential chain */
+    release_char(11, 825);
+    release_char(10, 835);
+    mock_advance_time(950);
+    expect_romaji("nuno");
+
+    /* 4. Layer 1: direct 3-key override (HA+HI+HU -> DI2) and cancellation (HE+HO+MA -> none) */
+    mock_reset();
+    press_kana(k_ha, 10, 1100);
+    press_kana(k_hi, 11, 1110);
+    press_kana(k_hu, 12, 1120);
+    release_char(12, 1135);
+    release_char(11, 1145);
+    release_char(10, 1155);
+    expect_romaji("dhi");
+
+    mock_reset();
+    press_kana(k_he, 10, 1300);
+    press_kana(k_ho, 11, 1310);
+    expect_romaji("he"); /* cancelled 3-key does NOT hold HE+HO pending */
+    press_kana(k_ma, 12, 1320);
+    expect_romaji("heho");
+    release_char(12, 1335);
+    release_char(11, 1345);
+    release_char(10, 1355);
+    mock_advance_time(1500);
+    expect_romaji("hehoma");
+
+    /* 5. Cache retention: Layer 1 -> ASCII (clear active layer) -> Layer 1 causes ZERO rebuilds */
+    chordis_clear_active_layer();
+    chordis_set_active_layer(1);
+    mock_reset();
+    press_kana(k_wa, 10, 1700);
+    press_kana(k_wo, 11, 1710);
+    release_char(11, 1725);
+    release_char(10, 1735);
+    expect_romaji("ryu");
+    CHECK(chordis_engine_get_combo_index_rebuild_count_for_test() == rebuilds_after_l1,
+          "ASCII round-trip on same layout reuses cached combo index (rebuilds=%u vs %u)",
+          chordis_engine_get_combo_index_rebuild_count_for_test(), rebuilds_after_l1);
+
+    /* 6. Layer 2: shared set 6 remains completely unaffected and triggers 1 rebuild */
+    chordis_set_active_layer(2);
+    mock_reset();
+    press_kana(k_wa, 10, 2000);
+    press_kana(k_wo, 11, 2010);
+    release_char(11, 2025);
+    release_char(10, 2035);
+    expect_romaji("uxi");
+    CHECK(chordis_engine_get_combo_index_rebuild_count_for_test() == rebuilds_after_l1 + 1,
+          "switching to layout 2 rebuilds combo index once");
+
+    /* Layer 2: WE+WO2 still active (and WE flushes on release as combo candidate) */
+    mock_reset();
+    press_kana(k_we, 10, 2200);
+    press_kana(k_wo2, 11, 2210);
+    release_char(11, 2225);
+    release_char(10, 2235);
+    expect_romaji("va");
+
+    /* Layer 2: NU+NE+NO 2-stage chain -> GYA still works */
+    mock_reset();
+    press_kana(k_nu, 10, 2400);
+    press_kana(k_no, 11, 2410);
+    CHECK(mock_event_count == 0, "layer 2 holds NU+NO as potential chain");
+    press_kana(k_ne, 12, 2420);
+    release_char(12, 2435);
+    release_char(11, 2445);
+    release_char(10, 2455);
+    expect_romaji("gya");
+
+    /* Layer 2: 3-key HA+HI+HU -> TI2 and HE+HO+MA -> FI still work */
+    mock_reset();
+    press_kana(k_ha, 10, 2600);
+    press_kana(k_hi, 11, 2610);
+    press_kana(k_hu, 12, 2620);
+    release_char(12, 2635);
+    release_char(11, 2645);
+    release_char(10, 2655);
+    expect_romaji("thi");
+
+    mock_reset();
+    press_kana(k_he, 10, 2800);
+    press_kana(k_ho, 11, 2810);
+    press_kana(k_ma, 12, 2820);
+    release_char(12, 2835);
+    release_char(11, 2845);
+    release_char(10, 2855);
+    expect_romaji("fi");
 
     TEST_END();
 }
@@ -5867,6 +6079,7 @@ int main(int argc, char **argv) {
     test_multi_layout_shared_combo_set_and_match_mode();
     test_multi_layout_zmk_layer_switch_auto_flush_and_fallback();
     test_multi_layout_per_layout_hold_tap_defaults();
+    test_combo_set_priority_override_cancel_and_cache();
 
     fprintf(stderr, "\n%d run, %d failed\n", tests_run, tests_failed);
     return tests_failed == 0 ? 0 : 1;

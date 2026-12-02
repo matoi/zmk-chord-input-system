@@ -2401,6 +2401,83 @@ static void test_adapter_cdis_profile_switching_and_state_events(void) {
     TEST_END();
 }
 
+static void test_dt_combo_set_priority_and_cancellation(void) {
+    TEST_BEGIN("chordis_char_combo DT: combo-sets priority overrides and cancels shared entries");
+
+    uint32_t k_no[CHORDIS_KANA_SLOTS] = { KANA_NO, KANA_NONE, KANA_NONE, KANA_NONE, KANA_NONE };
+    uint32_t k_mo[CHORDIS_KANA_SLOTS] = { KANA_MO, KANA_NONE, KANA_NONE, KANA_NONE, KANA_NONE };
+    uint32_t k_te[CHORDIS_KANA_SLOTS] = { KANA_TE, KANA_RI, KANA_NONE, KANA_NONE, KANA_NONE };
+    uint32_t k_hd[CHORDIS_KANA_SLOTS] = { KANA_NA, KANA_KUTEN, KANA_NONE, KANA_NONE, KANA_HANDAKUTEN_R };
+    uint32_t k_i[CHORDIS_KANA_SLOTS]  = { KANA_I, KANA_MO, KANA_NONE, KANA_NONE, KANA_NONE };
+    uint32_t k_nu[CHORDIS_KANA_SLOTS] = { KANA_NU, KANA_MA, KANA_NONE, KANA_NONE, KANA_NONE };
+    uint32_t k_ne[CHORDIS_KANA_SLOTS] = { KANA_NE, KANA_TI, KANA_NONE, KANA_NONE, KANA_NONE };
+
+    /* Switch to layer 4 (lay_2: combo-sets = <&cset_2 &cset_0>) */
+    chordis_set_active_layer(4);
+    mock_event_count = 0;
+
+    /* 1. Overridden 2-key: cset_2 (MO+NO -> MA) beats cset_0 (NO+MO -> ME) despite higher set_id */
+    struct zmk_behavior_binding_event e1 = { .layer = 4, .position = 10, .timestamp = 0 };
+    struct zmk_behavior_binding_event e2 = { .layer = 4, .position = 11, .timestamp = 15 };
+    struct zmk_behavior_binding_event e2r = { .layer = 4, .position = 11, .timestamp = 35 };
+    struct zmk_behavior_binding_event e1r = { .layer = 4, .position = 10, .timestamp = 45 };
+    chordis_on_char_pressed(k_no, e1, NULL);
+    chordis_on_char_pressed(k_mo, e2, NULL);
+    chordis_on_char_released(e2r);
+    chordis_on_char_released(e1r);
+    CHECK(mock_event_count == 4, "layer 4 overridden combo emits ma, got %d", mock_event_count);
+    expect_romaji_at(0, "ma");
+
+    /* 2. Cancelled 3-key: cset_2 (I+TE+HANDAKUTEN_R -> KANA_NONE) suppresses cset_0's TI2 */
+    mock_event_count = 0;
+    struct zmk_behavior_binding_event p1 = { .layer = 4, .position = 10, .timestamp = 100 };
+    struct zmk_behavior_binding_event p2 = { .layer = 4, .position = 11, .timestamp = 115 };
+    struct zmk_behavior_binding_event p3 = { .layer = 4, .position = 12, .timestamp = 130 };
+    struct zmk_behavior_binding_event r3 = { .layer = 4, .position = 12, .timestamp = 150 };
+    struct zmk_behavior_binding_event r2 = { .layer = 4, .position = 11, .timestamp = 160 };
+    struct zmk_behavior_binding_event r1 = { .layer = 4, .position = 10, .timestamp = 170 };
+    chordis_on_char_pressed(k_te, p1, NULL);
+    chordis_on_char_pressed(k_hd, p2, NULL);
+    CHECK(mock_event_count == 4, "cancelled 3-key flushes first key te immediately, got %d",
+          mock_event_count);
+    chordis_on_char_pressed(k_i, p3, NULL);
+    chordis_on_char_released(r3);
+    chordis_on_char_released(r2);
+    chordis_on_char_released(r1);
+    mock_advance_time(300);
+    expect_romaji_at(0, "tenai");
+
+    /* 3. Non-overridden combo from shared cset_0 (NU+NE -> &cdis_src 0) still works on layer 4 */
+    mock_event_count = 0;
+    struct zmk_behavior_binding_event fp = { .layer = 4, .position = 13, .timestamp = 400 };
+    struct zmk_behavior_binding_event gp = { .layer = 4, .position = 14, .timestamp = 415 };
+    struct zmk_behavior_binding_event gr = { .layer = 4, .position = 14, .timestamp = 435 };
+    struct zmk_behavior_binding_event fr = { .layer = 4, .position = 13, .timestamp = 445 };
+    chordis_on_char_pressed(k_nu, fp, NULL);
+    chordis_on_char_pressed(k_ne, gp, NULL);
+    chordis_on_char_released(gr);
+    chordis_on_char_released(fr);
+    CHECK(mock_event_count == 2 && mock_event_log[0].kind == MOCK_EVT_BINDING_PRESS &&
+              strcmp(mock_event_log[0].behavior_dev, "cdis_src") == 0,
+          "non-overridden cset_0 binding combo still fires on layer 4");
+
+    /* 4. Switching back to layer 2 (lay_0: cset_0 only) still produces original ME */
+    chordis_set_active_layer(CHORDIS_TEST_LAYER);
+    mock_event_count = 0;
+    struct zmk_behavior_binding_event b1 = { .layer = CHORDIS_TEST_LAYER, .position = 10, .timestamp = 600 };
+    struct zmk_behavior_binding_event b2 = { .layer = CHORDIS_TEST_LAYER, .position = 11, .timestamp = 615 };
+    struct zmk_behavior_binding_event b2r = { .layer = CHORDIS_TEST_LAYER, .position = 11, .timestamp = 635 };
+    struct zmk_behavior_binding_event b1r = { .layer = CHORDIS_TEST_LAYER, .position = 10, .timestamp = 645 };
+    chordis_on_char_pressed(k_no, b1, NULL);
+    chordis_on_char_pressed(k_mo, b2, NULL);
+    chordis_on_char_released(b2r);
+    chordis_on_char_released(b1r);
+    CHECK(mock_event_count == 4, "layer 2 retains original me, got %d", mock_event_count);
+    expect_romaji_at(0, "me");
+
+    TEST_END();
+}
+
 int main(void) {
     test_cdis_char_normal_and_ht();
     test_cdis_char_passthrough_and_errors();
@@ -2418,6 +2495,7 @@ int main(void) {
     test_keycode_press_listener_prior_idle();
     test_dt_char_combo_2key_and_3key();
     test_dt_multi_layout_and_deferred_thumb_switch();
+    test_dt_combo_set_priority_and_cancellation();
     test_adapter_state_events_standalone_and_pt_word();
     test_adapter_cdis_profile_switching_and_state_events();
 

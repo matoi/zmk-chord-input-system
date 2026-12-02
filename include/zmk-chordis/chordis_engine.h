@@ -118,8 +118,11 @@ struct chordis_timing_config {
 };
 
 struct chordis_layout_config {
-    uint32_t layer_mask;     /* bit L = ZMK layer L (1..31) */
-    uint32_t combo_set_mask; /* bit S = combo set S (0..31); 0 disables combos */
+    uint32_t layer_mask;            /* bit L = ZMK layer L (1..31) */
+    uint32_t combo_set_mask;        /* bit S = combo set S (0..31); 0 disables combos */
+    const uint8_t *combo_set_order; /* optional ordered set IDs (front = highest priority);
+                                     * NULL falls back to ascending set_id from combo_set_mask */
+    uint8_t  combo_set_count;       /* number of entries in combo_set_order */
     struct chordis_timing_config timing;
 };
 
@@ -377,6 +380,12 @@ struct chordis_timing_config chordis_engine_get_global_timing_for_test(void);
  * Reset per-test release/quick-tap history and timing overrides.
  */
 void chordis_engine_reset_test_state(void);
+
+/**
+ * Return how many times the active combo index bitmaps have been rebuilt
+ * since the last chordis_engine_reset_test_state() call.
+ */
+uint32_t chordis_engine_get_combo_index_rebuild_count_for_test(void);
 #endif
 
 /* ── Character combo support ────────────────────────────────── */

@@ -615,17 +615,20 @@ extern const struct device __test_dev_zmk_behavior_chord_input_passthrough_word_
 #define TEST_DT_NODE_zmk_behavior_chord_input_kana_0 kana_0
 #define TEST_DT_DEVNAME_kana_0 "cdis_kana"
 
-/* ── zmk,chord-input-combo-set (2 sets: cset_0 for layer 2, cset_1 isolated) */
-#define TEST_DT_NUM_zmk_chord_input_combo_set 2
-#define TEST_DT_FOREACH_zmk_chord_input_combo_set(fn) fn(0) fn(1)
+/* ── zmk,chord-input-combo-set (3 sets: cset_0 base, cset_1 isolated, cset_2 override) */
+#define TEST_DT_NUM_zmk_chord_input_combo_set 3
+#define TEST_DT_FOREACH_zmk_chord_input_combo_set(fn) fn(0) fn(1) fn(2)
 #define TEST_DT_NODE_zmk_chord_input_combo_set_0 cset_0
 #define TEST_DT_NODE_zmk_chord_input_combo_set_1 cset_1
+#define TEST_DT_NODE_zmk_chord_input_combo_set_2 cset_2
 
 #define TEST_DT_COMPAT_cset_0_zmk_chord_input_combo_set 1
 #define TEST_DT_COMPAT_cset_1_zmk_chord_input_combo_set 1
+#define TEST_DT_COMPAT_cset_2_zmk_chord_input_combo_set 1
 
 #define TEST_DT_CHILDREN_cset_0(fn) fn(combo_0) fn(combo_1) fn(combo_2)
 #define TEST_DT_CHILDREN_cset_1(fn) fn(combo_3)
+#define TEST_DT_CHILDREN_cset_2(fn) fn(combo_4) fn(combo_5)
 
 #define TEST_DT_PARENT_combo_0 cset_0
 #define TEST_DT_LEN_combo_0_keys          2
@@ -679,11 +682,40 @@ extern const struct device __test_dev_zmk_behavior_chord_input_passthrough_word_
 #define TEST_DT_HAS_combo_3_bindings      0
 #define TEST_DT_HAS_combo_3_match_mode    0
 
-/* ── zmk,chord-input-layout (2 layouts: layer 2 continuous+cset_0, layer 3 oneshot+no combos) */
-#define TEST_DT_NUM_zmk_chord_input_layout 2
-#define TEST_DT_FOREACH_zmk_chord_input_layout(fn) fn(0) fn(1)
+/* cset_2: override set (set_id=2, listed before cset_0 on layer 4)
+ *  - combo_4: MO + NO -> MA (overrides cset_0's NO + MO -> ME)
+ *  - combo_5: I + TE + HANDAKUTEN_R -> KANA_NONE (cancels cset_0's 3-key combo_1) */
+#define TEST_DT_PARENT_combo_4 cset_2
+#define TEST_DT_LEN_combo_4_keys          2
+#define TEST_DT_HASIDX_combo_4_keys_0     1
+#define TEST_DT_HASIDX_combo_4_keys_1     1
+#define TEST_DT_HASIDX_combo_4_keys_2     0
+#define TEST_DT_IDX_combo_4_keys_0        KANA_MO
+#define TEST_DT_IDX_combo_4_keys_1        KANA_NO
+#define TEST_DT_HAS_combo_4_result        1
+#define TEST_DT_PROP_combo_4_result       KANA_MA
+#define TEST_DT_HAS_combo_4_bindings      0
+#define TEST_DT_HAS_combo_4_match_mode    0
+
+#define TEST_DT_PARENT_combo_5 cset_2
+#define TEST_DT_LEN_combo_5_keys          3
+#define TEST_DT_HASIDX_combo_5_keys_0     1
+#define TEST_DT_HASIDX_combo_5_keys_1     1
+#define TEST_DT_HASIDX_combo_5_keys_2     1
+#define TEST_DT_IDX_combo_5_keys_0        KANA_I
+#define TEST_DT_IDX_combo_5_keys_1        KANA_TE
+#define TEST_DT_IDX_combo_5_keys_2        KANA_HANDAKUTEN_R
+#define TEST_DT_HAS_combo_5_result        1
+#define TEST_DT_PROP_combo_5_result       KANA_NONE
+#define TEST_DT_HAS_combo_5_bindings      0
+#define TEST_DT_HAS_combo_5_match_mode    0
+
+/* ── zmk,chord-input-layout (3 layouts: layer 2 cset_0, layer 3 oneshot, layer 4 cset_2 > cset_0) */
+#define TEST_DT_NUM_zmk_chord_input_layout 3
+#define TEST_DT_FOREACH_zmk_chord_input_layout(fn) fn(0) fn(1) fn(2)
 #define TEST_DT_NODE_zmk_chord_input_layout_0 lay_0
 #define TEST_DT_NODE_zmk_chord_input_layout_1 lay_1
+#define TEST_DT_NODE_zmk_chord_input_layout_2 lay_2
 
 /* lay_0: layer 2 (CHORDIS_TEST_LAYER), continuous, combo-sets = <&cset_0> */
 #define TEST_DT_HAS_lay_0_layers                             1
@@ -736,3 +768,31 @@ extern const struct device __test_dev_zmk_behavior_chord_input_passthrough_word_
 #define TEST_DT_HAS_lay_1_default_quick_tap_ms               0
 #define TEST_DT_HAS_lay_1_default_require_prior_idle_ms      0
 #define TEST_DT_HAS_lay_1_hold_after_partner_release_ms      0
+
+/* lay_2: layer 4 (CHORDIS_TEST_LAYER_OVERRIDE), continuous, combo-sets = <&cset_2 &cset_0> */
+#define TEST_DT_HAS_lay_2_layers                             1
+#define TEST_DT_LEN_lay_2_layers                             1
+#define TEST_DT_FOREACH_ELEM_lay_2_layers(node, prop, fn)    fn(node, prop, 0)
+#define TEST_DT_IDX_lay_2_layers_0                           4
+#define TEST_DT_HAS_lay_2_combo_sets                         1
+#define TEST_DT_FOREACH_ELEM_lay_2_combo_sets(node, prop, fn) \
+    fn(node, prop, 0) fn(node, prop, 1)
+#define TEST_DT_IDX_lay_2_combo_sets_0                       cset_2
+#define TEST_DT_IDX_lay_2_combo_sets_1                       cset_0
+#define TEST_DT_HAS_lay_2_timeout_ms                         0
+#define TEST_DT_HAS_lay_2_combo_timeout_ms                   0
+#define TEST_DT_HAS_lay_2_combo_max_gap_ms                   0
+#define TEST_DT_HAS_lay_2_combo_sequential_ratio_threshold   0
+#define TEST_DT_HAS_lay_2_combo_sequential_min_overlap_ms    0
+#define TEST_DT_HAS_lay_2_default_combo_match_mode           0
+#define TEST_DT_HAS_lay_2_sequential_ratio_threshold         0
+#define TEST_DT_HAS_lay_2_sequential_min_overlap_ms          0
+#define TEST_DT_HAS_lay_2_thumb_shift_mode                   1
+#define TEST_DT_PROP_lay_2_thumb_shift_mode                  0 /* continuous */
+#define TEST_DT_HAS_lay_2_thumb_watchdog_ms                  0
+#define TEST_DT_HAS_lay_2_default_hold_tap_flavor            0
+#define TEST_DT_HAS_lay_2_default_hold_trigger_on_release    0
+#define TEST_DT_HAS_lay_2_default_tapping_term_ms            0
+#define TEST_DT_HAS_lay_2_default_quick_tap_ms               0
+#define TEST_DT_HAS_lay_2_default_require_prior_idle_ms      0
+#define TEST_DT_HAS_lay_2_hold_after_partner_release_ms      0

@@ -222,6 +222,9 @@ enum { CDIS_LAY_KEYMAP_LAYERS_LEN_CONST = (int)(ZMK_KEYMAP_LAYERS_LEN) };
 
 #define _LAY_CSET_MASK_ELEM(node_id, prop, idx)                                                    \
     | (1u << (unsigned)CDIS_COMBO_CAT2(_cdis_cset_id_, DT_PHANDLE_BY_IDX(node_id, prop, idx)))
+
+#define _LAY_CSET_ID_ELEM(node_id, prop, idx)                                                      \
+    (uint8_t)CDIS_COMBO_CAT2(_cdis_cset_id_, DT_PHANDLE_BY_IDX(node_id, prop, idx)),
 #else
 #define _LAY_ASSERT_CSET_ELEM(node_id, prop, idx)                                                  \
     BUILD_ASSERT(0, "zmk,chord-input-layout references combo-sets but no okay "                    \
@@ -250,6 +253,29 @@ enum { CDIS_LAY_KEYMAP_LAYERS_LEN_CONST = (int)(ZMK_KEYMAP_LAYERS_LEN) };
 
 DT_INST_FOREACH_STATUS_OKAY(_VALIDATE_LAY_INST)
 
+#if DT_HAS_COMPAT_STATUS_OKAY(zmk_chord_input_combo_set)
+#define _LAY_DEFINE_CSET_ORDER(n)                                                                  \
+    COND_CODE_1(DT_INST_NODE_HAS_PROP(n, combo_sets),                                              \
+                (static const uint8_t CDIS_COMBO_CAT2(dt_lay_csets_, n)[] = {                      \
+                     DT_FOREACH_PROP_ELEM(DT_DRV_INST(n), combo_sets, _LAY_CSET_ID_ELEM)           \
+                 };                                                                                \
+                 BUILD_ASSERT(ARRAY_SIZE(CDIS_COMBO_CAT2(dt_lay_csets_, n)) <= 255u,               \
+                              "zmk,chord-input-layout combo-sets exceeds 255 entries");),          \
+                ())
+
+DT_INST_FOREACH_STATUS_OKAY(_LAY_DEFINE_CSET_ORDER)
+
+#define _LAY_CSET_ORDER_PTR(n)                                                                     \
+    COND_CODE_1(DT_INST_NODE_HAS_PROP(n, combo_sets),                                              \
+                (CDIS_COMBO_CAT2(dt_lay_csets_, n)), (NULL))
+#define _LAY_CSET_ORDER_LEN(n)                                                                     \
+    COND_CODE_1(DT_INST_NODE_HAS_PROP(n, combo_sets),                                              \
+                ((uint8_t)ARRAY_SIZE(CDIS_COMBO_CAT2(dt_lay_csets_, n))), (0u))
+#else
+#define _LAY_CSET_ORDER_PTR(n) NULL
+#define _LAY_CSET_ORDER_LEN(n) 0u
+#endif
+
 #define _LAY_ENTRY(n)                                                                              \
     {                                                                                              \
         .layer_mask =                                                                              \
@@ -257,6 +283,8 @@ DT_INST_FOREACH_STATUS_OKAY(_VALIDATE_LAY_INST)
         .combo_set_mask = COND_CODE_1(                                                             \
             DT_INST_NODE_HAS_PROP(n, combo_sets),                                                  \
             (0u DT_FOREACH_PROP_ELEM(DT_DRV_INST(n), combo_sets, _LAY_CSET_MASK_ELEM)), (0u)),     \
+        .combo_set_order = _LAY_CSET_ORDER_PTR(n),                                                 \
+        .combo_set_count = _LAY_CSET_ORDER_LEN(n),                                                 \
         .timing = {                                                                                \
             .timeout_ms = (uint32_t)_LAY_PROP(n, timeout_ms, 100),                                 \
             .combo_timeout_ms = (uint32_t)_LAY_PROP(n, combo_timeout_ms, 300),                     \

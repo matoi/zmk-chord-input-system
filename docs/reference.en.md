@@ -374,7 +374,7 @@ sets:
 | property | required / default | purpose |
 | --- | --- | --- |
 | `layers` | **required** | array of ZMK layer indices (`> 0`, within keymap layer count; duplicates across layouts fail the build) |
-| `combo-sets` | optional (none = combos disabled) | phandle list of `zmk,chord-input-combo-set` nodes enabled on this layout; sets may be shared across layouts |
+| `combo-sets` | optional (none = combos disabled) | ordered phandle list of `zmk,chord-input-combo-set` nodes enabled on this layout (**first-listed wins**); sets may be shared across layouts with per-layout overrides placed earlier |
 | All timing / thumb-shift / combo / hold-tap properties from `cdis_config` | optional (inherits `cdis_config`) | per-layout overrides (`default-hold-trigger-on-release` ORs `per-key \|\| layout \|\| global`) |
 
 ### Character Combos (`zmk,chord-input-combo-set`)
@@ -429,10 +429,41 @@ keycode) or `bindings` (a single ZMK behavior binding tapped on match).
 unshifted; active shift face + active shift face when shifted), or
 `"shifted-only"` (shifted contexts only).
 
-To disable an individual preset combo in an overlay, set `status = "disabled";`
-after including the preset (for example, `&cdis_combo_ng_eisu { status = "disabled"; };`).
-To add a combo directly to an existing preset set, reopen its node (e.g.,
+To disable an individual preset combo globally across all layouts, set
+`status = "disabled";` after including the preset (for example,
+`&cdis_combo_ng_eisu { status = "disabled"; };`). To add a combo directly to an
+existing preset set, reopen its node (e.g.,
 `&cdis_combos_naginata_special { my_combo { ... }; };`).
+
+To override or cancel specific combos from a shared set on **one layout only**,
+define a layout-specific `zmk,chord-input-combo-set` and place it **earlier** in
+that layout's `combo-sets` list (first-listed set wins for each unordered `keys`
+tuple, regardless of `match-mode`). Specify `result = <KANA_NONE>;` to cancel a
+2-key or direct 3-key combo for that layout (canceled entries are also excluded
+from `is_combo_candidate` bitmaps so they do not add combo wait latency):
+
+```dts
+/ {
+    my_nicola_override: my_nicola_override {
+        compatible = "zmk,chord-input-combo-set";
+
+        override_kya {
+            keys = <KANA_KI KANA_YA>;
+            result = <KANA_KYU>;
+        };
+
+        cancel_nya {
+            keys = <KANA_NI KANA_YA>;
+            result = <KANA_NONE>;
+        };
+    };
+};
+
+&cdis_layout_nicola {
+    layers = <LAYER_NICOLA>;
+    combo-sets = <&my_nicola_override &cdis_combos_youon>;
+};
+```
 
 ## Kconfig
 

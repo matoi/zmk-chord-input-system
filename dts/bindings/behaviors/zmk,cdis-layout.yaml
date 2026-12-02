@@ -25,7 +25,11 @@ properties:
     type: phandles
     required: false
     description: |
-      List of `zmk,chord-input-combo-set` nodes enabled on this layout.
+      Ordered list of `zmk,chord-input-combo-set` nodes enabled on this layout
+      (earlier entries have higher priority). For any unordered `keys` tuple
+      (2-key or direct 3-key), the highest-priority entry shadows lower-priority
+      entries regardless of `match-mode`; setting `result = <KANA_NONE>;` in a
+      higher-priority set cancels the entry for this layout only.
       Omit to disable character combos for this layout.
   timeout-ms:
     type: int

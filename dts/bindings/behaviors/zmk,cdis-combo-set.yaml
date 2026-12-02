@@ -32,7 +32,10 @@ child-binding:
       type: int
       required: false
       description: |
-        Output kana ID (or CDIS_KEY encoded keycode) when matched.
+        Output kana ID (or CDIS_KEY encoded keycode) when matched, or KANA_NONE
+        (0) to cancel/suppress the same unordered `keys` tuple inherited from a
+        lower-priority combo set on layouts that place this set earlier in
+        `combo-sets`.
         Mutually exclusive with bindings; exactly one of result or bindings
         must be set.
     bindings:
