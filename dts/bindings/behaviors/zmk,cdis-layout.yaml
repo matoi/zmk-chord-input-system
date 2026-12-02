@@ -58,6 +58,15 @@ properties:
     description: |
       Override global `combo-sequential-min-overlap-ms` for this layout
       (valid range: 0-500).
+  combo-commit-mode:
+    type: string
+    required: false
+    enum:
+      - "on-release"
+      - "on-press"
+    description: |
+      Override global `combo-commit-mode` for this layout
+      ("on-release" or "on-press").
   default-combo-match-mode:
     type: string
     required: false

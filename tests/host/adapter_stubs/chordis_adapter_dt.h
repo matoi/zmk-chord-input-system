@@ -78,6 +78,7 @@ extern const struct device __test_dev_zmk_behavior_chord_input_passthrough_word_
 #define TEST_DT_HAS_cfg_0_combo_sequential_ratio_threshold 0
 #define TEST_DT_HAS_cfg_0_combo_sequential_min_overlap_ms 0
 #define TEST_DT_HAS_cfg_0_default_combo_match_mode       0
+#define TEST_DT_HAS_cfg_0_combo_commit_mode              0
 #define TEST_DT_HAS_cfg_0_default_hold_tap_flavor        0
 #define TEST_DT_HAS_cfg_0_default_hold_trigger_on_release 0
 #define TEST_DT_HAS_cfg_0_sequential_ratio_threshold     1
@@ -731,6 +732,7 @@ extern const struct device __test_dev_zmk_behavior_chord_input_passthrough_word_
 #define TEST_DT_HAS_lay_0_combo_sequential_ratio_threshold   0
 #define TEST_DT_HAS_lay_0_combo_sequential_min_overlap_ms    0
 #define TEST_DT_HAS_lay_0_default_combo_match_mode           0
+#define TEST_DT_HAS_lay_0_combo_commit_mode                  0
 #define TEST_DT_HAS_lay_0_sequential_ratio_threshold         0
 #define TEST_DT_HAS_lay_0_sequential_min_overlap_ms          0
 #define TEST_DT_HAS_lay_0_thumb_shift_mode                   1
@@ -756,6 +758,7 @@ extern const struct device __test_dev_zmk_behavior_chord_input_passthrough_word_
 #define TEST_DT_HAS_lay_1_combo_sequential_ratio_threshold   0
 #define TEST_DT_HAS_lay_1_combo_sequential_min_overlap_ms    0
 #define TEST_DT_HAS_lay_1_default_combo_match_mode           0
+#define TEST_DT_HAS_lay_1_combo_commit_mode                  0
 #define TEST_DT_HAS_lay_1_sequential_ratio_threshold         0
 #define TEST_DT_HAS_lay_1_sequential_min_overlap_ms          0
 #define TEST_DT_HAS_lay_1_thumb_shift_mode                   1
@@ -785,6 +788,8 @@ extern const struct device __test_dev_zmk_behavior_chord_input_passthrough_word_
 #define TEST_DT_HAS_lay_2_combo_sequential_ratio_threshold   0
 #define TEST_DT_HAS_lay_2_combo_sequential_min_overlap_ms    0
 #define TEST_DT_HAS_lay_2_default_combo_match_mode           0
+#define TEST_DT_HAS_lay_2_combo_commit_mode                  1
+#define TEST_DT_PROP_lay_2_combo_commit_mode                 1 /* on-press */
 #define TEST_DT_HAS_lay_2_sequential_ratio_threshold         0
 #define TEST_DT_HAS_lay_2_sequential_min_overlap_ms          0
 #define TEST_DT_HAS_lay_2_thumb_shift_mode                   1

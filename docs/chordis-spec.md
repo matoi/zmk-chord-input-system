@@ -199,7 +199,30 @@ NICOLAプリセットの`shift 0`は左親指（`&cdis_nc_thumb_l`）、`shift 1
 親指:   &cdis_ng_thumb_l SPACE  /  &cdis_ng_thumb_r SPACE
 ```
 
-### 3.4 カスタム配列
+### 3.4 新下駄配列プリセット
+
+`cdis-shingeta.dtsi`は新下駄配列（kouy氏原典・2015年6月改定の`[5]+[L]→ゎ`反映）の主要3段（D・C・B段の32キー、`:`/`'`位置の`[BS]`は`ZMK_NC_PASSTHROUGH`による`&kp BSPC`）および最上段（E段の数字11キー`1`〜`0`・`-`）の全43キー、配列設定`cdis_layout_shingeta`（`default-combo-match-mode = "unshifted-only"`、`timeout-ms = <1>`、`combo-max-gap-ms = <80>`）、および4つの`zmk,chord-input-combo-set`（中指シフト`cdis_combos_shingeta_middle`、薬指シフト`cdis_combos_shingeta_ring`、拗音シフト`cdis_combos_shingeta_youon`、最上段シフト`cdis_combos_shingeta_numrow`）を提供する。
+
+- 親指シフトキーは使用しない（親指位置は通常のZMK bindingを自由に配置できる）
+- シフト兼務の6文字キー（左手`D`＝か・`S`＝と、右手`K`＝い・`L`＝し・`I`＝こ・`O`＝が）を含むすべての同時打鍵を、単打面（`keys[0]`）同士の無順序2キー文字コンボ（計109件：主要3段81件＋最上段28件）として定義する
+- `:`/`'`位置の`&cdis_sg_bspc`は`zmk,behavior-chord-input-passthrough`で`&kp BSPC`を包むため、保留かなを自動確定しつつ即時発火・OSキーリピート・修飾キー透過を両立する
+- 最上段シフト（小書き母音・`ゃゅょゎ`・`みゃ/びゃ/ぴゃ`行・記号`，「」;@`／`．():*`）は独立した`cdis_combos_shingeta_numrow`へ分離しており、数字段を持たないキーボードでは配列設定の`combo-sets`から差し替えまたは除外できる。なお記号類の最終字形はE段NICOLAと同じくホストOS・IME設定に依存する
+- 2キー目押下時に即出力したい場合は、配列設定側で`combo-commit-mode = "on-press";`を指定できる
+
+プリセットが提供する論理配置は次のとおりである。
+
+```text
+数字左(E01-E05, 5): &cdis_sg_1  &cdis_sg_2  &cdis_sg_3  &cdis_sg_4  &cdis_sg_5
+数字右(E06-E11, 6): &cdis_sg_6  &cdis_sg_7  &cdis_sg_8  &cdis_sg_9  &cdis_sg_0  &cdis_sg_minus
+上段左(D01-D05, 5): &cdis_sg_chou  &cdis_sg_ni  &cdis_sg_ha  &cdis_sg_touten  &cdis_sg_ti
+上段右(D06-D11, 6): &cdis_sg_gu  &cdis_sg_ba  &cdis_sg_ko  &cdis_sg_ga  &cdis_sg_hi  &cdis_sg_ge
+中段左(C01-C05, 5): &cdis_sg_no  &cdis_sg_to  &cdis_sg_ka  &cdis_sg_nn  &cdis_sg_xtu
+中段右(C06-C11, 6): &cdis_sg_ku  &cdis_sg_u  &cdis_sg_i  &cdis_sg_si  &cdis_sg_na  &cdis_sg_bspc
+下段左(B01-B05, 5): &cdis_sg_su  &cdis_sg_ma  &cdis_sg_ki  &cdis_sg_ru  &cdis_sg_tu
+下段右(B06-B10, 5): &cdis_sg_te  &cdis_sg_ta  &cdis_sg_de  &cdis_sg_kuten  &cdis_sg_bu
+```
+
+### 3.5 カスタム配列
 
 利用者は次の変更を行える。
 
@@ -360,8 +383,15 @@ combo candidateが相手なしでOFFになった場合、そのreleaseで単独�
 OFFより先に`combo-timeout-ms`が満了した場合は、押し続けていても単独面を確定する。
 いずれの場合も、確定後に親指やcombo相手が到着しても遡及しない。
 
-2キーのcombo candidate `(t1, t2)`（`t1`が先行、`t2`が後続）が`combo_pending`の
-状態で解放されたときの同時／逐次判定は次のとおりとする。
+2キーの直接文字コンボをいつ確定するかは、アクティブ配列（`zmk,chord-input-layout`、省略時は`&cdis_config`を継承）の`combo-commit-mode`で制御する。
+
+- **`"on-release"`（既定）**: 2キー目押下時は`combo_pending`で保留し、解放・3キー目到着・親指到着・タイムアウトで確定する。下記の交差解放ロールオーバー判定、3キー目との`d1`/`d2`距離比較（4.6）および後追い親指との結合（5.8.3）がすべて有効となる。
+- **`"on-press"`（押下即確定）**: 非シフトの`CHAR_WAIT`で2キー直接コンボが成立したとき、次の2条件をともに満たす場合に限り2キー目押下時点で即座に結果を出力し、両キーのtrackerを解放する（後続の物理releaseは無視される）。
+  1. 先行キー・後続キーのいずれも未確定hold-tapでない（内蔵hold-tapのtap/hold判定を阻害しない）
+  2. 当該2キー組が2段chain comboの1段目にも、直接3キーcomboまたは別経路の2段chainの部分集合にもなり得ない（3キーコンボの成立機会を奪わない）
+  - `"on-press"`で即確定した2キー組に対しては、解放順に基づく交差解放ロールオーバー判定（`combo-sequential-*`）、3キー目到着時の`d1`/`d2`距離比較、および後追い親指によるshifted combo化は適用されない。ロールオーバー誤爆の抑止は`combo-max-gap-ms`によって制御する。
+
+`combo_pending`で保留された2キーのcombo candidate `(t1, t2)`（`t1`が先行、`t2`が後続）が解放されたときの同時／逐次判定は次のとおりとする。
 
 - **入れ子解放（後続`t2`を先に離す: `t1 ON → t2 ON → t2 OFF`）**: 常に同時打鍵としてcomboを成立させる。
 - **交差解放（先行`t1`を先に離す: `t1 ON → t2 ON → t1 OFF`）**:
@@ -1020,7 +1050,7 @@ watchdogをcancelする。
 
 ### 6.4 設定の継承
 
-配列単位で上書き可能な設定項目（`thumb-shift-mode`、`timeout-ms`、`sequential-ratio-threshold`、`sequential-min-overlap-ms`、`thumb-watchdog-ms`、`combo-timeout-ms`、`combo-max-gap-ms`、`combo-sequential-ratio-threshold`、`combo-sequential-min-overlap-ms`、`default-combo-match-mode` および hold-tap 既定値群）は次の順に解決する。
+配列単位で上書き可能な設定項目（`thumb-shift-mode`、`timeout-ms`、`sequential-ratio-threshold`、`sequential-min-overlap-ms`、`thumb-watchdog-ms`、`combo-timeout-ms`、`combo-max-gap-ms`、`combo-sequential-ratio-threshold`、`combo-sequential-min-overlap-ms`、`combo-commit-mode`、`default-combo-match-mode` および hold-tap 既定値群）は次の順に解決する。
 
 1. per-keyの明示値（hold-tap項目のみ: 数値の非0値、`flavor`の`"inherit"`以外）
 2. アクティブ配列（`zmk,chord-input-layout`）の明示値
@@ -1342,9 +1372,11 @@ ZMK behaviorに従う。
 
 ### 14.2 comboおよびlayout上限
 
-combo tableは`CONFIG_ZMK_CHORDIS_MAX_CHAR_COMBOS`件を上限とする。既定値は160、設定範囲
-は1〜512であり、DTから生成された不変テーブルとしてFlash（RODATA）上へ1件あたり20 bytes
-を配置する（RAMへは複製しない）。`bindings`を指定したbehavior実行型コンボは
+combo tableは`CONFIG_ZMK_CHORDIS_MAX_CHAR_COMBOS`件を上限とする。既定値は512、設定範囲
+は1〜1024であり、DTから生成された不変テーブルとしてFlash（RODATA）上へ1件あたり20 bytes
+を配置する（RAMへは複製しない）。また、検索用ビットマップ群（1件あたり3 bits）はファームウェア
+ビルド時に実際に有効化されたDTコンボ件数へ厳密適合する静的サイズで確保し、未使用上限分のRAMを
+消費しない。`bindings`を指定したbehavior実行型コンボは
 `CONFIG_ZMK_CHORDIS_MAX_COMBO_BINDINGS`件（既定値16、設定範囲1〜64）を上限とする。
 コンボセット（`zmk,chord-input-combo-set`）は最大32件、配列設定（`zmk,chord-input-layout`）
 は最大8件を上限とする。いずれかの上限超過、コンボの`keys`長異常（2〜3以外）、配列設定の

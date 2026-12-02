@@ -107,7 +107,16 @@ combo_count=$(awk '
     END { print count + 0 }
 ' "$repo_root"/dts/behaviors/char-combos-*.dtsi "$repo_root"/dts/behaviors/cdis-naginata.dtsi)
 if [ "$combo_count" -ne 123 ]; then
-    echo "preset combo count changed: expected documented count 123, got $combo_count" >&2
+    echo "naginata preset combo count changed: expected documented count 123, got $combo_count" >&2
+    exit 1
+fi
+
+shingeta_combo_count=$(awk '
+    /cdis_combo_sg_[^:[:space:]]+:/ { count++ }
+    END { print count + 0 }
+' "$repo_root"/dts/behaviors/cdis-shingeta.dtsi)
+if [ "$shingeta_combo_count" -ne 109 ]; then
+    echo "shingeta preset combo count changed: expected documented count 109, got $shingeta_combo_count" >&2
     exit 1
 fi
 

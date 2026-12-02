@@ -91,6 +91,13 @@ enum chordis_combo_match_mode {
     CHORDIS_COMBO_MATCH_SHIFTED_ONLY = 4,     /* shifted only (priority 1..4) */
 };
 
+/* ── Combo commit mode ────────────────────────────────────── */
+
+enum chordis_combo_commit_mode {
+    CHORDIS_COMBO_COMMIT_ON_RELEASE = 0, /* wait for release / 3rd key / timeout (default) */
+    CHORDIS_COMBO_COMMIT_ON_PRESS = 1,   /* eager commit on 2nd press when safe */
+};
+
 /* ── Configuration (global cdis_config and per-layout cdis_layout) ─ */
 
 #define CHORDIS_MAX_COMBO_SETS 32
@@ -107,6 +114,7 @@ struct chordis_timing_config {
     enum chordis_thumb_shift_mode thumb_shift_mode;
     uint32_t thumb_watchdog_ms;
     enum chordis_combo_match_mode default_combo_match_mode;
+    enum chordis_combo_commit_mode combo_commit_mode;
     /* Hold-tap defaults. Per-key chordis_hold_config fields with value 0 /
      * INHERIT inherit these (per-key -> layout -> global -> built-in). */
     enum chordis_ht_flavor default_ht_flavor;
@@ -358,6 +366,12 @@ void chordis_engine_set_default_combo_match_mode_for_test(
     enum chordis_combo_match_mode mode);
 
 /**
+ * Override combo-commit-mode for host unit tests.
+ */
+void chordis_engine_set_combo_commit_mode_for_test(
+    enum chordis_combo_commit_mode mode);
+
+/**
  * Override thumb-shift-mode for host unit tests.
  */
 void chordis_engine_set_thumb_shift_mode_for_test(
@@ -403,7 +417,7 @@ uint32_t chordis_engine_get_combo_index_rebuild_count_for_test(void);
  * Set via Kconfig CONFIG_ZMK_CHORDIS_MAX_CHAR_COMBOS.
  */
 #ifndef CONFIG_ZMK_CHORDIS_MAX_CHAR_COMBOS
-#define CONFIG_ZMK_CHORDIS_MAX_CHAR_COMBOS 160
+#define CONFIG_ZMK_CHORDIS_MAX_CHAR_COMBOS 512
 #endif
 
 /**
@@ -432,11 +446,15 @@ struct chordis_char_combo_entry {
 
 /**
  * Point the engine directly at immutable DT-generated combo and binding tables
- * stored in Flash (RODATA), avoiding RAM duplication of up to several KB.
+ * stored in Flash (RODATA) along with compile-time exact-sized RAM bitmap
+ * buffers (`bm_words >= (combo_count + 31) / 32`), avoiding both RODATA
+ * duplication and unused-capacity RAM overhead.
  */
 void chordis_set_static_char_combos(
     const struct chordis_char_combo_entry *combos, size_t combo_count,
-    const struct zmk_behavior_binding *bindings, size_t binding_count);
+    const struct zmk_behavior_binding *bindings, size_t binding_count,
+    uint32_t *effective_bm, uint32_t *chain_stage1_bm,
+    uint32_t *direct_triple_bm, size_t bm_words);
 
 /**
  * Point the engine directly at immutable DT-generated per-layout configs

@@ -40,12 +40,15 @@ config ZMK_BEHAVIOR_CHORDIS_PASSTHROUGH_WORD
 
 config ZMK_CHORDIS_MAX_CHAR_COMBOS
     int "Maximum number of character-character combos"
-    default 160
-    range 1 512
+    default 512
+    range 1 1024
     help
-      Maximum number of character-character combo entries
-      (e.g. き+や → きゃ for naginata-style yōon input, or 3-key gairaion combos).
-      Each enabled DT entry takes 20 bytes in Flash (RODATA).
+      Upper bound on the total number of enabled character-character combo
+      entries across all zmk,chord-input-combo-set nodes.
+      In firmware builds, both the RODATA combo table (20 bytes/entry) and
+      the RAM search bitmaps (3 bits/entry) are sized strictly to the actual
+      compiled DT combo count, so raising this ceiling does not reserve
+      unused Flash or RAM.
 
 config ZMK_CHORDIS_MAX_COMBO_BINDINGS
     int "Maximum number of character combos invoking a ZMK behavior binding"

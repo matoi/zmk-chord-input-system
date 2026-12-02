@@ -1,15 +1,15 @@
 # zmk-chord-input-system
 
 A ZMK module for Japanese chorded and thumb-shift input. It provides a shared
-input engine plus NICOLA and Naginata presets.
+input engine plus NICOLA, Naginata, and Shin-Geta presets.
 
 Japanese version: [README.md](README.md)
 
 ## Features
 
-- NICOLA, Naginata, and custom layouts
+- NICOLA, Naginata, Shin-Geta (thumb-less character-shift), and custom layouts
 - Up to four shifts and five faces per character key
-- Thumb shifts and character-character combos
+- Thumb shifts and character-character combos (per-layout release or press-time commit)
 - Combo-aware built-in hold-tap
 - Passthrough for shortcuts, words, and stateful behaviors
 - Split and unibody ZMK keyboards
@@ -49,6 +49,20 @@ Full 43-key + dual-thumb layout provided by the built-in NICOLA preset
 For the complete key tables across rows E/D/C/B/A, romaji-IME notes, and compact
 keyboard customization examples, see the
 [NICOLA Preset Cheatsheet](docs/nicola-cheatsheet.md) (Japanese).
+
+## Shin-Geta Preset Layout (Thumb-Less Character Chords)
+
+Base layout provided by the built-in Shin-Geta preset (`cdis-shingeta.dtsi`),
+based on kouy's [Shin-Geta layout](https://kouy.exblog.jp/13627994/) (with the
+2015.06 revision). It requires no thumb-shift keys and maps all six dual-role
+shift keys (`D`/`K`, `S`/`L`, `I`/`O`) through character combos:
+
+![Shin-Geta Preset Layout](docs/images/shingeta-layout.svg)
+
+For the yōon and number-row chord map and complete tables of all 43 keys and
+109 two-key combos, see the
+[Shin-Geta Preset Cheatsheet](docs/shingeta-cheatsheet.md) (Japanese), or
+[Getting Started](docs/getting-started.en.md#shin-geta-preset) for setup examples.
 
 ## Installation
 
@@ -135,6 +149,7 @@ the NICOLA preset.
 - [Getting Started](docs/getting-started.en.md): preset setup
 - [Naginata Preset Cheatsheet](docs/naginata-cheatsheet.md) (Japanese): full layout diagram and combo tables
 - [NICOLA Preset Cheatsheet](docs/nicola-cheatsheet.md) (Japanese): full 43-key NICOLA layout diagram and table
+- [Shin-Geta Preset Cheatsheet](docs/shingeta-cheatsheet.md) (Japanese): layout & chord diagrams and full 43-key / 109-combo tables
 - [Reference](docs/reference.en.md): behaviors, macros, and properties
 - [Design and Architecture](docs/design.md) (Japanese): implementation
   structure and rationale
@@ -145,3 +160,4 @@ the NICOLA preset.
 
 - [NICOLA standard specification](http://nicola.sunicom.co.jp/spec/kikaku.htm)
 - [Naginata layout](https://oookaworks.seesaa.net/article/456099128.html)
+- [Shin-Geta layout](https://kouy.exblog.jp/13627994/)

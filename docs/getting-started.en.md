@@ -148,6 +148,67 @@ as 5×3 per side), omit the E-row and `D11`/`D12` and place individual
 diagram and full key table; deliberate differences from the original NICOLA
 standard are recorded in the [Chordis Input Specification](chordis-spec.md).
 
+## Shin-Geta Preset
+
+```dts
+#include <behaviors/cdis-shingeta.dtsi>
+
+#define LAYER_BASE 0
+#define LAYER_SHINGETA 1
+
+&cdis_layout_shingeta {
+    layers = <LAYER_SHINGETA>;
+    /* Uncomment for press-time eager 2-key combo output (DvorakJ style) */
+    /* combo-commit-mode = "on-press"; */
+};
+
+/ {
+    cdis_src_abc: cdis_src_abc {
+        compatible = "zmk,chord-input-source";
+        source-id = <0>;
+        layer = <LAYER_BASE>;
+        keycode = <LANG2>;
+    };
+
+    cdis_src_ja: cdis_src_ja {
+        compatible = "zmk,chord-input-source";
+        source-id = <1>;
+        layer = <LAYER_SHINGETA>;
+        keycode = <LANG1>;
+    };
+
+    keymap {
+        compatible = "zmk,keymap";
+
+        base_layer {
+            bindings = <
+                /* Normal bindings for the keyboard */
+                &cdis_src 1
+            >;
+        };
+
+        shingeta_layer {
+            bindings = <
+                /* Example for an 11-column board with a number row (thumbs stay completely free) */
+                CDIS_SHINGETA_LN  CDIS_SHINGETA_RN
+                CDIS_SHINGETA_LT  CDIS_SHINGETA_RT
+                CDIS_SHINGETA_LM  CDIS_SHINGETA_RM
+                CDIS_SHINGETA_LB  CDIS_SHINGETA_RB  &trans
+                &cdis_src 1       &trans            &cdis_src 0
+            >;
+        };
+    };
+};
+```
+
+The `CDIS_SHINGETA_*` macros expand to the full Shin-Geta layout (32 main-row keys
++ 11 number-row keys, totaling 43 keys) without using any thumb-shift keys. Block
+widths are **5 + 6** (`LN`/`RN`, `LT`/`RT`, `LM`/`RM`) and **5 + 5** (`LB`/`RB`).
+On compact boards without a number row, omit `LN`/`RN` and optionally drop
+`&cdis_combos_shingeta_numrow` from `combo-sets` while adding alternative small-kana
+bindings. See the [Shin-Geta Preset Cheatsheet](shingeta-cheatsheet.md) (Japanese)
+for the layout diagrams and full 43-key / 109-combo tables.
+
 ## Common Additions
 
 ### Add a character hold action

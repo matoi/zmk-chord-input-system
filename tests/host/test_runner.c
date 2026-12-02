@@ -5888,6 +5888,223 @@ static void test_combo_set_priority_override_cancel_and_cache(void) {
     TEST_END();
 }
 
+static void test_combo_commit_on_press_and_safety_guards(void) {
+    TEST_BEGIN("combo-commit-mode=on-press: eager commit, max-gap, HT and 3-key guards");
+
+    /* Set 8: pure 2-key combos (results disjoint from operands) + 2-stage chain + direct 3-key */
+    chordis_register_char_combo3_in_set(8, KANA_KA, KANA_KO, KANA_NONE, KANA_RA,
+                                        CHORDIS_COMBO_MATCH_UNSHIFTED_ONLY);
+    chordis_register_char_combo3_in_set(8, KANA_KA, KANA_U, KANA_NONE, KANA_RI,
+                                        CHORDIS_COMBO_MATCH_UNSHIFTED_ONLY);
+    /* 2-stage chain: SI + YO -> SYO, SYO + DAKUTEN_R -> ZYO */
+    chordis_register_char_combo3_in_set(8, KANA_SI, KANA_YO, KANA_NONE, KANA_SYO,
+                                        CHORDIS_COMBO_MATCH_ANY_FACE);
+    chordis_register_char_combo3_in_set(8, KANA_SYO, KANA_DAKUTEN_R, KANA_NONE, KANA_ZYO,
+                                        CHORDIS_COMBO_MATCH_ANY_FACE);
+    /* Direct 3-key overlapping a 2-key combo: KU + A -> GA, KU + A + HANDAKUTEN_L -> KWA */
+    chordis_register_char_combo3_in_set(8, KANA_KU, KANA_A, KANA_NONE, KANA_GA,
+                                        CHORDIS_COMBO_MATCH_ANY_FACE);
+    chordis_register_char_combo3_in_set(8, KANA_KU, KANA_A, KANA_HANDAKUTEN_L, KANA_KWA,
+                                        CHORDIS_COMBO_MATCH_ANY_FACE);
+
+    struct chordis_timing_config t_press = chordis_engine_get_global_timing_for_test();
+    t_press.combo_commit_mode = CHORDIS_COMBO_COMMIT_ON_PRESS;
+    t_press.combo_max_gap_ms = 80;
+    t_press.timeout_ms = 1;
+
+    struct chordis_timing_config t_rel = chordis_engine_get_global_timing_for_test();
+    t_rel.combo_commit_mode = CHORDIS_COMBO_COMMIT_ON_RELEASE;
+    t_rel.combo_max_gap_ms = 80;
+
+    static const uint8_t s8[] = { 8 };
+    struct chordis_layout_config lays[2] = {
+        { .layer_mask = 1u << 1, .combo_set_mask = 1u << 8,
+          .combo_set_order = s8, .combo_set_count = 1, .timing = t_press },
+        { .layer_mask = 1u << 2, .combo_set_mask = 1u << 8,
+          .combo_set_order = s8, .combo_set_count = 1, .timing = t_rel },
+    };
+    chordis_engine_set_layouts_for_test(lays, 2);
+    chordis_set_active_layer(1);
+
+    const uint32_t k_ka[CHORDIS_KANA_SLOTS] = { KANA_KA, KANA_NONE, KANA_NONE, KANA_NONE, KANA_NONE };
+    const uint32_t k_ko[CHORDIS_KANA_SLOTS] = { KANA_KO, KANA_NONE, KANA_NONE, KANA_NONE, KANA_NONE };
+    const uint32_t k_u[CHORDIS_KANA_SLOTS]  = { KANA_U,  KANA_NONE, KANA_NONE, KANA_NONE, KANA_NONE };
+    const uint32_t k_si[CHORDIS_KANA_SLOTS] = { KANA_SI, KANA_NONE, KANA_NONE, KANA_NONE, KANA_NONE };
+    const uint32_t k_yo[CHORDIS_KANA_SLOTS] = { KANA_YO, KANA_NONE, KANA_NONE, KANA_NONE, KANA_NONE };
+    const uint32_t k_dr[CHORDIS_KANA_SLOTS] = { KANA_A,  KANA_NONE, KANA_NONE, KANA_DAKUTEN_R, KANA_NONE };
+    const uint32_t k_ku[CHORDIS_KANA_SLOTS] = { KANA_KU, KANA_NONE, KANA_NONE, KANA_NONE, KANA_NONE };
+    const uint32_t k_hl[CHORDIS_KANA_SLOTS] = { KANA_KO, KANA_NONE, KANA_NONE, KANA_NONE, KANA_HANDAKUTEN_L };
+
+    /* 1. Pure 2-key combo emits IMMEDIATELY on 2nd press before any release,
+     *    and keeping the 1st key held does NOT continuously shift a 3rd key. */
+    mock_reset();
+    press_kana(k_ka, 10, 100);
+    CHECK(mock_event_count == 0, "1st key waits for combo partner");
+    press_kana(k_ko, 11, 130);
+    expect_romaji("ra"); /* emitted before any release! */
+    /* Press 3rd key J(u) while D(ka) is still physically held -> standalone u, NOT ri */
+    mock_reset();
+    press_kana(k_u, 12, 160);
+    release_char(12, 180);
+    release_char(11, 190);
+    release_char(10, 200);
+    expect_romaji("u");
+
+    /* 2. combo-max-gap-ms guards slow rollover under on-press */
+    mock_reset();
+    press_kana(k_ka, 10, 300);
+    press_kana(k_ko, 11, 390); /* gap=90 > max_gap=80 -> commits ka, buffers ko */
+    expect_romaji("ka");
+    release_char(11, 410);
+    release_char(10, 420);
+    expect_romaji("kako");
+
+    /* 3. Safety guard: 2-stage chain stage-1 (SI+YO -> SYO) does NOT eager-commit,
+     *    allowing 3rd key DAKUTEN_R to produce ZYO */
+    mock_reset();
+    press_kana(k_si, 10, 500);
+    press_kana(k_yo, 11, 520);
+    CHECK(mock_event_count == 0, "chain stage-1 must stay pending under on-press");
+    press_kana(k_dr, 12, 540);
+    release_char(12, 560);
+    release_char(11, 570);
+    release_char(10, 580);
+    expect_romaji("zyo");
+
+    /* 4. Safety guard: 2-key combo that is a subset of a direct 3-key combo
+     *    (KU+A -> GA vs KU+A+HANDAKUTEN_L -> KWA) stays pending for 3rd key */
+    mock_reset();
+    press_kana(k_ku, 10, 700);
+    press_kana(k_dr, 11, 720); /* face0=KANA_A matches KU+A */
+    CHECK(mock_event_count == 0, "direct-triple subset must stay pending under on-press");
+    press_kana(k_hl, 12, 740);
+    release_char(12, 760);
+    release_char(11, 770);
+    release_char(10, 780);
+    expect_romaji("kuxa");
+
+    /* 5. Safety guard: undecided hold-tap key does NOT eager-commit */
+    mock_reset();
+    press_kana_ht(k_ka, 10, 900, &hold_lshft_200);
+    press_kana(k_ko, 11, 920);
+    CHECK(mock_event_count == 0, "undecided HT must not eager-commit on 2nd press");
+    release_char(10, 940);
+    release_char(11, 960);
+    expect_romaji("ra");
+
+    /* 6. Per-layout isolation: layer 2 (on-release) stays buffered until release */
+    chordis_set_active_layer(2);
+    mock_reset();
+    press_kana(k_ka, 10, 1100);
+    press_kana(k_ko, 11, 1120);
+    CHECK(mock_event_count == 0, "layer 2 (on-release) waits for release");
+    release_char(11, 1140);
+    release_char(10, 1150);
+    expect_romaji("ra");
+
+    TEST_END();
+}
+
+static void test_shingeta_preset_chords_and_rollover(void) {
+    TEST_BEGIN("Shin-Geta: 6 char-shift keys, shift+shift pairs, numrow, rollover & on-press");
+
+    /* Set 9: representative Shin-Geta unshifted-only 2-key combos covering all
+     * 6 shift keys (D/K/S/L/I/O), shift+shift pairs, yōon, gairaion, and numrow. */
+    chordis_register_char_combo3_in_set(9, KANA_I,  KANA_KA,     KANA_NONE, KANA_RE,       CHORDIS_COMBO_MATCH_INHERIT); /* K+D -> れ */
+    chordis_register_char_combo3_in_set(9, KANA_I,  KANA_TO,     KANA_NONE, KANA_ZI,       CHORDIS_COMBO_MATCH_INHERIT); /* K+S -> じ */
+    chordis_register_char_combo3_in_set(9, KANA_SI, KANA_KA,     KANA_NONE, KANA_O,        CHORDIS_COMBO_MATCH_INHERIT); /* L+D -> お */
+    chordis_register_char_combo3_in_set(9, KANA_SI, KANA_TO,     KANA_NONE, KANA_SA,       CHORDIS_COMBO_MATCH_INHERIT); /* L+S -> さ */
+    chordis_register_char_combo3_in_set(9, KANA_KA, KANA_KO,     KANA_NONE, KANA_YO,       CHORDIS_COMBO_MATCH_INHERIT); /* D+I -> よ */
+    chordis_register_char_combo3_in_set(9, KANA_TO, KANA_KO,     KANA_NONE, KANA_DO,       CHORDIS_COMBO_MATCH_INHERIT); /* S+I -> ど */
+    chordis_register_char_combo3_in_set(9, KANA_KA, KANA_GA,     KANA_NONE, KANA_MI,       CHORDIS_COMBO_MATCH_INHERIT); /* D+O -> み */
+    chordis_register_char_combo3_in_set(9, KANA_TO, KANA_GA,     KANA_NONE, KANA_YA,       CHORDIS_COMBO_MATCH_INHERIT); /* S+O -> や */
+    chordis_register_char_combo3_in_set(9, KANA_KO, KANA_RU,     KANA_NONE, KANA_KYA,      CHORDIS_COMBO_MATCH_INHERIT); /* I+V -> きゃ */
+    chordis_register_char_combo3_in_set(9, KANA_GA, KANA_KI,     KANA_NONE, KANA_ZYA,      CHORDIS_COMBO_MATCH_INHERIT); /* O+C -> じゃ */
+    chordis_register_char_combo3_in_set(9, KANA_SI, KEY_5,       KANA_NONE, KANA_SMALL_WA, CHORDIS_COMBO_MATCH_INHERIT); /* L+5 -> ゎ */
+    chordis_register_char_combo3_in_set(9, KANA_KA, KEY_8,       KANA_NONE, KEY_LBKT,      CHORDIS_COMBO_MATCH_INHERIT); /* D+8 -> 「 */
+
+    struct chordis_timing_config t_sg = chordis_engine_get_global_timing_for_test();
+    t_sg.default_combo_match_mode = CHORDIS_COMBO_MATCH_UNSHIFTED_ONLY;
+    t_sg.timeout_ms = 1;
+    t_sg.combo_max_gap_ms = 80;
+
+    static const uint8_t s9[] = { 9 };
+    struct chordis_layout_config lay = {
+        .layer_mask = 1u << 1,
+        .combo_set_mask = 1u << 9,
+        .combo_set_order = s9,
+        .combo_set_count = 1,
+        .timing = t_sg,
+    };
+    chordis_engine_set_layouts_for_test(&lay, 1);
+    chordis_set_active_layer(1);
+
+    const uint32_t k_d[CHORDIS_KANA_SLOTS]  = { KANA_KA, KANA_NONE, KANA_NONE, KANA_NONE, KANA_NONE };
+    const uint32_t k_s[CHORDIS_KANA_SLOTS]  = { KANA_TO, KANA_NONE, KANA_NONE, KANA_NONE, KANA_NONE };
+    const uint32_t k_k[CHORDIS_KANA_SLOTS]  = { KANA_I,  KANA_NONE, KANA_NONE, KANA_NONE, KANA_NONE };
+    const uint32_t k_l[CHORDIS_KANA_SLOTS]  = { KANA_SI, KANA_NONE, KANA_NONE, KANA_NONE, KANA_NONE };
+    const uint32_t k_i[CHORDIS_KANA_SLOTS]  = { KANA_KO, KANA_NONE, KANA_NONE, KANA_NONE, KANA_NONE };
+    const uint32_t k_o[CHORDIS_KANA_SLOTS]  = { KANA_GA, KANA_NONE, KANA_NONE, KANA_NONE, KANA_NONE };
+    const uint32_t k_v[CHORDIS_KANA_SLOTS]  = { KANA_RU, KANA_NONE, KANA_NONE, KANA_NONE, KANA_NONE };
+    const uint32_t k_c[CHORDIS_KANA_SLOTS]  = { KANA_KI, KANA_NONE, KANA_NONE, KANA_NONE, KANA_NONE };
+    const uint32_t k_5[CHORDIS_KANA_SLOTS]  = { KEY_5,   KANA_NONE, KANA_NONE, KANA_NONE, KANA_NONE };
+    const uint32_t k_6[CHORDIS_KANA_SLOTS]  = { KEY_6,   KANA_NONE, KANA_NONE, KANA_NONE, KANA_NONE };
+    const uint32_t k_8[CHORDIS_KANA_SLOTS]  = { KEY_8,   KANA_NONE, KANA_NONE, KANA_NONE, KANA_NONE };
+
+    /* 1. Shift+shift pairs work in both press orders: D+K -> れ, K+S -> じ, D+L -> お, S+L -> さ */
+    mock_reset();
+    press_kana(k_d, 10, 100); press_kana(k_k, 11, 115); release_char(11, 140); release_char(10, 150);
+    press_kana(k_k, 11, 200); press_kana(k_s, 12, 215); release_char(12, 240); release_char(11, 250);
+    press_kana(k_d, 10, 300); press_kana(k_l, 13, 315); release_char(13, 340); release_char(10, 350);
+    press_kana(k_l, 13, 400); press_kana(k_s, 12, 415); release_char(12, 440); release_char(13, 450);
+    expect_romaji("reziosa");
+
+    /* 2. Yōon (I+V -> きゃ, O+C -> じゃ) and numrow (L+5 -> ゎ, D+8 -> [) */
+    mock_reset();
+    press_kana(k_v, 20, 500); press_kana(k_i, 21, 515); release_char(21, 540); release_char(20, 550);
+    press_kana(k_o, 22, 600); press_kana(k_c, 23, 615); release_char(23, 640); release_char(22, 650);
+    press_kana(k_l, 13, 700); press_kana(k_5, 24, 715); release_char(24, 740); release_char(13, 750);
+    press_kana(k_d, 10, 800); press_kana(k_8, 25, 815); release_char(25, 840); release_char(10, 850);
+    int lbkt_off = expect_romaji_at(0, "kyazyaxwa");
+    CHECK(mock_event_count == lbkt_off + 2 &&
+              mock_event_log[lbkt_off].kind == MOCK_EVT_KEYCODE_PRESS &&
+              mock_event_log[lbkt_off].value ==
+                  ZMK_HID_USAGE(HID_USAGE_KEY, HID_USAGE_KEY_KEYBOARD_LEFT_BRACKET_AND_LEFT_BRACE) &&
+              mock_event_log[lbkt_off + 1].kind == MOCK_EVT_KEYCODE_RELEASE,
+          "D+8 emits '[' (KEY_LBKT)");
+
+    /* 3. Non-combo key (6) commits promptly with timeout-ms=1 (no 100 ms Postfix wait) */
+    mock_reset();
+    press_kana(k_6, 26, 900);
+    release_char(26, 910);
+    CHECK(mock_event_count == 2 &&
+              mock_event_log[0].kind == MOCK_EVT_KEYCODE_PRESS &&
+              mock_event_log[0].value ==
+                  ZMK_HID_USAGE(HID_USAGE_KEY, HID_USAGE_KEY_KEYBOARD_6_AND_CARET) &&
+              mock_event_log[1].kind == MOCK_EVT_KEYCODE_RELEASE,
+          "non-combo key 6 emits immediately on release with timeout-ms=1");
+
+    /* 4. Crossing rollover (D↓ → K↓ → D↑ with short overlap=10ms) splits into か + い */
+    mock_reset();
+    press_kana(k_d, 10, 1000);
+    press_kana(k_k, 11, 1040);
+    release_char(10, 1050); /* overlap=10ms < min_overlap=20ms -> sequential */
+    release_char(11, 1090);
+    expect_romaji("kai");
+
+    /* 5. Same layout switched to on-press emits immediately on 2nd press */
+    chordis_engine_set_combo_commit_mode_for_test(CHORDIS_COMBO_COMMIT_ON_PRESS);
+    mock_reset();
+    press_kana(k_s, 12, 1200);
+    press_kana(k_o, 22, 1220); /* S+O -> や immediately on press */
+    expect_romaji("ya");
+    release_char(22, 1250);
+    release_char(12, 1260);
+    expect_romaji("ya");
+
+    TEST_END();
+}
+
 int main(int argc, char **argv) {
     if (argc > 1 && strcmp(argv[1], "-v") == 0) {
         mock_verbose = 1;
@@ -6080,6 +6297,8 @@ int main(int argc, char **argv) {
     test_multi_layout_zmk_layer_switch_auto_flush_and_fallback();
     test_multi_layout_per_layout_hold_tap_defaults();
     test_combo_set_priority_override_cancel_and_cache();
+    test_combo_commit_on_press_and_safety_guards();
+    test_shingeta_preset_chords_and_rollover();
 
     fprintf(stderr, "\n%d run, %d failed\n", tests_run, tests_failed);
     return tests_failed == 0 ? 0 : 1;

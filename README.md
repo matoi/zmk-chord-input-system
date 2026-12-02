@@ -1,15 +1,15 @@
 # zmk-chord-input-system
 
 ZMK で日本語の同時打鍵や親指シフト入力を実現するためのモジュールです。
-共通の入力エンジンに加え、NICOLA と薙刀式のプリセットを提供します。
+共通の入力エンジンに加え、NICOLA・薙刀式・新下駄配列のプリセットを提供します。
 
 英語版: [README.en.md](README.en.md)
 
 ## 主な機能
 
-- NICOLA、薙刀式、独自配列に対応
+- NICOLA、薙刀式、新下駄配列（親指シフトなし）、独自配列に対応（対応範囲の整理は [設計とアーキテクチャ](docs/design.md#対応配列の射程と境界) を参照）
 - 最大 4 種類のシフトと、文字キーごとに最大 5 つの入力面
-- 親指シフトと文字キー同士のコンボ
+- 親指シフトと文字キー同士のコンボ（リリース確定／押下即確定を配列ごとに選択可）
 - コンボと連携する組み込みの hold-tap
 - ショートカット、Passthrough Word、状態を持つ behavior のパススルー
 - 分割型・一体型の ZMK キーボードに対応
@@ -42,6 +42,15 @@ OS やアプリケーション側の IME 変化を検出できませんが、オ
 
 E・D・C・B・A 段の全キー表、ローマ字 IME 上の制約、小型キーボード向けの抜粋配置・カスタマイズ例は、
 [NICOLA プリセット チートシート](docs/nicola-cheatsheet.md)を参照してください。
+
+## 新下駄配列プリセット（親指シフトなし・文字同時打鍵）
+
+kouy 氏考案の[新下駄配列](https://kouy.exblog.jp/13627994/)（2015年6月改定反映）に基づく、付属プリセット（`cdis-shingeta.dtsi`）の基本配列です。親指キーを一切消費せず、左右中指（`D`/`K`）・薬指（`S`/`L`）・上段拗音（`I`/`O`）の 6 シフト面を文字コンボで実現します。
+
+![新下駄配列プリセット基本配列](docs/images/shingeta-layout.svg)
+
+拗音シフト（`I`/`O`）・最上段数字シフト（小書き・みゃ/びゃ/ぴゃ・記号）の同時押しマップと全 43 キー・109 コンボの一覧は、
+[新下駄配列プリセット チートシート](docs/shingeta-cheatsheet.md)を参照してください（導入例は [導入ガイド](docs/getting-started.md#新下駄配列プリセット)）。
 
 ## インストール
 
@@ -124,6 +133,7 @@ Host IME 同期を使う場合、`zmk-chord-input-system` と [chordis-bridge](h
 - [導入ガイド](docs/getting-started.md): プリセットの導入方法
 - [薙刀式プリセット チートシート](docs/naginata-cheatsheet.md): 単打・シフト・濁音・拗音・小書き・外来音・特殊コンボ一覧
 - [NICOLA プリセット チートシート](docs/nicola-cheatsheet.md): E・D・C・B 段の全 43 キー配列図と一覧
+- [新下駄配列プリセット チートシート](docs/shingeta-cheatsheet.md): 単打・中指／薬指・拗音・最上段シフトの配列図と全 109 コンボ一覧
 - [リファレンス](docs/reference.md): behavior、マクロ、プロパティの一覧
 - [設計とアーキテクチャ](docs/design.md): 実装の構造と設計上の判断
 - [英語版の導入ガイド](docs/getting-started.en.md)
@@ -133,3 +143,4 @@ Host IME 同期を使う場合、`zmk-chord-input-system` と [chordis-bridge](h
 
 - [NICOLA 配列規格書](http://nicola.sunicom.co.jp/spec/kikaku.htm)
 - [薙刀式](https://oookaworks.seesaa.net/article/456099128.html)
+- [新下駄配列](https://kouy.exblog.jp/13627994/)

@@ -11,12 +11,14 @@ English version: [reference.en.md](reference.en.md)
 ```dts
 #include <behaviors/cdis-naginata.dtsi>
 #include <behaviors/cdis-nicola.dtsi>
+#include <behaviors/cdis-shingeta.dtsi>
 
 &cdis_layout_naginata { layers = <LAYER_NAGINATA>; };
 &cdis_layout_nicola   { layers = <LAYER_NICOLA>; };
+&cdis_layout_shingeta { layers = <LAYER_SHINGETA>; };
 ```
 
-両プリセットは共通の `cdis-common.dtsi`（include guard 付き）を読み込むため、
+全プリセットは共通の `cdis-common.dtsi`（include guard 付き）を読み込むため、
 同じ keymap で同時に `#include` して複数配列レイヤーを共存させられる。
 
 薙刀式プリセットは文字 behavior（`&cdis_ng_*`）、センターシフト親指 behavior
@@ -25,13 +27,15 @@ English version: [reference.en.md](reference.en.md)
 を含む。NICOLA プリセットは標準配列の全 43 文字 behavior（D・C・B 段の 32 キー＋
 NICOLA-J／F 型 E 段の 11 キー、`&cdis_nc_*`）、左右の親指 behavior
 （`&cdis_nc_thumb_l` / `&cdis_nc_thumb_r`）、および配列設定 `cdis_layout_nicola`
-（`thumb-shift-mode = "oneshot"`、コンボ無効）を含む。
+（`thumb-shift-mode = "oneshot"`、コンボ無効）を含む。新下駄配列プリセットは親指シフトを
+使わない代表配列として全 43 キー（主要 3 段 32 キーうち `:`/`'`=`&cdis_sg_bspc`＋最上段 11 キー、`&cdis_sg_*`）、配列設定 `cdis_layout_shingeta`（`default-combo-match-mode = "unshifted-only"`、`timeout-ms = <1>`、`combo-max-gap-ms = <80>`）、および中指・薬指・拗音・最上段の 4 つの `zmk,chord-input-combo-set`（計 109 コンボ）を含む。
 
 各プリセットの layout macro と最小 keymap は
 [Getting Started](getting-started.md)を参照すること。
 各プリセットの配列図と全キー一覧は
 [薙刀式プリセット チートシート](naginata-cheatsheet.md)・
-[NICOLA プリセット チートシート](nicola-cheatsheet.md)を参照すること。
+[NICOLA プリセット チートシート](nicola-cheatsheet.md)・
+[新下駄配列プリセット チートシート](shingeta-cheatsheet.md)を参照すること。
 
 ## 基本 Behavior
 
@@ -43,7 +47,7 @@ NICOLA-J／F 型 E 段の 11 キー、`&cdis_nc_*`）、左右の親指 behavior
 | `&cdis_ng_thumb_l` / `r` | 薙刀式 センターシフト親指（左右とも `shift 0`） | tap binding の parameter |
 | `&cdis_pt_word` | 一時的な ASCII passthrough（`cdis-common.dtsi` が定義） | なし |
 | `&cdis_pt_hold` | 押下中のみの default layer passthrough（IME 非切替、`cdis-common.dtsi` が定義） | なし |
-| `&cdis_nc_*` / `&cdis_ng_*` | プリセットまたは macro で定義した文字 | なし |
+| `&cdis_nc_*` / `&cdis_ng_*` / `&cdis_sg_*` | プリセットまたは macro で定義した文字（`&cdis_sg_bspc` は passthrough wrapper） | なし |
 
 chord-input layer の配置条件と各 behavior の正確な動作は
 [Chordis 入力仕様](chordis-spec.md)に定める。
@@ -310,6 +314,7 @@ Chord Input layer から `&caps_word` や `&shift_word` を起動・トグルす
 | `combo-max-gap-ms` | 0 | 0–1000 |
 | `combo-sequential-ratio-threshold` | 1 | 0–5 |
 | `combo-sequential-min-overlap-ms` | 20 | 0–500 |
+| `combo-commit-mode` | `"on-release"` | `"on-release"` / `"on-press"` |
 | `default-combo-match-mode` | `"any-face"` | `"any-face"` / `"unshifted-only"` / `"active-face-only"` / `"shifted-only"` |
 | `sequential-ratio-threshold` | 2 | 1–5 |
 | `sequential-min-overlap-ms` | 20 | 0–500 |
@@ -331,6 +336,7 @@ Chord Input layer から `&caps_word` や `&shift_word` を起動・トグルす
 文字コンボ用のロールオーバー抑止パラメータは次の通り：
 - `combo-max-gap-ms`: 2キーの押下差の上限（ms）。`0` のときは `combo-timeout-ms` を使う。
 - `combo-sequential-min-overlap-ms` / `combo-sequential-ratio-threshold`: 交差解放（`key1 ON → key2 ON → key1 OFF`）時に `overlap < min-overlap` または `押下差 > overlap × ratio` ならロールオーバー（逐次打鍵）として `key1` を単独確定し `key2` を残す。既定の `ratio = 1` は薙刀式相当（`overlap >= 押下差` で同時打鍵）、`0` で各判定を無効化。入れ子解放（`key2` を先に離す）は常にコンボ成立。
+- `combo-commit-mode`: 2 キー直接コンボの確定タイミング。`"on-release"`（既定）は解放／3 キー目／タイムアウトまで保留し交差ロールオーバー判定を有効化する。`"on-press"` は両キーが未確定 hold-tap でなく 3 キーコンボ（直接 3 キー／2 段 chain）へ発展し得ない場合に限り 2 キー目押下時点で即座に出力・解放する（ロールオーバー抑止は `combo-max-gap-ms` で行う）。
 property 間の意味的な関係は [Chordis 入力仕様](chordis-spec.md)を参照すること。
 
 ## 配列設定（`zmk,chord-input-layout`）とコンボセット（`zmk,chord-input-combo-set`）
@@ -453,7 +459,7 @@ property 間の意味的な関係は [Chordis 入力仕様](chordis-spec.md)を�
 
 | symbol | default | range | 用途 |
 | --- | ---: | ---: | --- |
-| `CONFIG_ZMK_CHORDIS_MAX_CHAR_COMBOS` | 160 | 1–512 | 登録できる文字コンボ数 |
+| `CONFIG_ZMK_CHORDIS_MAX_CHAR_COMBOS` | 512 | 1–1024 | 登録できる文字コンボ数の上限（ビルド時検証） |
 | `CONFIG_ZMK_CHORDIS_MAX_COMBO_BINDINGS` | 16 | 1–64 | `bindings` を使う文字コンボ数 |
 | `CONFIG_ZMK_CHORDIS_MAX_TRACKERS` | 10 | 2–32 | tracker table ごとの要素数 |
 | `CONFIG_ZMK_CHORDIS_HT_MAX_CAPTURED_EVENTS` | 8 | 4–32 | 未確定 hold-tap 中に捕捉するイベント上限 |
@@ -461,7 +467,7 @@ property 間の意味的な関係は [Chordis 入力仕様](chordis-spec.md)を�
 | `CONFIG_ZMK_CHORDIS_HOST_SYNC_USB_DEVICE` | `"HID_1"` | 文字列 | ホスト IME 同期が使用する USB HID デバイス名（`CONFIG_ZMK_USB=y` 時） |
 | `CONFIG_ZMK_CHORDIS_HOST_SYNC_PROBE_TIMEOUT_MS` | 500 | 100–5000 | オンデマンド生存確認（`EVT(SYNC_REQ)`）の未到達タイムアウト（ms） |
 
-文字コンボ 1 件は Flash（RODATA）上に 20 bytes を使用する（RAM は消費しない）。
+文字コンボ 1 件は Flash（RODATA）上に 20 bytes を使用し、検索用ビットマップ群（3 bits/件）はファームウェアビルド時に実際に有効化された DT コンボ件数に合わせて静的確保されるため、未使用の上限枠に対する Flash / RAM の消費はない。
 tracker 上限は論理文字、物理文字、物理親指の各 table に独立して適用される。
 
 ### 関連する ZMK 側の Kconfig（BLE / Split 構成での推奨値）

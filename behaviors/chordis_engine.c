@@ -70,6 +70,7 @@ static struct chordis_timing_config global_timing = {
     .thumb_shift_mode = CHORDIS_THUMB_SHIFT_CONTINUOUS,
     .thumb_watchdog_ms = 5000,
     .default_combo_match_mode = CHORDIS_COMBO_MATCH_ANY_FACE,
+    .combo_commit_mode = CHORDIS_COMBO_COMMIT_ON_RELEASE,
     .default_ht_flavor = CHORDIS_HT_FLAVOR_BALANCED,
     .default_hold_trigger_on_release = false,
     .default_tapping_term_ms = 200,
@@ -1728,11 +1729,27 @@ effective_combo_match_mode(uint8_t mode) {
 
 /* Precomputed bitmaps accelerating combo candidate checks, lookup, and
  * has_potential_chain(). Rebuilt lazily only when switching to a different
- * active layout or when tables change. */
+ * active layout or when tables change.
+ *
+ * In firmware builds, chordis_char_combo.c provides compile-time exact-sized
+ * RAM arrays matching the actual enabled DT combo count so unused capacity
+ * costs zero RAM. Host tests keep fixed dyn_* arrays for dynamic registration. */
 #define CHORDIS_KANA_BM_WORDS  ((KANA_COUNT + 31) / 32)
+#ifdef CHORDIS_HOST_TEST
 #define CHORDIS_COMBO_BM_WORDS ((CONFIG_ZMK_CHORDIS_MAX_CHAR_COMBOS + 31) / 32)
-
-static uint32_t effective_combo_bm[CHORDIS_COMBO_BM_WORDS];
+static uint32_t dyn_effective_combo_bm[CHORDIS_COMBO_BM_WORDS];
+static uint32_t dyn_chain_stage1_combo_bm[CHORDIS_COMBO_BM_WORDS];
+static uint32_t dyn_direct_triple_combo_bm[CHORDIS_COMBO_BM_WORDS];
+static uint32_t *effective_combo_bm = dyn_effective_combo_bm;
+static uint32_t *chain_stage1_combo_bm = dyn_chain_stage1_combo_bm;
+static uint32_t *direct_triple_combo_bm = dyn_direct_triple_combo_bm;
+static size_t combo_bm_words = CHORDIS_COMBO_BM_WORDS;
+#else
+static uint32_t *effective_combo_bm;
+static uint32_t *chain_stage1_combo_bm;
+static uint32_t *direct_triple_combo_bm;
+static size_t combo_bm_words;
+#endif
 static uint32_t combo_candidate_bm[CHORDIS_KANA_BM_WORDS];
 static uint32_t unshifted_face0_bm[CHORDIS_KANA_BM_WORDS];
 static uint32_t unshifted_any_bm[CHORDIS_KANA_BM_WORDS];
@@ -1740,12 +1757,12 @@ static uint32_t shifted_active_bm[CHORDIS_KANA_BM_WORDS];
 static uint32_t shifted_any_bm[CHORDIS_KANA_BM_WORDS];
 static uint32_t chain_stage2_face0_bm[CHORDIS_KANA_BM_WORDS];
 static uint32_t chain_stage2_any_bm[CHORDIS_KANA_BM_WORDS];
-static uint32_t chain_stage1_combo_bm[CHORDIS_COMBO_BM_WORDS];
-static uint32_t direct_triple_combo_bm[CHORDIS_COMBO_BM_WORDS];
 static bool combo_has_ext_id;
 
 static inline bool combo_entry_effective_locked(int idx) {
     return idx >= 0 && idx < combo_count &&
+           effective_combo_bm != NULL &&
+           (size_t)(idx >> 5) < combo_bm_words &&
            (effective_combo_bm[idx >> 5] & (UINT32_C(1) << (idx & 31))) != 0u;
 }
 
@@ -1815,7 +1832,18 @@ static void ensure_combo_index_locked(void) {
         indexed_default_match_mode == cur_default_mode) {
         return;
     }
-    memset(effective_combo_bm, 0, sizeof(effective_combo_bm));
+    if (combo_bm_words > 0u) {
+        size_t bm_bytes = combo_bm_words * sizeof(uint32_t);
+        if (effective_combo_bm != NULL) {
+            memset(effective_combo_bm, 0, bm_bytes);
+        }
+        if (chain_stage1_combo_bm != NULL) {
+            memset(chain_stage1_combo_bm, 0, bm_bytes);
+        }
+        if (direct_triple_combo_bm != NULL) {
+            memset(direct_triple_combo_bm, 0, bm_bytes);
+        }
+    }
     memset(combo_candidate_bm, 0, sizeof(combo_candidate_bm));
     memset(unshifted_face0_bm, 0, sizeof(unshifted_face0_bm));
     memset(unshifted_any_bm, 0, sizeof(unshifted_any_bm));
@@ -1823,12 +1851,12 @@ static void ensure_combo_index_locked(void) {
     memset(shifted_any_bm, 0, sizeof(shifted_any_bm));
     memset(chain_stage2_face0_bm, 0, sizeof(chain_stage2_face0_bm));
     memset(chain_stage2_any_bm, 0, sizeof(chain_stage2_any_bm));
-    memset(chain_stage1_combo_bm, 0, sizeof(chain_stage1_combo_bm));
-    memset(direct_triple_combo_bm, 0, sizeof(direct_triple_combo_bm));
     memset(active_combo_set_rank, 0xFF, sizeof(active_combo_set_rank));
     combo_has_ext_id = false;
 
-    if (combo_count == 0 || combo_table == NULL) {
+    if (combo_count == 0 || combo_table == NULL || combo_bm_words == 0u ||
+        effective_combo_bm == NULL || chain_stage1_combo_bm == NULL ||
+        direct_triple_combo_bm == NULL) {
         indexed_layout_idx = active_layout_idx;
         indexed_combo_set_mask = active_combo_set_mask;
         indexed_default_match_mode = cur_default_mode;
@@ -2021,12 +2049,29 @@ static void ensure_combo_index_locked(void) {
 
 void chordis_set_static_char_combos(
     const struct chordis_char_combo_entry *combos, size_t count,
-    const struct zmk_behavior_binding *bindings, size_t binding_count) {
+    const struct zmk_behavior_binding *bindings, size_t binding_count,
+    uint32_t *effective_bm, uint32_t *chain_stage1_bm,
+    uint32_t *direct_triple_bm, size_t bm_words) {
     ENGINE_LOCK();
     if (count > (size_t)CONFIG_ZMK_CHORDIS_MAX_CHAR_COMBOS) {
         LOG_ERR("static char combo count %u exceeds max %d",
                 (unsigned)count, CONFIG_ZMK_CHORDIS_MAX_CHAR_COMBOS);
         count = (size_t)CONFIG_ZMK_CHORDIS_MAX_CHAR_COMBOS;
+    }
+    if (count > 0u) {
+        if (effective_bm == NULL || chain_stage1_bm == NULL ||
+            direct_triple_bm == NULL || bm_words == 0u) {
+            LOG_ERR("static char combo bitmaps missing for %u combos", (unsigned)count);
+            count = 0u;
+            bm_words = 0u;
+        } else {
+            size_t max_bm_entries = bm_words * 32u;
+            if (count > max_bm_entries) {
+                LOG_ERR("static char combo count %u exceeds bitmap capacity %u",
+                        (unsigned)count, (unsigned)max_bm_entries);
+                count = max_bm_entries;
+            }
+        }
     }
     if (binding_count > (size_t)CONFIG_ZMK_CHORDIS_MAX_COMBO_BINDINGS) {
         LOG_ERR("static char combo binding count %u exceeds max %d",
@@ -2037,6 +2082,10 @@ void chordis_set_static_char_combos(
     combo_count = (int)count;
     combo_bindings = bindings;
     combo_binding_count = (uint32_t)binding_count;
+    effective_combo_bm = effective_bm;
+    chain_stage1_combo_bm = chain_stage1_bm;
+    direct_triple_combo_bm = direct_triple_bm;
+    combo_bm_words = bm_words;
     invalidate_combo_index_locked();
     ENGINE_UNLOCK();
 }
@@ -2076,6 +2125,10 @@ static void ensure_dyn_combo_storage_locked(void) {
         }
         combo_bindings = dyn_combo_bindings;
     }
+    effective_combo_bm = dyn_effective_combo_bm;
+    chain_stage1_combo_bm = dyn_chain_stage1_combo_bm;
+    direct_triple_combo_bm = dyn_direct_triple_combo_bm;
+    combo_bm_words = CHORDIS_COMBO_BM_WORDS;
 }
 
 void chordis_register_char_combo3_in_set(uint8_t set_id,
@@ -2228,15 +2281,16 @@ static bool kana_matches_bm_or_ext(uint32_t id, const uint32_t *bm, uint8_t mode
 
 static uint32_t lookup_char_combo_modes(uint32_t kana_a, uint32_t kana_b,
                                         uint8_t mode_mask) {
-    if (!is_combo_candidate(kana_a) || !is_combo_candidate(kana_b)) {
+    if (!is_combo_candidate(kana_a) || !is_combo_candidate(kana_b) ||
+        effective_combo_bm == NULL) {
         return KANA_NONE;
     }
-    for (int w = 0; w < CHORDIS_COMBO_BM_WORDS; w++) {
+    for (size_t w = 0; w < combo_bm_words; w++) {
         uint32_t word = effective_combo_bm[w];
         while (word != 0) {
             int bit = __builtin_ctz(word);
             word &= word - 1;
-            int i = (w << 5) + bit;
+            int i = (int)(w << 5) + bit;
             if (i >= combo_count) {
                 break;
             }
@@ -2372,12 +2426,16 @@ static uint32_t lookup_direct_triple(const uint32_t k1[CHORDIS_KANA_SLOTS],
     uint8_t best_rank = UINT8_MAX;
     int best_idx = INT32_MAX;
 
-    for (int w = 0; w < CHORDIS_COMBO_BM_WORDS; w++) {
+    if (direct_triple_combo_bm == NULL) {
+        return KANA_NONE;
+    }
+
+    for (size_t w = 0; w < combo_bm_words; w++) {
         uint32_t word = direct_triple_combo_bm[w];
         while (word != 0) {
             int bit = __builtin_ctz(word);
             word &= word - 1;
-            int c = (w << 5) + bit;
+            int c = (int)(w << 5) + bit;
             if (c >= combo_count) {
                 break;
             }
@@ -2427,15 +2485,19 @@ static bool has_potential_chain(const uint32_t a[CHORDIS_KANA_SLOTS],
     }
     ensure_combo_index_locked();
 
+    if (chain_stage1_combo_bm == NULL || direct_triple_combo_bm == NULL) {
+        return false;
+    }
+
     bool a_stage2 = any_face_is_stage2_partner(a);
     bool b_stage2 = any_face_is_stage2_partner(b);
     if (a_stage2 || b_stage2) {
-        for (int w = 0; w < CHORDIS_COMBO_BM_WORDS; w++) {
+        for (size_t w = 0; w < combo_bm_words; w++) {
             uint32_t word = chain_stage1_combo_bm[w];
             while (word != 0) {
                 int bit = __builtin_ctz(word);
                 word &= word - 1;
-                int c = (w << 5) + bit;
+                int c = (int)(w << 5) + bit;
                 if (c >= combo_count) {
                     break;
                 }
@@ -2476,12 +2538,12 @@ static bool has_potential_chain(const uint32_t a[CHORDIS_KANA_SLOTS],
         }
     }
 
-    for (int w = 0; w < CHORDIS_COMBO_BM_WORDS; w++) {
+    for (size_t w = 0; w < combo_bm_words; w++) {
         uint32_t word = direct_triple_combo_bm[w];
         while (word != 0) {
             int bit = __builtin_ctz(word);
             word &= word - 1;
-            int c = (w << 5) + bit;
+            int c = (int)(w << 5) + bit;
             if (c >= combo_count) {
                 break;
             }
@@ -2509,6 +2571,23 @@ static bool has_potential_chain(const uint32_t a[CHORDIS_KANA_SLOTS],
         }
     }
     return false;
+}
+
+static bool combo_pair_can_extend_to_triple_locked(
+    const uint32_t a[CHORDIS_KANA_SLOTS],
+    const uint32_t b[CHORDIS_KANA_SLOTS],
+    uint32_t direct_result) {
+    if (combo_count == 0 || active_combo_set_mask == 0u) {
+        return false;
+    }
+    ensure_combo_index_locked();
+
+    if (direct_result != KANA_NONE && !is_combo_binding_result(direct_result) &&
+        kana_matches_bm_or_ext(direct_result, unshifted_face0_bm,
+                               COMBO_UNSHIFTED_FACE0_MASK, false)) {
+        return true;
+    }
+    return has_potential_chain(a, b);
 }
 
 static uint32_t lookup_any_combo(const uint32_t kana_a[CHORDIS_KANA_SLOTS],
@@ -2981,6 +3060,11 @@ static void chordis_engine_init_locked(void) {
         ((enum chordis_combo_match_mode)(
             DT_ENUM_IDX(DT_INST(0, zmk_chord_input_config), default_combo_match_mode) + 1)),
         (CHORDIS_COMBO_MATCH_ANY_FACE));
+    global_timing.combo_commit_mode = COND_CODE_1(
+        DT_NODE_HAS_PROP(DT_INST(0, zmk_chord_input_config), combo_commit_mode),
+        ((enum chordis_combo_commit_mode)DT_ENUM_IDX(
+            DT_INST(0, zmk_chord_input_config), combo_commit_mode)),
+        (CHORDIS_COMBO_COMMIT_ON_RELEASE));
     global_timing.default_ht_flavor = COND_CODE_1(
         DT_NODE_HAS_PROP(DT_INST(0, zmk_chord_input_config), default_hold_tap_flavor),
         ((enum chordis_ht_flavor)(
@@ -4176,20 +4260,35 @@ static void chordis_on_char_pressed_locked(const uint32_t kana[CHORDIS_KANA_SLOT
         }
 
         if (combo_partner != NULL) {
-            /* Direct combo found — buffer 2nd char and wait for a
-             * potential 3rd key that could chain (e.g. し+る→しょ,
-             * then しょ+濁点→じょ). */
-            LOG_DBG("combo pending (direct): %d", combo_result);
-            struct key_tracker *added = tracker_alloc_for_key_or_recover(
-                kana, event, hold, blocked_by_prior_plain);
-            if (added == NULL) {
-                return;
+            bool eager_commit =
+                active_timing_locked()->combo_commit_mode ==
+                    CHORDIS_COMBO_COMMIT_ON_PRESS &&
+                !combo_partner->has_hold && hold == NULL &&
+                !combo_pair_can_extend_to_triple_locked(
+                    combo_partner->kana, kana, combo_result);
+            if (eager_commit) {
+                LOG_DBG("combo eager commit (on-press): → %d", combo_result);
+                output_combo_result(combo_result, combo_partner->position,
+                                    combo_partner->pressed_ts, event.timestamp);
+                tracker_free(combo_partner);
+                combo_pending_clear();
+                transition_after_char_resolution_locked();
+            } else {
+                /* Direct combo found — buffer 2nd char and wait for release,
+                 * a potential 3rd key that could chain (e.g. し+る→しょ,
+                 * then しょ+濁点→じょ), or hold-tap resolution. */
+                LOG_DBG("combo pending (direct): %d", combo_result);
+                struct key_tracker *added = tracker_alloc_for_key_or_recover(
+                    kana, event, hold, blocked_by_prior_plain);
+                if (added == NULL) {
+                    return;
+                }
+                if (combo_partner->in_use && combo_partner != added) {
+                    combo_pending_set(combo_partner, added);
+                }
+                start_char_timeout();
+                /* Stay in CHAR_WAIT */
             }
-            if (combo_partner->in_use && combo_partner != added) {
-                combo_pending_set(combo_partner, added);
-            }
-            start_char_timeout();
-            /* Stay in CHAR_WAIT */
         } else if (combo_count > 0 &&
                    (combo_partner = tracker_newest_matching(
                         kana, true, event.timestamp, NULL)) != NULL) {
@@ -6472,6 +6571,19 @@ void chordis_engine_set_default_combo_match_mode_for_test(
     ENGINE_UNLOCK();
 }
 
+void chordis_engine_set_combo_commit_mode_for_test(
+    enum chordis_combo_commit_mode mode) {
+    ENGINE_LOCK();
+    global_timing.combo_commit_mode = mode;
+    if (layout_table != NULL && layout_count > 0) {
+        ensure_dyn_layout_storage_locked();
+        for (size_t i = 0; i < layout_count; i++) {
+            test_layouts[i].timing.combo_commit_mode = mode;
+        }
+    }
+    ENGINE_UNLOCK();
+}
+
 void chordis_engine_set_thumb_shift_mode_for_test(
     enum chordis_thumb_shift_mode mode) {
     ENGINE_LOCK();
@@ -6547,6 +6659,7 @@ void chordis_engine_reset_test_state(void) {
     global_timing.thumb_shift_mode = CHORDIS_THUMB_SHIFT_CONTINUOUS;
     global_timing.thumb_watchdog_ms = 5000;
     global_timing.default_combo_match_mode = CHORDIS_COMBO_MATCH_ANY_FACE;
+    global_timing.combo_commit_mode = CHORDIS_COMBO_COMMIT_ON_RELEASE;
     global_timing.default_ht_flavor = CHORDIS_HT_FLAVOR_BALANCED;
     global_timing.default_hold_trigger_on_release = false;
     global_timing.default_tapping_term_ms = 200;

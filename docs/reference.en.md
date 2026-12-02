@@ -11,12 +11,14 @@ Japanese version: [reference.md](reference.md)
 ```dts
 #include <behaviors/cdis-naginata.dtsi>
 #include <behaviors/cdis-nicola.dtsi>
+#include <behaviors/cdis-shingeta.dtsi>
 
 &cdis_layout_naginata { layers = <LAYER_NAGINATA>; };
 &cdis_layout_nicola   { layers = <LAYER_NICOLA>; };
+&cdis_layout_shingeta { layers = <LAYER_SHINGETA>; };
 ```
 
-Both presets include the shared, include-guarded `cdis-common.dtsi`, so they
+All presets include the shared, include-guarded `cdis-common.dtsi`, so they
 can be included together in the same keymap to run multiple chord-input layouts
 on separate layers without node collisions.
 
@@ -28,12 +30,18 @@ NICOLA preset includes all 43 character behaviors of the standard layout (32
 kana/punctuation keys on rows D/C/B + 11 NICOLA-J/F number/symbol keys on row E,
 `&cdis_nc_*`), left/right thumb behaviors (`&cdis_nc_thumb_l` / `&cdis_nc_thumb_r`),
 and the `cdis_layout_nicola` layout node (`thumb-shift-mode = "oneshot"`, combos
-disabled).
+disabled). The Shin-Geta preset represents thumb-less character-shift layouts
+with all 43 keys (32 main-row keys including `:`/`'` = `&cdis_sg_bspc` + 11
+number-row keys, `&cdis_sg_*`), the `cdis_layout_shingeta` layout node
+(`default-combo-match-mode = "unshifted-only"`, `timeout-ms = <1>`,
+`combo-max-gap-ms = <80>`), and four `zmk,chord-input-combo-set` nodes for
+middle-finger, ring-finger, yōon, and number-row shifts (109 2-key combos total).
 
 See [Getting Started](getting-started.en.md) for layout macros and minimal
 keymaps, and the [Naginata Preset Cheatsheet](naginata-cheatsheet.md) /
-[NICOLA Preset Cheatsheet](nicola-cheatsheet.md) (Japanese) for layout diagrams
-and complete key tables.
+[NICOLA Preset Cheatsheet](nicola-cheatsheet.md) /
+[Shin-Geta Preset Cheatsheet](shingeta-cheatsheet.md) (Japanese) for layout
+diagrams and complete key tables.
 
 ## Core Behaviors
 
@@ -45,7 +53,7 @@ and complete key tables.
 | `&cdis_ng_thumb_l` / `r` | Naginata center-shift thumbs (both `shift 0`) | tap-binding parameter |
 | `&cdis_pt_word` | temporary ASCII passthrough (defined by `cdis-common.dtsi`) | none |
 | `&cdis_pt_hold` | default-layer passthrough while held (no IME switch, defined by `cdis-common.dtsi`) | none |
-| `&cdis_nc_*` / `&cdis_ng_*` | preset or user-defined character | none |
+| `&cdis_nc_*` / `&cdis_ng_*` / `&cdis_sg_*` | preset or user-defined character (`&cdis_sg_bspc` is a passthrough wrapper) | none |
 
 The layer-placement constraint and exact behavior are normative in the
 [Chordis Input Specification](chordis-spec.md).
@@ -316,6 +324,7 @@ kana and invokes its inner binding.
 | `combo-max-gap-ms` | 0 | 0–1000 |
 | `combo-sequential-ratio-threshold` | 1 | 0–5 |
 | `combo-sequential-min-overlap-ms` | 20 | 0–500 |
+| `combo-commit-mode` | `"on-release"` | `"on-release"` / `"on-press"` |
 | `default-combo-match-mode` | `"any-face"` | `"any-face"` / `"unshifted-only"` / `"active-face-only"` / `"shifted-only"` |
 | `sequential-ratio-threshold` | 2 | 1–5 |
 | `sequential-min-overlap-ms` | 20 | 0–500 |
@@ -342,6 +351,7 @@ continuous shift with immediate emission.
 Character-combo rollover controls:
 - `combo-max-gap-ms`: optional press-to-press gap upper bound (ms); `0` uses `combo-timeout-ms`.
 - `combo-sequential-min-overlap-ms` / `combo-sequential-ratio-threshold`: on a crossing release (`key1 ON → key2 ON → key1 OFF`), if `overlap < min-overlap` or `gap > overlap × ratio`, the engine treats it as sequential rollover (commits `key1` standalone and keeps `key2` in `CHAR_WAIT`). The default `ratio = 1` matches Naginata-style (`overlap >= gap`); `0` disables each check. Nested releases (`key2` released before `key1`) always resolve as a combo.
+- `combo-commit-mode`: selects when a matched 2-key combo commits. `"on-release"` (default) holds the pair until release, a 3rd key, a thumb, or timeout so crossing-rollover checks apply. `"on-press"` emits immediately on the 2nd press and frees both trackers whenever neither key is an undecided hold-tap and the pair cannot extend to a 3-key chain or direct 3-key combo (use `combo-max-gap-ms` to guard against rollover).
 Semantic relationships among these properties are defined in the
 [Chordis Input Specification](chordis-spec.md).
 
@@ -469,7 +479,7 @@ from `is_combo_candidate` bitmaps so they do not add combo wait latency):
 
 | symbol | default | range | purpose |
 | --- | ---: | ---: | --- |
-| `CONFIG_ZMK_CHORDIS_MAX_CHAR_COMBOS` | 160 | 1–512 | registered character combos |
+| `CONFIG_ZMK_CHORDIS_MAX_CHAR_COMBOS` | 512 | 1–1024 | upper bound on registered character combos (build-time check) |
 | `CONFIG_ZMK_CHORDIS_MAX_COMBO_BINDINGS` | 16 | 1–64 | character combos using `bindings` |
 | `CONFIG_ZMK_CHORDIS_MAX_TRACKERS` | 10 | 2–32 | entries in each tracker table |
 | `CONFIG_ZMK_CHORDIS_HT_MAX_CAPTURED_EVENTS` | 8 | 4–32 | max captured events during undecided hold-tap |
@@ -477,7 +487,9 @@ from `is_combo_candidate` bitmaps so they do not add combo wait latency):
 | `CONFIG_ZMK_CHORDIS_HOST_SYNC_USB_DEVICE` | `"HID_1"` | string | USB HID device claimed for host IME sync (when `CONFIG_ZMK_USB=y`) |
 | `CONFIG_ZMK_CHORDIS_HOST_SYNC_PROBE_TIMEOUT_MS` | 500 | 100–5000 | on-demand liveness probe (`EVT(SYNC_REQ)`) timeout in ms |
 
-Each character combo uses 20 bytes in Flash (RODATA) without consuming RAM. The
+Each enabled character combo uses 20 bytes in Flash (RODATA), and the RAM search
+bitmaps (3 bits/entry) are statically sized at compile time to the exact compiled
+DT combo count, so raising the ceiling reserves zero unused Flash or RAM. The
 tracker limit independently sizes the logical-character, physical-character, and
 physical-thumb tables.
 

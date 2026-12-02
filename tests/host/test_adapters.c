@@ -2416,17 +2416,21 @@ static void test_dt_combo_set_priority_and_cancellation(void) {
     chordis_set_active_layer(4);
     mock_event_count = 0;
 
-    /* 1. Overridden 2-key: cset_2 (MO+NO -> MA) beats cset_0 (NO+MO -> ME) despite higher set_id */
+    /* 1. Overridden 2-key: cset_2 (MO+NO -> MA) beats cset_0 (NO+MO -> ME) despite higher set_id,
+     *    and lay_2 sets combo-commit-mode = "on-press" so it emits IMMEDIATELY on the 2nd press. */
     struct zmk_behavior_binding_event e1 = { .layer = 4, .position = 10, .timestamp = 0 };
     struct zmk_behavior_binding_event e2 = { .layer = 4, .position = 11, .timestamp = 15 };
     struct zmk_behavior_binding_event e2r = { .layer = 4, .position = 11, .timestamp = 35 };
     struct zmk_behavior_binding_event e1r = { .layer = 4, .position = 10, .timestamp = 45 };
     chordis_on_char_pressed(k_no, e1, NULL);
+    CHECK(mock_event_count == 0, "layer 4 first key buffers");
     chordis_on_char_pressed(k_mo, e2, NULL);
+    CHECK(mock_event_count == 4, "layer 4 on-press combo emits ma before release, got %d",
+          mock_event_count);
+    expect_romaji_at(0, "ma");
     chordis_on_char_released(e2r);
     chordis_on_char_released(e1r);
-    CHECK(mock_event_count == 4, "layer 4 overridden combo emits ma, got %d", mock_event_count);
-    expect_romaji_at(0, "ma");
+    CHECK(mock_event_count == 4, "layer 4 releases after on-press commit emit nothing extra");
 
     /* 2. Cancelled 3-key: cset_2 (I+TE+HANDAKUTEN_R -> KANA_NONE) suppresses cset_0's TI2 */
     mock_event_count = 0;
@@ -2461,7 +2465,7 @@ static void test_dt_combo_set_priority_and_cancellation(void) {
               strcmp(mock_event_log[0].behavior_dev, "cdis_src") == 0,
           "non-overridden cset_0 binding combo still fires on layer 4");
 
-    /* 4. Switching back to layer 2 (lay_0: cset_0 only) still produces original ME */
+    /* 4. Switching back to layer 2 (lay_0: cset_0 only, on-release) waits for release and emits ME */
     chordis_set_active_layer(CHORDIS_TEST_LAYER);
     mock_event_count = 0;
     struct zmk_behavior_binding_event b1 = { .layer = CHORDIS_TEST_LAYER, .position = 10, .timestamp = 600 };
@@ -2470,6 +2474,8 @@ static void test_dt_combo_set_priority_and_cancellation(void) {
     struct zmk_behavior_binding_event b1r = { .layer = CHORDIS_TEST_LAYER, .position = 10, .timestamp = 645 };
     chordis_on_char_pressed(k_no, b1, NULL);
     chordis_on_char_pressed(k_mo, b2, NULL);
+    CHECK(mock_event_count == 0, "layer 2 on-release holds combo until release, got %d",
+          mock_event_count);
     chordis_on_char_released(b2r);
     chordis_on_char_released(b1r);
     CHECK(mock_event_count == 4, "layer 2 retains original me, got %d", mock_event_count);

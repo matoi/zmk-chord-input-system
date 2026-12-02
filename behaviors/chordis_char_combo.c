@@ -122,10 +122,17 @@ static const struct chordis_char_combo_entry dt_char_combos[] = {
 };
 
 #define CDIS_DT_CHAR_COMBO_COUNT (ARRAY_SIZE(dt_char_combos) - 1u)
+#define CDIS_DT_COMBO_BM_WORDS   ((CDIS_DT_CHAR_COMBO_COUNT + 31u) / 32u)
+#define CDIS_DT_COMBO_BM_ALLOC   (CDIS_DT_COMBO_BM_WORDS > 0u ? CDIS_DT_COMBO_BM_WORDS : 1u)
 
 BUILD_ASSERT(CDIS_DT_CHAR_COMBO_COUNT <= (size_t)CONFIG_ZMK_CHORDIS_MAX_CHAR_COMBOS,
              "CONFIG_ZMK_CHORDIS_MAX_CHAR_COMBOS is smaller than the "
              "number of enabled combo entries across all zmk,chord-input-combo-set nodes");
+
+/* Compile-time exact-sized RAM bitmaps for the compiled DT combo table. */
+static uint32_t dt_effective_combo_bm[CDIS_DT_COMBO_BM_ALLOC];
+static uint32_t dt_chain_stage1_combo_bm[CDIS_DT_COMBO_BM_ALLOC];
+static uint32_t dt_direct_triple_combo_bm[CDIS_DT_COMBO_BM_ALLOC];
 
 #endif /* DT_HAS_COMPAT_STATUS_OKAY(zmk_chord_input_combo_set) */
 
@@ -160,6 +167,10 @@ enum { CDIS_LAY_KEYMAP_LAYERS_LEN_CONST = (int)(ZMK_KEYMAP_LAYERS_LEN) };
                 ((enum chordis_combo_match_mode)(                                                  \
                     DT_ENUM_IDX(_GCFG_NODE, default_combo_match_mode) + 1)),                       \
                 (CHORDIS_COMBO_MATCH_ANY_FACE))
+#define _GCFG_COMBO_COMMIT_MODE                                                                    \
+    COND_CODE_1(DT_NODE_HAS_PROP(_GCFG_NODE, combo_commit_mode),                                   \
+                ((enum chordis_combo_commit_mode)DT_ENUM_IDX(_GCFG_NODE, combo_commit_mode)),      \
+                (CHORDIS_COMBO_COMMIT_ON_RELEASE))
 #define _GCFG_DEFAULT_HT_FLAVOR                                                                    \
     COND_CODE_1(DT_NODE_HAS_PROP(_GCFG_NODE, default_hold_tap_flavor),                             \
                 ((enum chordis_ht_flavor)(                                                         \
@@ -171,6 +182,7 @@ enum { CDIS_LAY_KEYMAP_LAYERS_LEN_CONST = (int)(ZMK_KEYMAP_LAYERS_LEN) };
 #define _GCFG_PROP_OR(prop, def)       (def)
 #define _GCFG_THUMB_SHIFT_MODE         CHORDIS_THUMB_SHIFT_CONTINUOUS
 #define _GCFG_DEFAULT_COMBO_MATCH_MODE CHORDIS_COMBO_MATCH_ANY_FACE
+#define _GCFG_COMBO_COMMIT_MODE        CHORDIS_COMBO_COMMIT_ON_RELEASE
 #define _GCFG_DEFAULT_HT_FLAVOR        CHORDIS_HT_FLAVOR_BALANCED
 #define _GCFG_HOLD_TRIGGER_ON_RELEASE  false
 #endif
@@ -190,6 +202,11 @@ enum { CDIS_LAY_KEYMAP_LAYERS_LEN_CONST = (int)(ZMK_KEYMAP_LAYERS_LEN) };
                 ((enum chordis_combo_match_mode)(                                                  \
                     DT_ENUM_IDX(DT_DRV_INST(n), default_combo_match_mode) + 1)),                   \
                 (_GCFG_DEFAULT_COMBO_MATCH_MODE))
+
+#define _LAY_COMBO_COMMIT_MODE(n)                                                                  \
+    COND_CODE_1(DT_INST_NODE_HAS_PROP(n, combo_commit_mode),                                       \
+                ((enum chordis_combo_commit_mode)DT_ENUM_IDX(DT_DRV_INST(n), combo_commit_mode)),  \
+                (_GCFG_COMBO_COMMIT_MODE))
 
 #define _LAY_DEFAULT_HT_FLAVOR(n)                                                                  \
     COND_CODE_1(DT_INST_NODE_HAS_PROP(n, default_hold_tap_flavor),                                 \
@@ -298,6 +315,7 @@ DT_INST_FOREACH_STATUS_OKAY(_LAY_DEFINE_CSET_ORDER)
             .thumb_shift_mode = _LAY_THUMB_SHIFT_MODE(n),                                          \
             .thumb_watchdog_ms = (uint32_t)_LAY_PROP(n, thumb_watchdog_ms, 5000),                  \
             .default_combo_match_mode = _LAY_DEFAULT_COMBO_MATCH_MODE(n),                          \
+            .combo_commit_mode = _LAY_COMBO_COMMIT_MODE(n),                                        \
             .default_ht_flavor = _LAY_DEFAULT_HT_FLAVOR(n),                                        \
             .default_hold_trigger_on_release =                                                     \
                 DT_INST_PROP_OR(n, default_hold_trigger_on_release, false) ||                      \
@@ -328,7 +346,11 @@ static int nicola_char_combo_init(void) {
         CDIS_DT_CHAR_COMBO_COUNT > 0u ? &dt_char_combos[1] : NULL,
         CDIS_DT_CHAR_COMBO_COUNT,
         _cdis_cb_idx_count > 0 ? &dt_combo_bindings[1] : NULL,
-        (size_t)_cdis_cb_idx_count);
+        (size_t)_cdis_cb_idx_count,
+        CDIS_DT_COMBO_BM_WORDS > 0u ? dt_effective_combo_bm : NULL,
+        CDIS_DT_COMBO_BM_WORDS > 0u ? dt_chain_stage1_combo_bm : NULL,
+        CDIS_DT_COMBO_BM_WORDS > 0u ? dt_direct_triple_combo_bm : NULL,
+        CDIS_DT_COMBO_BM_WORDS);
 #endif
 #if DT_HAS_COMPAT_STATUS_OKAY(zmk_chord_input_layout)
     chordis_set_static_layouts(dt_chordis_layouts, ARRAY_SIZE(dt_chordis_layouts));

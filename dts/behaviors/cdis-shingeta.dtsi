@@ -1,0 +1,344 @@
+/*
+ * Copyright (c) 2026 The ZMK Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * zmk-chord-input-system: Shin-Geta (新下駄配列) behavior instances and layout config.
+ *
+ * Reference specification: kouy's original Shin-Geta layout (with the 2015.06
+ * revision mapping [5]+[L] -> ゎ).
+ *
+ * Shift structure (no thumb shift keys):
+ *   All 6 dual-role character shift keys use unordered cross-hand 2-key
+ *   character combos matched strictly on unshifted faces (keys[0]):
+ *     - Middle-finger shifts: D (か, left) / K (い, right) -> cdis_combos_shingeta_middle (29)
+ *     - Ring-finger shifts:   S (と, left) / L (し, right) -> cdis_combos_shingeta_ring   (28)
+ *     - Yōon shifts:          I (こ, right) / O (が, right)-> cdis_combos_shingeta_youon  (24)
+ *     - Top number-row shift: 1..0,- x K/L/I/O/D/S         -> cdis_combos_shingeta_numrow (28)
+ *   Total: 109 2-key combos (81 main 3-row + 28 number-row).
+ *
+ * Key counts per block macro (43 keys total; thumbs are completely free):
+ *   CDIS_SHINGETA_LN (5) + CDIS_SHINGETA_RN (6) = 11 keys (E01-E11: 1..0, -)
+ *   CDIS_SHINGETA_LT (5) + CDIS_SHINGETA_RT (6) = 11 keys (D01-D11, incl. @/[ = げ)
+ *   CDIS_SHINGETA_LM (5) + CDIS_SHINGETA_RM (6) = 11 keys (C01-C11, incl. :/' = [BS])
+ *   CDIS_SHINGETA_LB (5) + CDIS_SHINGETA_RB (5) = 10 keys (B01-B10)
+ *
+ * Usage:
+ *   #include <behaviors/cdis-shingeta.dtsi>
+ *   #define LY_SHINGETA 1
+ *
+ *   &cdis_layout_shingeta {
+ *       layers = <LY_SHINGETA>;
+ *       // Optional: emit 2-key combos immediately on the 2nd press (DvorakJ style)
+ *       // combo-commit-mode = "on-press";
+ *   };
+ *
+ *   shingeta_layer {
+ *       bindings = <
+ *           CDIS_SHINGETA_LN  CDIS_SHINGETA_RN
+ *           CDIS_SHINGETA_LT  CDIS_SHINGETA_RT
+ *           CDIS_SHINGETA_LM  CDIS_SHINGETA_RM
+ *           CDIS_SHINGETA_LB  CDIS_SHINGETA_RB
+ *       >;
+ *   };
+ *
+ * On compact keyboards without a number row, omit CDIS_SHINGETA_LN/RN, drop
+ * &cdis_combos_shingeta_numrow from &cdis_layout_shingeta's combo-sets if
+ * desired, and place &cdis_sg_ge / &cdis_sg_bspc + alternative small-kana
+ * bindings to fit your physical matrix.
+ *
+ * Romaji backend notes:
+ *   - Number-row symbols (7..0,- x D/S) emit US QWERTY ASCII keycodes whose
+ *     final fullwidth glyph depends on the host OS/IME configuration.
+ */
+
+#ifndef CDIS_SHINGETA_DTSI
+#define CDIS_SHINGETA_DTSI
+
+#include <behaviors/cdis-common.dtsi>
+
+/ {
+    /* === Middle-finger shift: K(い) x left hand (15) + D(か) x right hand (14) = 29 === */
+    cdis_combos_shingeta_middle: cdis_combos_shingeta_middle {
+        compatible = "zmk,chord-input-combo-set";
+
+        /* K(い) + left top row (Q W E R T) */
+        cdis_combo_sg_k_q: cdis_combo_sg_k_q { keys = <KANA_I KANA_CHOUON>;   result = <KANA_FA>;  };
+        cdis_combo_sg_k_w: cdis_combo_sg_k_w { keys = <KANA_I KANA_NI>;       result = <KANA_GO>;  };
+        cdis_combo_sg_k_e: cdis_combo_sg_k_e { keys = <KANA_I KANA_HA>;       result = <KANA_HU>;  };
+        cdis_combo_sg_k_r: cdis_combo_sg_k_r { keys = <KANA_I KANA_TOUTEN>;   result = <KANA_FI>;  };
+        cdis_combo_sg_k_t: cdis_combo_sg_k_t { keys = <KANA_I KANA_TI>;       result = <KANA_FE>;  };
+
+        /* K(い) + left home row (A S D F G) */
+        cdis_combo_sg_k_a: cdis_combo_sg_k_a { keys = <KANA_I KANA_NO>;       result = <KANA_HO>;  };
+        cdis_combo_sg_k_s: cdis_combo_sg_k_s { keys = <KANA_I KANA_TO>;       result = <KANA_ZI>;  };
+        cdis_combo_sg_k_d: cdis_combo_sg_k_d { keys = <KANA_I KANA_KA>;       result = <KANA_RE>;  };
+        cdis_combo_sg_k_f: cdis_combo_sg_k_f { keys = <KANA_I KANA_NN>;       result = <KANA_MO>;  };
+        cdis_combo_sg_k_g: cdis_combo_sg_k_g { keys = <KANA_I KANA_SMALL_TU>; result = <KANA_YU>;  };
+
+        /* K(い) + left bottom row (Z X C V B) */
+        cdis_combo_sg_k_z: cdis_combo_sg_k_z { keys = <KANA_I KANA_SU>;       result = <KANA_DU>;  };
+        cdis_combo_sg_k_x: cdis_combo_sg_k_x { keys = <KANA_I KANA_MA>;       result = <KANA_ZO>;  };
+        cdis_combo_sg_k_c: cdis_combo_sg_k_c { keys = <KANA_I KANA_KI>;       result = <KANA_BO>;  };
+        cdis_combo_sg_k_v: cdis_combo_sg_k_v { keys = <KANA_I KANA_RU>;       result = <KANA_MU>;  };
+        cdis_combo_sg_k_b: cdis_combo_sg_k_b { keys = <KANA_I KANA_TU>;       result = <KANA_FO>;  };
+
+        /* D(か) + right top row (Y U I O P @) */
+        cdis_combo_sg_d_y:  cdis_combo_sg_d_y  { keys = <KANA_KA KANA_GU>;    result = <KANA_WI>;  };
+        cdis_combo_sg_d_u:  cdis_combo_sg_d_u  { keys = <KANA_KA KANA_BA>;    result = <KANA_PA>;  };
+        cdis_combo_sg_d_i:  cdis_combo_sg_d_i  { keys = <KANA_KA KANA_KO>;    result = <KANA_YO>;  };
+        cdis_combo_sg_d_o:  cdis_combo_sg_d_o  { keys = <KANA_KA KANA_GA>;    result = <KANA_MI>;  };
+        cdis_combo_sg_d_p:  cdis_combo_sg_d_p  { keys = <KANA_KA KANA_HI>;    result = <KANA_WE>;  };
+        cdis_combo_sg_d_at: cdis_combo_sg_d_at { keys = <KANA_KA KANA_GE>;    result = <KANA_WO2>; };
+
+        /* D(か) + right home row (H J ; — K/L are K+D=れ and L+D=お) */
+        cdis_combo_sg_d_h:    cdis_combo_sg_d_h    { keys = <KANA_KA KANA_KU>; result = <KANA_HE>; };
+        cdis_combo_sg_d_j:    cdis_combo_sg_d_j    { keys = <KANA_KA KANA_U>;  result = <KANA_A>;  };
+        cdis_combo_sg_d_semi: cdis_combo_sg_d_semi { keys = <KANA_KA KANA_NA>; result = <KANA_E>;  };
+
+        /* D(か) + right bottom row (N M , . /) */
+        cdis_combo_sg_d_n:     cdis_combo_sg_d_n     { keys = <KANA_KA KANA_TE>;    result = <KANA_SE>; };
+        cdis_combo_sg_d_m:     cdis_combo_sg_d_m     { keys = <KANA_KA KANA_TA>;    result = <KANA_NE>; };
+        cdis_combo_sg_d_comma: cdis_combo_sg_d_comma { keys = <KANA_KA KANA_DE>;    result = <KANA_BE>; };
+        cdis_combo_sg_d_dot:   cdis_combo_sg_d_dot   { keys = <KANA_KA KANA_KUTEN>; result = <KANA_PU>; };
+        cdis_combo_sg_d_slash: cdis_combo_sg_d_slash { keys = <KANA_KA KANA_BU>;    result = <KANA_VU>; };
+    };
+
+    /* === Ring-finger shift: L(し) x left hand (15) + S(と) x right hand (13) = 28 === */
+    cdis_combos_shingeta_ring: cdis_combos_shingeta_ring {
+        compatible = "zmk,chord-input-combo-set";
+
+        /* L(し) + left top row (Q W E R T) */
+        cdis_combo_sg_l_q: cdis_combo_sg_l_q { keys = <KANA_SI KANA_CHOUON>;   result = <KANA_DI>;  };
+        cdis_combo_sg_l_w: cdis_combo_sg_l_w { keys = <KANA_SI KANA_NI>;       result = <KANA_ME>;  };
+        cdis_combo_sg_l_e: cdis_combo_sg_l_e { keys = <KANA_SI KANA_HA>;       result = <KANA_KE>;  };
+        cdis_combo_sg_l_r: cdis_combo_sg_l_r { keys = <KANA_SI KANA_TOUTEN>;   result = <KANA_TI2>; };
+        cdis_combo_sg_l_t: cdis_combo_sg_l_t { keys = <KANA_SI KANA_TI>;       result = <KANA_DI2>; };
+
+        /* L(し) + left home row (A S D F G) */
+        cdis_combo_sg_l_a: cdis_combo_sg_l_a { keys = <KANA_SI KANA_NO>;       result = <KANA_WO>;  };
+        cdis_combo_sg_l_s: cdis_combo_sg_l_s { keys = <KANA_SI KANA_TO>;       result = <KANA_SA>;  };
+        cdis_combo_sg_l_d: cdis_combo_sg_l_d { keys = <KANA_SI KANA_KA>;       result = <KANA_O>;   };
+        cdis_combo_sg_l_f: cdis_combo_sg_l_f { keys = <KANA_SI KANA_NN>;       result = <KANA_RI>;  };
+        cdis_combo_sg_l_g: cdis_combo_sg_l_g { keys = <KANA_SI KANA_SMALL_TU>; result = <KANA_ZU>;  };
+
+        /* L(し) + left bottom row (Z X C V B) */
+        cdis_combo_sg_l_z: cdis_combo_sg_l_z { keys = <KANA_SI KANA_SU>;       result = <KANA_ZE>;  };
+        cdis_combo_sg_l_x: cdis_combo_sg_l_x { keys = <KANA_SI KANA_MA>;       result = <KANA_ZA>;  };
+        cdis_combo_sg_l_c: cdis_combo_sg_l_c { keys = <KANA_SI KANA_KI>;       result = <KANA_GI>;  };
+        cdis_combo_sg_l_v: cdis_combo_sg_l_v { keys = <KANA_SI KANA_RU>;       result = <KANA_RO>;  };
+        cdis_combo_sg_l_b: cdis_combo_sg_l_b { keys = <KANA_SI KANA_TU>;       result = <KANA_NU>;  };
+
+        /* S(と) + right top row (Y U I O P — @ is unassigned) */
+        cdis_combo_sg_s_y: cdis_combo_sg_s_y { keys = <KANA_TO KANA_GU>; result = <KANA_SYE>; };
+        cdis_combo_sg_s_u: cdis_combo_sg_s_u { keys = <KANA_TO KANA_BA>; result = <KANA_PE>;  };
+        cdis_combo_sg_s_i: cdis_combo_sg_s_i { keys = <KANA_TO KANA_KO>; result = <KANA_DO>;  };
+        cdis_combo_sg_s_o: cdis_combo_sg_s_o { keys = <KANA_TO KANA_GA>; result = <KANA_YA>;  };
+        cdis_combo_sg_s_p: cdis_combo_sg_s_p { keys = <KANA_TO KANA_HI>; result = <KANA_ZYE>; };
+
+        /* S(と) + right home row (H J ; — K/L are K+S=じ and L+S=さ) */
+        cdis_combo_sg_s_h:    cdis_combo_sg_s_h    { keys = <KANA_TO KANA_KU>; result = <KANA_BI>; };
+        cdis_combo_sg_s_j:    cdis_combo_sg_s_j    { keys = <KANA_TO KANA_U>;  result = <KANA_RA>; };
+        cdis_combo_sg_s_semi: cdis_combo_sg_s_semi { keys = <KANA_TO KANA_NA>; result = <KANA_SO>; };
+
+        /* S(と) + right bottom row (N M , . /) */
+        cdis_combo_sg_s_n:     cdis_combo_sg_s_n     { keys = <KANA_TO KANA_TE>;    result = <KANA_WA>;  };
+        cdis_combo_sg_s_m:     cdis_combo_sg_s_m     { keys = <KANA_TO KANA_TA>;    result = <KANA_DA>;  };
+        cdis_combo_sg_s_comma: cdis_combo_sg_s_comma { keys = <KANA_TO KANA_DE>;    result = <KANA_PI>;  };
+        cdis_combo_sg_s_dot:   cdis_combo_sg_s_dot   { keys = <KANA_TO KANA_KUTEN>; result = <KANA_PO>;  };
+        cdis_combo_sg_s_slash: cdis_combo_sg_s_slash { keys = <KANA_TO KANA_BU>;    result = <KANA_TYE>; };
+    };
+
+    /* === Yōon shift: I(こ) x left hand (12) + O(が) x left hand (12) = 24 === */
+    cdis_combos_shingeta_youon: cdis_combos_shingeta_youon {
+        compatible = "zmk,chord-input-combo-set";
+
+        /* I(こ) + left top row (Q W E R T) */
+        cdis_combo_sg_i_q: cdis_combo_sg_i_q { keys = <KANA_KO KANA_CHOUON>;   result = <KANA_HYU>; };
+        cdis_combo_sg_i_w: cdis_combo_sg_i_w { keys = <KANA_KO KANA_NI>;       result = <KANA_SYU>; };
+        cdis_combo_sg_i_e: cdis_combo_sg_i_e { keys = <KANA_KO KANA_HA>;       result = <KANA_SYO>; };
+        cdis_combo_sg_i_r: cdis_combo_sg_i_r { keys = <KANA_KO KANA_TOUTEN>;   result = <KANA_KYU>; };
+        cdis_combo_sg_i_t: cdis_combo_sg_i_t { keys = <KANA_KO KANA_TI>;       result = <KANA_TYU>; };
+
+        /* I(こ) + left home row (A F G — S/D are S+I=ど and D+I=よ) */
+        cdis_combo_sg_i_a: cdis_combo_sg_i_a { keys = <KANA_KO KANA_NO>;       result = <KANA_HYO>; };
+        cdis_combo_sg_i_f: cdis_combo_sg_i_f { keys = <KANA_KO KANA_NN>;       result = <KANA_KYO>; };
+        cdis_combo_sg_i_g: cdis_combo_sg_i_g { keys = <KANA_KO KANA_SMALL_TU>; result = <KANA_TYO>; };
+
+        /* I(こ) + left bottom row (Z C V B — X is unassigned) */
+        cdis_combo_sg_i_z: cdis_combo_sg_i_z { keys = <KANA_KO KANA_SU>;       result = <KANA_HYA>; };
+        cdis_combo_sg_i_c: cdis_combo_sg_i_c { keys = <KANA_KO KANA_KI>;       result = <KANA_SYA>; };
+        cdis_combo_sg_i_v: cdis_combo_sg_i_v { keys = <KANA_KO KANA_RU>;       result = <KANA_KYA>; };
+        cdis_combo_sg_i_b: cdis_combo_sg_i_b { keys = <KANA_KO KANA_TU>;       result = <KANA_TYA>; };
+
+        /* O(が) + left top row (Q W E R T) */
+        cdis_combo_sg_o_q: cdis_combo_sg_o_q { keys = <KANA_GA KANA_CHOUON>;   result = <KANA_RYU>; };
+        cdis_combo_sg_o_w: cdis_combo_sg_o_w { keys = <KANA_GA KANA_NI>;       result = <KANA_ZYU>; };
+        cdis_combo_sg_o_e: cdis_combo_sg_o_e { keys = <KANA_GA KANA_HA>;       result = <KANA_ZYO>; };
+        cdis_combo_sg_o_r: cdis_combo_sg_o_r { keys = <KANA_GA KANA_TOUTEN>;   result = <KANA_GYU>; };
+        cdis_combo_sg_o_t: cdis_combo_sg_o_t { keys = <KANA_GA KANA_TI>;       result = <KANA_NYU>; };
+
+        /* O(が) + left home row (A F G — S/D are S+O=や and D+O=み) */
+        cdis_combo_sg_o_a: cdis_combo_sg_o_a { keys = <KANA_GA KANA_NO>;       result = <KANA_RYO>; };
+        cdis_combo_sg_o_f: cdis_combo_sg_o_f { keys = <KANA_GA KANA_NN>;       result = <KANA_GYO>; };
+        cdis_combo_sg_o_g: cdis_combo_sg_o_g { keys = <KANA_GA KANA_SMALL_TU>; result = <KANA_NYO>; };
+
+        /* O(が) + left bottom row (Z C V B — X is unassigned) */
+        cdis_combo_sg_o_z: cdis_combo_sg_o_z { keys = <KANA_GA KANA_SU>;       result = <KANA_RYA>; };
+        cdis_combo_sg_o_c: cdis_combo_sg_o_c { keys = <KANA_GA KANA_KI>;       result = <KANA_ZYA>; };
+        cdis_combo_sg_o_v: cdis_combo_sg_o_v { keys = <KANA_GA KANA_RU>;       result = <KANA_GYA>; };
+        cdis_combo_sg_o_b: cdis_combo_sg_o_b { keys = <KANA_GA KANA_TU>;       result = <KANA_NYA>; };
+    };
+
+    /* === Top number-row shift: small kana, mya/bya/pya, and symbols = 28 === */
+    cdis_combos_shingeta_numrow: cdis_combos_shingeta_numrow {
+        compatible = "zmk,chord-input-combo-set";
+
+        /* K(い) + 1..5 -> ぁ ぃ ぅ ぇ ぉ */
+        cdis_combo_sg_k_1: cdis_combo_sg_k_1 { keys = <KANA_I KEY_1>; result = <KANA_SMALL_A>; };
+        cdis_combo_sg_k_2: cdis_combo_sg_k_2 { keys = <KANA_I KEY_2>; result = <KANA_SMALL_I>; };
+        cdis_combo_sg_k_3: cdis_combo_sg_k_3 { keys = <KANA_I KEY_3>; result = <KANA_SMALL_U>; };
+        cdis_combo_sg_k_4: cdis_combo_sg_k_4 { keys = <KANA_I KEY_4>; result = <KANA_SMALL_E>; };
+        cdis_combo_sg_k_5: cdis_combo_sg_k_5 { keys = <KANA_I KEY_5>; result = <KANA_SMALL_O>; };
+
+        /* L(し) + 1..5 -> ゃ みゃ みゅ みょ ゎ (2015.06 revision) */
+        cdis_combo_sg_l_1: cdis_combo_sg_l_1 { keys = <KANA_SI KEY_1>; result = <KANA_SMALL_YA>; };
+        cdis_combo_sg_l_2: cdis_combo_sg_l_2 { keys = <KANA_SI KEY_2>; result = <KANA_MYA>;      };
+        cdis_combo_sg_l_3: cdis_combo_sg_l_3 { keys = <KANA_SI KEY_3>; result = <KANA_MYU>;      };
+        cdis_combo_sg_l_4: cdis_combo_sg_l_4 { keys = <KANA_SI KEY_4>; result = <KANA_MYO>;      };
+        cdis_combo_sg_l_5: cdis_combo_sg_l_5 { keys = <KANA_SI KEY_5>; result = <KANA_SMALL_WA>; };
+
+        /* I(こ) + 1..4 -> ゅ びゃ びゅ びょ */
+        cdis_combo_sg_i_1: cdis_combo_sg_i_1 { keys = <KANA_KO KEY_1>; result = <KANA_SMALL_YU>; };
+        cdis_combo_sg_i_2: cdis_combo_sg_i_2 { keys = <KANA_KO KEY_2>; result = <KANA_BYA>;      };
+        cdis_combo_sg_i_3: cdis_combo_sg_i_3 { keys = <KANA_KO KEY_3>; result = <KANA_BYU>;      };
+        cdis_combo_sg_i_4: cdis_combo_sg_i_4 { keys = <KANA_KO KEY_4>; result = <KANA_BYO>;      };
+
+        /* O(が) + 1..4 -> ょ ぴゃ ぴゅ ぴょ */
+        cdis_combo_sg_o_1: cdis_combo_sg_o_1 { keys = <KANA_GA KEY_1>; result = <KANA_SMALL_YO>; };
+        cdis_combo_sg_o_2: cdis_combo_sg_o_2 { keys = <KANA_GA KEY_2>; result = <KANA_PYA>;      };
+        cdis_combo_sg_o_3: cdis_combo_sg_o_3 { keys = <KANA_GA KEY_3>; result = <KANA_PYU>;      };
+        cdis_combo_sg_o_4: cdis_combo_sg_o_4 { keys = <KANA_GA KEY_4>; result = <KANA_PYO>;      };
+
+        /* D(か) + 7 8 9 0 - -> ， 「 」 ； ＠ */
+        cdis_combo_sg_d_7:     cdis_combo_sg_d_7     { keys = <KANA_KA KEY_7>;     result = <KANA_COMMA>; };
+        cdis_combo_sg_d_8:     cdis_combo_sg_d_8     { keys = <KANA_KA KEY_8>;     result = <KEY_LBKT>;   };
+        cdis_combo_sg_d_9:     cdis_combo_sg_d_9     { keys = <KANA_KA KEY_9>;     result = <KEY_RBKT>;   };
+        cdis_combo_sg_d_0:     cdis_combo_sg_d_0     { keys = <KANA_KA KEY_0>;     result = <KEY_SEMI>;   };
+        cdis_combo_sg_d_minus: cdis_combo_sg_d_minus { keys = <KANA_KA KEY_MINUS>; result = <KEY_AT>;     };
+
+        /* S(と) + 7 8 9 0 - -> ． （ ） ： ＊ */
+        cdis_combo_sg_s_7:     cdis_combo_sg_s_7     { keys = <KANA_TO KEY_7>;     result = <KANA_PERIOD>; };
+        cdis_combo_sg_s_8:     cdis_combo_sg_s_8     { keys = <KANA_TO KEY_8>;     result = <KEY_LPAREN>;  };
+        cdis_combo_sg_s_9:     cdis_combo_sg_s_9     { keys = <KANA_TO KEY_9>;     result = <KEY_RPAREN>;  };
+        cdis_combo_sg_s_0:     cdis_combo_sg_s_0     { keys = <KANA_TO KEY_0>;     result = <KEY_COLON>;   };
+        cdis_combo_sg_s_minus: cdis_combo_sg_s_minus { keys = <KANA_TO KEY_MINUS>; result = <KEY_ASTER>;   };
+    };
+
+    cdis_layout_shingeta: cdis_layout_shingeta {
+        compatible = "zmk,chord-input-layout";
+        default-combo-match-mode = "unshifted-only";
+        timeout-ms = <1>;
+        combo-max-gap-ms = <80>;
+        /*
+         * Default combo-commit-mode is "on-release" (rollover-safe).
+         * Override in your keymap for immediate output on the 2nd key press:
+         *   &cdis_layout_shingeta { combo-commit-mode = "on-press"; };
+         */
+        combo-sets = <
+            &cdis_combos_shingeta_middle
+            &cdis_combos_shingeta_ring
+            &cdis_combos_shingeta_youon
+            &cdis_combos_shingeta_numrow
+        >;
+        /*
+         * Assign the ZMK layer index(es) in your keymap:
+         *   &cdis_layout_shingeta { layers = <LY_SHINGETA>; };
+         */
+    };
+
+    behaviors {
+        /* === E段 (number row: 11 keys) === */
+        /* 1 */ CHORD_INPUT_BEHAVIOR(sg_1,     KEY_1,     KANA_NONE, KANA_NONE)
+        /* 2 */ CHORD_INPUT_BEHAVIOR(sg_2,     KEY_2,     KANA_NONE, KANA_NONE)
+        /* 3 */ CHORD_INPUT_BEHAVIOR(sg_3,     KEY_3,     KANA_NONE, KANA_NONE)
+        /* 4 */ CHORD_INPUT_BEHAVIOR(sg_4,     KEY_4,     KANA_NONE, KANA_NONE)
+        /* 5 */ CHORD_INPUT_BEHAVIOR(sg_5,     KEY_5,     KANA_NONE, KANA_NONE)
+        /* 6 */ CHORD_INPUT_BEHAVIOR(sg_6,     KEY_6,     KANA_NONE, KANA_NONE)
+        /* 7 */ CHORD_INPUT_BEHAVIOR(sg_7,     KEY_7,     KANA_NONE, KANA_NONE)
+        /* 8 */ CHORD_INPUT_BEHAVIOR(sg_8,     KEY_8,     KANA_NONE, KANA_NONE)
+        /* 9 */ CHORD_INPUT_BEHAVIOR(sg_9,     KEY_9,     KANA_NONE, KANA_NONE)
+        /* 0 */ CHORD_INPUT_BEHAVIOR(sg_0,     KEY_0,     KANA_NONE, KANA_NONE)
+        /* - */ CHORD_INPUT_BEHAVIOR(sg_minus, KEY_MINUS, KANA_NONE, KANA_NONE)
+
+        /* === D段 (top row: 11 keys) === */
+        /* Q */ CHORD_INPUT_BEHAVIOR(sg_chou,   KANA_CHOUON, KANA_NONE, KANA_NONE)
+        /* W */ CHORD_INPUT_BEHAVIOR(sg_ni,     KANA_NI,     KANA_NONE, KANA_NONE)
+        /* E */ CHORD_INPUT_BEHAVIOR(sg_ha,     KANA_HA,     KANA_NONE, KANA_NONE)
+        /* R */ CHORD_INPUT_BEHAVIOR(sg_touten, KANA_TOUTEN, KANA_NONE, KANA_NONE)
+        /* T */ CHORD_INPUT_BEHAVIOR(sg_ti,     KANA_TI,     KANA_NONE, KANA_NONE)
+        /* Y */ CHORD_INPUT_BEHAVIOR(sg_gu,     KANA_GU,     KANA_NONE, KANA_NONE)
+        /* U */ CHORD_INPUT_BEHAVIOR(sg_ba,     KANA_BA,     KANA_NONE, KANA_NONE)
+        /* I */ CHORD_INPUT_BEHAVIOR(sg_ko,     KANA_KO,     KANA_NONE, KANA_NONE)
+        /* O */ CHORD_INPUT_BEHAVIOR(sg_ga,     KANA_GA,     KANA_NONE, KANA_NONE)
+        /* P */ CHORD_INPUT_BEHAVIOR(sg_hi,     KANA_HI,     KANA_NONE, KANA_NONE)
+        /* @ */ CHORD_INPUT_BEHAVIOR(sg_ge,     KANA_GE,     KANA_NONE, KANA_NONE)
+
+        /* === C段 (home row: 11 keys) === */
+        /* A */ CHORD_INPUT_BEHAVIOR(sg_no,  KANA_NO,       KANA_NONE, KANA_NONE)
+        /* S */ CHORD_INPUT_BEHAVIOR(sg_to,  KANA_TO,       KANA_NONE, KANA_NONE)
+        /* D */ CHORD_INPUT_BEHAVIOR(sg_ka,  KANA_KA,       KANA_NONE, KANA_NONE)
+        /* F */ CHORD_INPUT_BEHAVIOR(sg_nn,  KANA_NN,       KANA_NONE, KANA_NONE)
+        /* G */ CHORD_INPUT_BEHAVIOR(sg_xtu, KANA_SMALL_TU, KANA_NONE, KANA_NONE)
+        /* H */ CHORD_INPUT_BEHAVIOR(sg_ku,  KANA_KU,       KANA_NONE, KANA_NONE)
+        /* J */ CHORD_INPUT_BEHAVIOR(sg_u,   KANA_U,        KANA_NONE, KANA_NONE)
+        /* K */ CHORD_INPUT_BEHAVIOR(sg_i,   KANA_I,        KANA_NONE, KANA_NONE)
+        /* L */ CHORD_INPUT_BEHAVIOR(sg_si,  KANA_SI,       KANA_NONE, KANA_NONE)
+        /* ; */ CHORD_INPUT_BEHAVIOR(sg_na,  KANA_NA,       KANA_NONE, KANA_NONE)
+        /* : (JIS) / ' (US) = [BS] via passthrough wrapper (immediate + key-repeat + mod-passthrough) */
+        cdis_sg_bspc: cdis_sg_bspc {
+            ZMK_BEHAVIOR_CORE_cdis_passthrough;
+            bindings = <&kp BSPC>;
+        };
+
+        /* === B段 (bottom row: 10 keys) === */
+        /* Z */ CHORD_INPUT_BEHAVIOR(sg_su,    KANA_SU,    KANA_NONE, KANA_NONE)
+        /* X */ CHORD_INPUT_BEHAVIOR(sg_ma,    KANA_MA,    KANA_NONE, KANA_NONE)
+        /* C */ CHORD_INPUT_BEHAVIOR(sg_ki,    KANA_KI,    KANA_NONE, KANA_NONE)
+        /* V */ CHORD_INPUT_BEHAVIOR(sg_ru,    KANA_RU,    KANA_NONE, KANA_NONE)
+        /* B */ CHORD_INPUT_BEHAVIOR(sg_tu,    KANA_TU,    KANA_NONE, KANA_NONE)
+        /* N */ CHORD_INPUT_BEHAVIOR(sg_te,    KANA_TE,    KANA_NONE, KANA_NONE)
+        /* M */ CHORD_INPUT_BEHAVIOR(sg_ta,    KANA_TA,    KANA_NONE, KANA_NONE)
+        /* , */ CHORD_INPUT_BEHAVIOR(sg_de,    KANA_DE,    KANA_NONE, KANA_NONE)
+        /* . */ CHORD_INPUT_BEHAVIOR(sg_kuten, KANA_KUTEN, KANA_NONE, KANA_NONE)
+        /* / */ CHORD_INPUT_BEHAVIOR(sg_bu,    KANA_BU,    KANA_NONE, KANA_NONE)
+    };
+};
+
+/* === Shin-Geta keymap layout macros === */
+
+/* Number row (E段: 5 + 6 = 11 keys) */
+#define CDIS_SHINGETA_LN \
+    &cdis_sg_1 &cdis_sg_2 &cdis_sg_3 &cdis_sg_4 &cdis_sg_5
+#define CDIS_SHINGETA_RN \
+    &cdis_sg_6 &cdis_sg_7 &cdis_sg_8 &cdis_sg_9 &cdis_sg_0 &cdis_sg_minus
+
+/* Top row (D段: 5 + 6 = 11 keys) */
+#define CDIS_SHINGETA_LT \
+    &cdis_sg_chou &cdis_sg_ni &cdis_sg_ha &cdis_sg_touten &cdis_sg_ti
+#define CDIS_SHINGETA_RT \
+    &cdis_sg_gu &cdis_sg_ba &cdis_sg_ko &cdis_sg_ga &cdis_sg_hi &cdis_sg_ge
+
+/* Home row (C段: 5 + 6 = 11 keys) */
+#define CDIS_SHINGETA_LM \
+    &cdis_sg_no &cdis_sg_to &cdis_sg_ka &cdis_sg_nn &cdis_sg_xtu
+#define CDIS_SHINGETA_RM \
+    &cdis_sg_ku &cdis_sg_u &cdis_sg_i &cdis_sg_si &cdis_sg_na &cdis_sg_bspc
+
+/* Bottom row (B段: 5 + 5 = 10 keys) */
+#define CDIS_SHINGETA_LB \
+    &cdis_sg_su &cdis_sg_ma &cdis_sg_ki &cdis_sg_ru &cdis_sg_tu
+#define CDIS_SHINGETA_RB \
+    &cdis_sg_te &cdis_sg_ta &cdis_sg_de &cdis_sg_kuten &cdis_sg_bu
+
+#endif /* CDIS_SHINGETA_DTSI */

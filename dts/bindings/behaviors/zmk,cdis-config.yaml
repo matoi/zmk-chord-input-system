@@ -51,6 +51,22 @@ properties:
       (key1 ON -> key2 ON -> key1 OFF) for a character combo to fire. If
       t2 < this value, key1 is committed standalone as sequential rollover and
       key2 stays in CHAR_WAIT. Set to 0 to disable. Valid range: 0-500.
+  combo-commit-mode:
+    type: string
+    default: "on-release"
+    enum:
+      - "on-release"
+      - "on-press"
+    description: |
+      When to commit a matched 2-key character combo in unshifted CHAR_WAIT.
+      - "on-release" (default): buffer the pair in combo_pending until release,
+        a 3rd key, a thumb key, or timeout. Enables crossing-rollover checks
+        (combo-sequential-*) and 3rd-key d1/d2 partitioning.
+      - "on-press": emit the 2-key combo immediately on the 2nd key's press and
+        free both trackers whenever neither key is an undecided hold-tap and the
+        pair cannot extend to a 3-key chain or direct 3-key combo. Crossing
+        rollover and 3rd-key partitioning do not apply to eagerly committed pairs;
+        use combo-max-gap-ms to guard against rollover misfires.
   default-combo-match-mode:
     type: string
     default: "any-face"

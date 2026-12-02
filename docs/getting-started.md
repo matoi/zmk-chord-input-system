@@ -145,6 +145,66 @@ NICOLA-J／F 型 E 段 11 キー、計 43 文字キー＋左右親指）のブ�
 [NICOLA プリセット チートシート](nicola-cheatsheet.md)、プリセットの判定規則が
 NICOLA 原規格と異なる箇所は [Chordis 入力仕様](chordis-spec.md) を参照すること。
 
+## 新下駄配列プリセット
+
+```dts
+#include <behaviors/cdis-shingeta.dtsi>
+
+#define LAYER_BASE 0
+#define LAYER_SHINGETA 1
+
+&cdis_layout_shingeta {
+    layers = <LAYER_SHINGETA>;
+    /* 2 キー目押下時に即出力したい場合は有効化 */
+    /* combo-commit-mode = "on-press"; */
+};
+
+/ {
+    cdis_src_abc: cdis_src_abc {
+        compatible = "zmk,chord-input-source";
+        source-id = <0>;
+        layer = <LAYER_BASE>;
+        keycode = <LANG2>;
+    };
+
+    cdis_src_ja: cdis_src_ja {
+        compatible = "zmk,chord-input-source";
+        source-id = <1>;
+        layer = <LAYER_SHINGETA>;
+        keycode = <LANG1>;
+    };
+
+    keymap {
+        compatible = "zmk,keymap";
+
+        base_layer {
+            bindings = <
+                /* 実機の通常 bindings */
+                &cdis_src 1
+            >;
+        };
+
+        shingeta_layer {
+            bindings = <
+                /* 11 列＋数字段付きキーボードでの配置例（親指キーは自由に配置可能） */
+                CDIS_SHINGETA_LN  CDIS_SHINGETA_RN
+                CDIS_SHINGETA_LT  CDIS_SHINGETA_RT
+                CDIS_SHINGETA_LM  CDIS_SHINGETA_RM
+                CDIS_SHINGETA_LB  CDIS_SHINGETA_RB  &trans
+                &cdis_src 1       &trans            &cdis_src 0
+            >;
+        };
+    };
+};
+```
+
+`CDIS_SHINGETA_*` は新下駄配列（主要 3 段 32 キー＋最上段 11 キー、計 43 キー）を展開する。
+各マクロの展開キー数は `LN`/`RN`・`LT`/`RT`・`LM`/`RM` が各 **5 + 6**、`LB`/`RB` が **5 + 5** であり、
+親指シフトキーは使用しない。数字段を持たないキーボードでは `LN`/`RN` を省略し、
+必要に応じて `&cdis_combos_shingeta_numrow` を `combo-sets` から外して代替の小書きコンボ等を
+追加できる。全キーの配列図と 109 コンボの一覧は
+[新下駄配列プリセット チートシート](shingeta-cheatsheet.md) を参照すること。
+
 ## よく使う追加設定
 
 ### 文字キーへ hold を追加
