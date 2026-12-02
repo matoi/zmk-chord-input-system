@@ -32,6 +32,7 @@ ADAPTER_SRCS := \
   $(ROOT)/behaviors/behavior_cdis_thumb.c \
   $(ROOT)/behaviors/behavior_cdis_source.c \
   $(ROOT)/behaviors/behavior_cdis_layer.c \
+  $(ROOT)/behaviors/behavior_cdis_profile.c \
   $(ROOT)/behaviors/behavior_cdis_passthrough.c \
   $(ROOT)/behaviors/behavior_cdis_passthrough_hold.c \
   $(ROOT)/behaviors/behavior_cdis_passthrough_word.c \

@@ -455,21 +455,25 @@ tracker 上限は論理文字、物理文字、物理親指の各 table に独�
 分けたい場合は、`zmk,chord-input-profile` ノード（最大 8 件）の子ノードとして配置する。
 
 ```dts
-#include <zmk-chordis/keys.h> /* CDIS_EP_USB / CDIS_EP_BLE(n) / CDIS_LAYER_* */
+#include <zmk-chordis/keys.h> /* CDIS_EP_USB / CDIS_EP_BLE(n) / CDIS_LAYER_* / CDIS_PROF_* */
 
 / {
-    /* USB と BLE#0 は macOS 用プロファイル */
+    /* USB と BLE#0 は既定で macOS 用プロファイル */
     cdis_profile_mac: cdis_profile_mac {
         compatible = "zmk,chord-input-profile";
+        profile-id = <0>;
+        label = "Mac Naginata";
         endpoints = <CDIS_EP_USB CDIS_EP_BLE(0)>;
 
         en { compatible = "zmk,chord-input-source"; source-id = <0>; layer = <0>; keycode = <LANG2>; };
         ja { compatible = "zmk,chord-input-source"; source-id = <1>; layer = <LAYER_NAGINATA>; keycode = <LANG1>; };
     };
 
-    /* BLE#1 は Windows 用プロファイル */
+    /* BLE#1 は既定で Windows 用プロファイル（USB からも &cdis_prof 1 や bridge で切替可能） */
     cdis_profile_win: cdis_profile_win {
         compatible = "zmk,chord-input-profile";
+        profile-id = <1>;
+        label = "Win Naginata";
         endpoints = <CDIS_EP_BLE(1)>;
 
         en { compatible = "zmk,chord-input-source"; source-id = <0>; layer = <0>; keycode = <INT5>; };
@@ -479,6 +483,8 @@ tracker 上限は論理文字、物理文字、物理親指の各 table に独�
     /* endpoints 省略は既定（フォールバック）プロファイル */
     cdis_profile_default: cdis_profile_default {
         compatible = "zmk,chord-input-profile";
+        profile-id = <2>;
+        label = "Default";
         suppress-layer-default; /* 起動時デフォルト通常配列 */
 
         en { compatible = "zmk,chord-input-source"; source-id = <0>; layer = <0>; keycode = <LANG2>; };
@@ -489,37 +495,40 @@ tracker 上限は論理文字、物理文字、物理親指の各 table に独�
 
 | property | 必須 / 既定 | 用途 |
 | --- | --- | --- |
-| `endpoints`（profile） | 任意（省略時は既定プロファイル） | 適用する接続先 ID 配列（`CDIS_EP_USB`, `CDIS_EP_BLE(0..15)`） |
-| `suppress-layer-default`（profile） | 任意（boolean、既定 `false`） | 起動時およびリセット時のレイヤー抑止初期値 |
+| `profile-id`（profile） | 任意（`0..=254`、省略時は連番） | プロファイル識別 ID（`&cdis_prof <id>` や `chordis-bridge` の切替対象。重複・`255` はビルドエラー） |
+| `label`（profile） | 任意（UTF-8 最大 24 byte） | プロファイル表示名（`chordis-bridge` メニュー表示・名前指定に使用） |
+| `endpoints`（profile） | 任意（省略時は既定プロファイル） | 既定適用する接続先 ID 配列（`CDIS_EP_USB`, `CDIS_EP_BLE(0..15)`） |
+| `suppress-layer-default`（profile） | 任意（boolean、既定 `false`） | 起動時および切断リセット時のレイヤー抑止初期値 |
 | `source-id`（source） | 必須（`0..=254`） | 入力ソース ID（同一プロファイル内の重複・`255` はビルドエラー）。`0` が基準の英数ソース、`1..=254` は対等 |
 | `layer`（source） | 任意（既定 `0`） | 対応するキーボードレイヤー（`0` は default layer） |
 | `keycode`（source） | 必須 | `&cdis_src` 押下時に OS へ送る単一 ZMK encoded keycode（無送信なら明示的に `0` または `NONE`） |
 
 keymap には `&cdis_src 0`（英数）、`&cdis_src 1`（日本語）、および必要に応じて
-`&cdis_layer CDIS_LAYER_TOGGLE` / `CDIS_LAYER_ENABLE` / `CDIS_LAYER_DISABLE` を配置する。
-プロファイル定義と `&cdis_layer` は `CONFIG_ZMK_CHORDIS_HOST_SYNC=n` でも動作する。
+`&cdis_layer CDIS_LAYER_TOGGLE` / `CDIS_LAYER_ENABLE` / `CDIS_LAYER_DISABLE`、
+`&cdis_prof <profile-id>` / `CDIS_PROF_NEXT` / `CDIS_PROF_PREV` / `CDIS_PROF_RESET` を配置する。
+プロファイル定義と `&cdis_layer` / `&cdis_prof` は USB・BLE の両方で動作し、`CONFIG_ZMK_CHORDIS_HOST_SYNC=n` でも利用可能である。
 
-## ホスト入力ソース同期（オプトイン・プロトコル v3）
+## ホスト入力ソース同期（オプトイン・プロトコル v4）
 
 `build.yaml` の central ターゲットに `snippet: chordis-host-sync-hid` を追加し、
 上記の `zmk,chord-input-source` / `zmk,chord-input-profile` ノードで各入力ソース ID と
 レイヤーの対応を定義する。アクティブプロファイルに `layer > 0` のソースが 0 件の場合は
 ビルドエラーにはならず、レイヤー自動連動が自動で無効（`source_id` 同期のみ）になる。
 ホスト OS に `chordis-bridge` を入れていない端末でも、同じプロファイル定義を使って手動の
-`&cdis_src <id>` / `&cdis_layer <mode>` でそのまま動作する。
+`&cdis_src <id>` / `&cdis_layer <mode>` / `&cdis_prof <arg>` でそのまま動作する。
 
-- **多言語・複数入力ソースマッピング＋双方向同期**:
-  プロトコル v3 ではホストから数値入力ソース ID（`0..=254`、`0xFF` = 未マップ）と
-  `SUPPRESS_LAYER` を受信して自動同期するとともに、キーボード側の `&cdis_layer` 切替を
-  `EVT` でホスト UI へ即時反映し、`&cdis_src`・`&cdis_layer`・エンドポイント切替時の
-  オンデマンド生存確認（既定 500 ms）により bridge 異常終了時も自動で通常動作へ復帰する。
+- **多言語・複数入力ソースマッピング＋動的プロファイル双方向同期**:
+  プロトコル v4（20 byte 固定バイナリ）ではホストから数値入力ソース ID（`0..=254`、`0xFF` = 未マップ）・
+  `SUPPRESS_LAYER`・`SET_PROFILE`・`GET_PROFILE`（UTF-8 ラベル取得）を受け入れるとともに、キーボード側の
+  `&cdis_layer` / `&cdis_prof` 切替を `EVT` でホスト UI へ即時反映し、`&cdis_src`・`&cdis_layer`・`&cdis_prof`・
+  エンドポイント切替時のオンデマンド生存確認（既定 500 ms）により bridge 異常終了時も自動で通常動作へ復帰する。
 - **通常配列（Chordis 未使用）での単体利用**: `CONFIG_ZMK_BEHAVIOR_CHORDIS=n` の
   キーボードでも `CONFIG_ZMK_CHORDIS_HOST_SYNC=y`（または snippet）を有効化できる。
   この場合 `zmk,chord-input-source` を定義しなくてもビルドでき、数値 `source_id` /
   `ime_on` 同期・default layer 上での `auto-off-keys`・ZMK イベント通知（および任意で
   定義した `zmk,chord-input-source` によるレイヤー連動）が動作する。
 - **公開 C API / ZMK イベント**（`CONFIG_ZMK_CHORDIS_HOST_SYNC` の有無にかかわらずコア側で利用可能）:
-  - `chordis_get_state(struct chordis_state *out)` / `chordis_state_pack_flags()`（`<zmk-chordis/state.h>`）：アクティブエンドポイントの統一状態スナップショット（`source_id`, `active_layer`, `endpoint`, `ime_on`, `layer_suppressed`, `helper_known`, `pt_word`, `pending_off`, `source_registered`, `no_source_layers`）を取得
+  - `chordis_get_state(struct chordis_state *out)` / `chordis_state_pack_flags()`（`<zmk-chordis/state.h>`）：アクティブエンドポイントの統一状態スナップショット（`source_id`, `active_layer`, `endpoint`, `profile_id`, `ime_on`, `layer_suppressed`, `helper_known`, `pt_word`, `pending_off`, `source_registered`, `no_source_layers`）を取得
   - `zmk_chordis_state_changed` イベント（`<zmk-chordis/events/state_changed.h>`、`struct chordis_state state` と変化項目ビットマスク `uint16_t changed`）
   - Host Sync 個別ヘルパー：`chordis_host_sync_is_helper_known(ep)` / `chordis_host_sync_get_source_id()` / `chordis_host_sync_is_ime_on()` / `chordis_host_sync_is_layer_suppressed()`（`<zmk-chordis/host_sync.h>`）
 - BLE 専用ボード（`CONFIG_ZMK_USB=n`）では、snippet を使わず `.conf` に

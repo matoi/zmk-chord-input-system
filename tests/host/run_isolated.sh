@@ -50,6 +50,7 @@ compile_runner "$test_tmp/test_tracker_overflow" \
     "$repo_root/behaviors/behavior_cdis_thumb.c" \
     "$repo_root/behaviors/behavior_cdis_source.c" \
     "$repo_root/behaviors/behavior_cdis_layer.c" \
+    "$repo_root/behaviors/behavior_cdis_profile.c" \
     "$repo_root/behaviors/behavior_cdis_passthrough.c" \
     "$repo_root/behaviors/behavior_cdis_passthrough_hold.c" \
     "$repo_root/behaviors/behavior_cdis_passthrough_word.c" \
@@ -73,6 +74,7 @@ for src in \
     "$repo_root/behaviors/behavior_cdis_thumb.c" \
     "$repo_root/behaviors/behavior_cdis_source.c" \
     "$repo_root/behaviors/behavior_cdis_layer.c" \
+    "$repo_root/behaviors/behavior_cdis_profile.c" \
     "$repo_root/behaviors/behavior_cdis_passthrough.c" \
     "$repo_root/behaviors/behavior_cdis_passthrough_hold.c" \
     "$repo_root/behaviors/behavior_cdis_passthrough_word.c" \

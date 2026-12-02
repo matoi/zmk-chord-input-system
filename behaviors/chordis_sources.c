@@ -43,6 +43,7 @@ static const struct chordis_input_profile_view *active_profile_table;
 static size_t active_profile_count;
 static int active_endpoint_slot = CDIS_EP_SLOT_USB;
 static bool slot_suppress_layer[CDIS_EP_SLOT_COUNT];
+static int8_t slot_profile_override[CDIS_EP_SLOT_COUNT];
 static atomic_t current_source_id;
 
 int chordis_endpoint_id_to_slot(uint8_t ep_id) {
@@ -67,6 +68,7 @@ uint8_t chordis_endpoint_slot_to_id(int slot_idx) {
 
 static void init_all_slot_defaults(void) {
     for (int i = 0; i < CDIS_EP_SLOT_COUNT; i++) {
+        slot_profile_override[i] = -1;
         slot_suppress_layer[i] = chordis_profile_suppress_layer_default_for_slot(i);
     }
 }
@@ -113,7 +115,9 @@ void chordis_sources_set(const struct chordis_input_source *entries, size_t coun
         size_t n = sanitize_sources(test_source_pool[0], entries, count);
         if (n > 0) {
             test_profile_views[0].sources = test_source_pool[0];
+            test_profile_views[0].label = "";
             test_profile_views[0].endpoint_mask = 0;
+            test_profile_views[0].profile_id = 0;
             test_profile_views[0].source_count = (uint8_t)n;
             test_profile_views[0].is_default = true;
             test_profile_views[0].suppress_layer_default = false;
@@ -135,6 +139,10 @@ void chordis_profiles_set(const struct chordis_input_profile *profiles, size_t c
 
         for (size_t i = 0; i < count && active_profile_count < CHORDIS_MAX_PROFILES; i++) {
             const struct chordis_input_profile *in = &profiles[i];
+            if (in->profile_id == CHORDIS_PROFILE_NONE) {
+                LOG_ERR("chordis profile: ignoring reserved profile_id 0xFF");
+                continue;
+            }
             uint32_t valid_mask = 0;
             if (in->is_default) {
                 if (seen_default) {
@@ -159,10 +167,35 @@ void chordis_profiles_set(const struct chordis_input_profile *profiles, size_t c
                 seen_ep_mask |= valid_mask;
             }
 
+            uint8_t pid = in->profile_id;
+            for (size_t j = 0; j < active_profile_count; j++) {
+                if (test_profile_views[j].profile_id == pid) {
+                    /* Auto-assign next free ID when test fixture omitted profile_id (0). */
+                    uint8_t candidate = 0;
+                    while (candidate < CHORDIS_PROFILE_NONE) {
+                        bool used = false;
+                        for (size_t k = 0; k < active_profile_count; k++) {
+                            if (test_profile_views[k].profile_id == candidate) {
+                                used = true;
+                                break;
+                            }
+                        }
+                        if (!used) {
+                            break;
+                        }
+                        candidate++;
+                    }
+                    pid = candidate;
+                    break;
+                }
+            }
+
             size_t idx = active_profile_count++;
             size_t n = sanitize_sources(test_source_pool[idx], in->sources, in->source_count);
             test_profile_views[idx].sources = test_source_pool[idx];
+            test_profile_views[idx].label = (in->label != NULL) ? in->label : "";
             test_profile_views[idx].endpoint_mask = in->is_default ? 0u : valid_mask;
+            test_profile_views[idx].profile_id = pid;
             test_profile_views[idx].source_count = (uint8_t)n;
             test_profile_views[idx].is_default = in->is_default;
             test_profile_views[idx].suppress_layer_default = in->suppress_layer_default;
@@ -179,6 +212,7 @@ void chordis_sources_clear(void) {
     active_profile_count = 0;
     active_endpoint_slot = CDIS_EP_SLOT_USB;
     memset(slot_suppress_layer, 0, sizeof(slot_suppress_layer));
+    memset(slot_profile_override, -1, sizeof(slot_profile_override));
     atomic_set(&current_source_id, 0);
 }
 #endif /* CHORDIS_HOST_TEST */
@@ -195,24 +229,147 @@ int chordis_sources_get_active_endpoint_slot(void) {
     return active_endpoint_slot;
 }
 
-const struct chordis_input_profile_view *chordis_profile_for_slot(int slot_idx) {
-    if (active_profile_table == NULL) {
+size_t chordis_profile_count(void) {
+    return (active_profile_table != NULL) ? active_profile_count : 0u;
+}
+
+const struct chordis_input_profile_view *chordis_profile_at(size_t index) {
+    if (active_profile_table == NULL || index >= active_profile_count) {
         return NULL;
     }
-    const struct chordis_input_profile_view *fallback = NULL;
+    return &active_profile_table[index];
+}
+
+int chordis_profile_index_by_id(uint8_t profile_id) {
+    if (active_profile_table == NULL || profile_id == CHORDIS_PROFILE_NONE) {
+        return -1;
+    }
+    for (size_t i = 0; i < active_profile_count; i++) {
+        if (active_profile_table[i].profile_id == profile_id) {
+            return (int)i;
+        }
+    }
+    return -1;
+}
+
+bool chordis_profile_has_any_layer(const struct chordis_input_profile_view *profile) {
+    if (profile == NULL || profile->sources == NULL) {
+        return false;
+    }
+    for (size_t i = 0; i < profile->source_count; i++) {
+        if (profile->sources[i].layer > 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static int default_profile_index_for_slot(int slot_idx) {
+    if (active_profile_table == NULL || active_profile_count == 0u) {
+        return -1;
+    }
+    int fallback_idx = -1;
     uint32_t slot_bit =
         (slot_idx >= 0 && slot_idx < CDIS_EP_SLOT_COUNT) ? (1u << (unsigned)slot_idx) : 0u;
 
     for (size_t i = 0; i < active_profile_count; i++) {
         const struct chordis_input_profile_view *p = &active_profile_table[i];
         if (!p->is_default && slot_bit != 0u && (p->endpoint_mask & slot_bit) != 0u) {
-            return p;
+            return (int)i;
         }
-        if (p->is_default && fallback == NULL) {
-            fallback = p;
+        if (p->is_default && fallback_idx < 0) {
+            fallback_idx = (int)i;
         }
     }
-    return fallback;
+    return fallback_idx;
+}
+
+const struct chordis_input_profile_view *chordis_default_profile_for_slot(int slot_idx) {
+    int idx = default_profile_index_for_slot(slot_idx);
+    return (idx >= 0) ? &active_profile_table[idx] : NULL;
+}
+
+int chordis_slot_get_profile_index(int slot_idx) {
+    if (active_profile_table == NULL || active_profile_count == 0u) {
+        return -1;
+    }
+    if (slot_idx >= 0 && slot_idx < CDIS_EP_SLOT_COUNT) {
+        int8_t ov = slot_profile_override[slot_idx];
+        if (ov >= 0 && (size_t)ov < active_profile_count) {
+            return (int)ov;
+        }
+    }
+    return default_profile_index_for_slot(slot_idx);
+}
+
+uint8_t chordis_slot_get_profile_id(int slot_idx) {
+    int idx = chordis_slot_get_profile_index(slot_idx);
+    if (idx < 0) {
+        return CHORDIS_PROFILE_NONE;
+    }
+    return active_profile_table[idx].profile_id;
+}
+
+bool chordis_slot_is_profile_overridden(int slot_idx) {
+    if (slot_idx < 0 || slot_idx >= CDIS_EP_SLOT_COUNT ||
+        active_profile_table == NULL || active_profile_count == 0u) {
+        return false;
+    }
+    int8_t ov = slot_profile_override[slot_idx];
+    return ov >= 0 && (size_t)ov < active_profile_count;
+}
+
+bool chordis_slot_set_profile_by_id(int slot_idx, uint8_t profile_id) {
+    if (slot_idx < 0 || slot_idx >= CDIS_EP_SLOT_COUNT) {
+        return false;
+    }
+    if (profile_id == CHORDIS_PROFILE_NONE) {
+        slot_profile_override[slot_idx] = -1;
+        return true;
+    }
+    int idx = chordis_profile_index_by_id(profile_id);
+    if (idx < 0) {
+        return false;
+    }
+    int def_idx = default_profile_index_for_slot(slot_idx);
+    slot_profile_override[slot_idx] = (idx == def_idx) ? -1 : (int8_t)idx;
+    return true;
+}
+
+bool chordis_slot_step_profile(int slot_idx, int delta) {
+    if (slot_idx < 0 || slot_idx >= CDIS_EP_SLOT_COUNT ||
+        active_profile_table == NULL || active_profile_count == 0u) {
+        return false;
+    }
+    if (active_profile_count == 1u) {
+        int def_idx = default_profile_index_for_slot(slot_idx);
+        slot_profile_override[slot_idx] = (def_idx == 0) ? -1 : 0;
+        return true;
+    }
+    int cur = chordis_slot_get_profile_index(slot_idx);
+    int n = (int)active_profile_count;
+    int next;
+    if (cur < 0) {
+        next = (delta >= 0) ? 0 : (n - 1);
+    } else if (delta >= 0) {
+        next = (cur + 1) % n;
+    } else {
+        next = (cur + n - 1) % n;
+    }
+    int def_idx = default_profile_index_for_slot(slot_idx);
+    slot_profile_override[slot_idx] = (next == def_idx) ? -1 : (int8_t)next;
+    return true;
+}
+
+void chordis_slot_reset_profile(int slot_idx) {
+    if (slot_idx >= 0 && slot_idx < CDIS_EP_SLOT_COUNT) {
+        slot_profile_override[slot_idx] = -1;
+    }
+}
+
+const struct chordis_input_profile_view *chordis_profile_for_slot(int slot_idx) {
+    int idx = chordis_slot_get_profile_index(slot_idx);
+    return (idx >= 0) ? &active_profile_table[idx] : NULL;
 }
 
 const struct chordis_input_profile_view *chordis_active_profile(void) {
@@ -436,7 +593,15 @@ BUILD_ASSERT(DT_NUM_INST_STATUS_OKAY(zmk_chord_input_profile) <= CHORDIS_MAX_PRO
 #define CDIS_PROF_IS_DEFAULT_COUNT(n)                                                              \
     + COND_CODE_1(DT_INST_NODE_HAS_PROP(n, endpoints), (0u), (1u))
 
+#define CDIS_PROF_ID_INST(n)    DT_INST_PROP_OR(n, profile_id, n)
+#define CDIS_PROF_LABEL_INST(n) DT_INST_PROP_OR(n, label, "")
+
 #define CDIS_PROF_DEFINE_INST(n)                                                                   \
+    BUILD_ASSERT(CDIS_PROF_ID_INST(n) >= 0 && CDIS_PROF_ID_INST(n) < CHORDIS_PROFILE_NONE,         \
+                 "zmk,chord-input-profile profile-id must be in 0..254");                          \
+    enum { CDIS_SRC_CAT2(_cdis_prof_uid_, CDIS_PROF_ID_INST(n)) = 0 };                             \
+    BUILD_ASSERT(sizeof(CDIS_PROF_LABEL_INST(n)) - 1u <= CHORDIS_PROFILE_LABEL_MAX,                \
+                 "zmk,chord-input-profile label exceeds 24 bytes");                                \
     COND_CODE_1(DT_INST_NODE_HAS_PROP(n, endpoints),                                               \
                 (BUILD_ASSERT(DT_INST_PROP_LEN(n, endpoints) > 0,                                  \
                               "zmk,chord-input-profile endpoints must not be empty");              \
@@ -455,9 +620,11 @@ DT_INST_FOREACH_STATUS_OKAY(CDIS_PROF_DEFINE_INST)
 #define CDIS_PROF_VIEW_INST(n)                                                                     \
     {                                                                                              \
         .sources = &CDIS_SRC_CAT2(dt_prof_sources_, n)[1],                                         \
+        .label = CDIS_PROF_LABEL_INST(n),                                                          \
         .endpoint_mask = COND_CODE_1(                                                              \
             DT_INST_NODE_HAS_PROP(n, endpoints),                                                   \
             (0u DT_FOREACH_PROP_ELEM(DT_DRV_INST(n), endpoints, CDIS_PROF_EP_MASK_ELEM)), (0u)),   \
+        .profile_id = (uint8_t)CDIS_PROF_ID_INST(n),                                               \
         .source_count = (uint8_t)(ARRAY_SIZE(CDIS_SRC_CAT2(dt_prof_sources_, n)) - 1u),            \
         .is_default = COND_CODE_1(DT_INST_NODE_HAS_PROP(n, endpoints), (false), (true)),           \
         .suppress_layer_default = DT_INST_PROP_OR(n, suppress_layer_default, false),               \
@@ -485,7 +652,13 @@ static const struct chordis_input_profile_view dt_all_profiles[] = {
 #if DT_HAS_COMPAT_STATUS_OKAY(zmk_chord_input_source)
     {
         .sources = &dt_top_chordis_sources[1],
+        .label = "",
         .endpoint_mask = 0u,
+#if DT_HAS_COMPAT_STATUS_OKAY(zmk_chord_input_profile)
+        .profile_id = (uint8_t)DT_NUM_INST_STATUS_OKAY(zmk_chord_input_profile),
+#else
+        .profile_id = 0u,
+#endif
         .source_count = (uint8_t)CDIS_TOP_SRC_COUNT,
         .is_default = (CDIS_TOP_SRC_COUNT > 0u),
         .suppress_layer_default = false,

@@ -2311,6 +2311,96 @@ static void test_adapter_state_events_standalone_and_pt_word(void) {
     TEST_END();
 }
 
+static void test_adapter_cdis_profile_switching_and_state_events(void) {
+    TEST_BEGIN("adapter profile: &cdis_prof direct/NEXT/PREV/RESET preserves suppress_layer");
+
+    /* DT fixture has 3 profiles:
+     *   idx 0: prof_win  (profile_id=0, label="Win NICOLA", BLE#1, src1 -> layer 3, key=LC(J))
+     *   idx 1: prof_ipad (profile_id=5, label="iPad Default Mode", BLE#2, suppress_default=true, src1 -> layer 2)
+     *   idx 2: top-level (profile_id=2, label="", fallback/USB default, src1 -> layer 2, key=LANG1) */
+    chordis_register_local_source_change_cb(NULL);
+    chordis_register_local_src_pressed_cb(NULL);
+    chordis_register_local_layer_change_cb(NULL);
+    chordis_register_local_profile_change_cb(NULL);
+    chordis_state_set_active_helper_known(false);
+    chordis_state_seed();
+
+    adapter_state_event_count = 0;
+    chordis_state_register_event_cb_for_test(adapter_state_event_recorder);
+
+    struct chordis_state st;
+    chordis_get_state(&st);
+    CHECK(chordis_profile_count() == 3, "DT registered 3 profiles");
+    CHECK(st.profile_id == 2 && st.endpoint == CDIS_EP_USB,
+          "USB starts on fallback profile_id=2, got %u", st.profile_id);
+
+    /* Activate source 1 on USB -> layer 2 (fallback profile) */
+    CHECK(invoke_behavior("cdis_src", 1, 40, 0, 10, true) == ZMK_BEHAVIOR_OPAQUE, "cdis_src 1");
+    CHECK(chordis_engine_get_active_layer() == CHORDIS_TEST_LAYER, "layer 2 active");
+
+    /* Direct switch on USB: &cdis_prof 0 (prof_win) -> transitions layer 2 -> layer 3, no OS keycode */
+    mock_event_count = 0;
+    CHECK(invoke_behavior("cdis_prof", 0, 45, CHORDIS_TEST_LAYER, 20, true) ==
+          ZMK_BEHAVIOR_OPAQUE, "cdis_prof 0 press");
+    CHECK(chordis_engine_get_active_layer() == CHORDIS_TEST_LAYER_ALT,
+          "prof_win remaps source 1 to layer 3");
+    CHECK(mock_event_count == 0, "cdis_prof emits no IME keycodes");
+    CHECK(adapter_state_event_last.profile_id == 0 &&
+              adapter_state_event_last.active_layer == CHORDIS_TEST_LAYER_ALT &&
+              (adapter_state_event_last_changed &
+               (CHORDIS_STATE_CHANGED_PROFILE | CHORDIS_STATE_CHANGED_ACTIVE_LAYER)) ==
+                  (CHORDIS_STATE_CHANGED_PROFILE | CHORDIS_STATE_CHANGED_ACTIVE_LAYER),
+          "state event reports PROFILE | ACTIVE_LAYER");
+
+    /* Verify &cdis_src 1 now uses prof_win's keycode LC(J) on USB! */
+    CHECK(invoke_behavior("cdis_src", 1, 40, CHORDIS_TEST_LAYER_ALT, 25, true) ==
+          ZMK_BEHAVIOR_OPAQUE, "cdis_src 1 under prof_win");
+    expect_keycode_tap_at(0, LC(J), "LC(J) from prof_win");
+
+    /* CDIS_PROF_NEXT: idx 0 (id=0) -> idx 1 (id=5, prof_ipad); keeps suppress_layer=false! */
+    CHECK(invoke_behavior("cdis_prof", CDIS_PROF_NEXT, 45, CHORDIS_TEST_LAYER_ALT, 30, true) ==
+          ZMK_BEHAVIOR_OPAQUE, "cdis_prof NEXT");
+    chordis_get_state(&st);
+    CHECK(st.profile_id == 5 && !st.layer_suppressed && st.active_layer == CHORDIS_TEST_LAYER,
+          "prof_ipad keeps suppress_layer=false and activates layer 2");
+
+    /* Disable chord layer via &cdis_layer, then CDIS_PROF_PREV -> keeps suppress_layer=true! */
+    CHECK(invoke_behavior("cdis_layer", CDIS_LAYER_DISABLE, 44, CHORDIS_TEST_LAYER, 40, true) ==
+          ZMK_BEHAVIOR_OPAQUE, "disable layer");
+    CHECK(invoke_behavior("cdis_prof", CDIS_PROF_PREV, 45, 0, 50, true) ==
+          ZMK_BEHAVIOR_OPAQUE, "cdis_prof PREV while suppressed");
+    chordis_get_state(&st);
+    CHECK(st.profile_id == 0 && st.layer_suppressed && st.active_layer == 0,
+          "profile switch preserves suppress_layer=true");
+
+    /* CDIS_PROF_RESET restores USB default profile (id=2), still preserving suppress_layer=true */
+    CHECK(invoke_behavior("cdis_prof", CDIS_PROF_RESET, 45, 0, 60, true) ==
+          ZMK_BEHAVIOR_OPAQUE, "cdis_prof RESET");
+    chordis_get_state(&st);
+    CHECK(st.profile_id == 2 && !chordis_slot_is_profile_overridden(CDIS_EP_SLOT_USB) &&
+              st.layer_suppressed,
+          "RESET returns to USB default profile 2 while keeping suppress_layer=true");
+
+    /* Re-enable layer -> restores layer 2; activate pt_word then &cdis_prof 0 silently clears pt_word */
+    CHECK(invoke_behavior("cdis_layer", CDIS_LAYER_ENABLE, 44, 0, 70, true) ==
+          ZMK_BEHAVIOR_OPAQUE, "re-enable layer");
+    CHECK(invoke_behavior("cdis_pt_word", 0, 42, CHORDIS_TEST_LAYER, 80, true) ==
+          ZMK_BEHAVIOR_OPAQUE, "activate pt_word");
+    CHECK(invoke_behavior("cdis_prof", 0, 45, CHORDIS_TEST_LAYER, 90, true) ==
+          ZMK_BEHAVIOR_OPAQUE, "cdis_prof 0 during pt_word");
+    CHECK(!chordis_is_pt_word_active() &&
+              chordis_engine_get_active_layer() == CHORDIS_TEST_LAYER_ALT &&
+              (adapter_state_event_last_changed &
+               (CHORDIS_STATE_CHANGED_PROFILE | CHORDIS_STATE_CHANGED_ACTIVE_LAYER |
+                CHORDIS_STATE_CHANGED_PT_WORD)) ==
+                  (CHORDIS_STATE_CHANGED_PROFILE | CHORDIS_STATE_CHANGED_ACTIVE_LAYER |
+                   CHORDIS_STATE_CHANGED_PT_WORD),
+          "cdis_prof during pt_word coalesces PROFILE | ACTIVE_LAYER | PT_WORD");
+
+    chordis_state_register_event_cb_for_test(NULL);
+    TEST_END();
+}
+
 int main(void) {
     test_cdis_char_normal_and_ht();
     test_cdis_char_passthrough_and_errors();
@@ -2329,6 +2419,7 @@ int main(void) {
     test_dt_char_combo_2key_and_3key();
     test_dt_multi_layout_and_deferred_thumb_switch();
     test_adapter_state_events_standalone_and_pt_word();
+    test_adapter_cdis_profile_switching_and_state_events();
 
     /* E2E Hold-Tap Redesign tests (full position_state_changed capture/replay) */
     test_e2e_ht_flavors_balanced_and_tap_preferred();

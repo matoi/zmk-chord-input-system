@@ -151,6 +151,7 @@ positionによってキーの役割を決める。
 - `&cdis_nc_thumb_*` / `&cdis_ng_thumb_*` 等: 親指または追加シフトキー
 - `&cdis_src <source_id>`: 入力ソース（layer および OS 入力ソース）切替
 - `&cdis_layer <mode>`: Chordis ソースレイヤー有効／無効（通常配列モード）切替
+- `&cdis_prof <arg>`: 入力ソースプロファイル（ソースリスト）切替
 - `&cdis_pt_word`: 一時的ASCII passthrough
 - `&cdis_pt_hold`: 押下中のみのdefault layer passthrough（IME非切替）
 - その他のbinding: Chordis文法に直接参加しないキー
@@ -1046,28 +1047,30 @@ Chordis は OS の入力ソース（英数、日本語、韓国語等）とキ�
 - `layer`（任意、既定 `0`）: 対応するキーボードレイヤー番号。`0` は default layer を意味し、non-default layer（`> 0`）を指定した場合はレイヤー数未満であることをビルド時に検証する。複数の `source-id` が同一レイヤーを共有してもよい。
 - `keycode`（必須）: `&cdis_src` 押下時に OS へ送出する単一の ZMK encoded keycode（例: `LANG2`, `LANG1`, `INT4`, `INT5`, `LC(LS(K))`）。書き忘れ防止のため省略不可とし、OS 切替キーを送出しない場合は明示的に `0`（または `NONE`）を指定する。
 
-接続先（USB または BLE プロファイル `0..15`）ごとに入力ソース定義や既定レイヤー抑止状態を分けたい場合は、`compatible = "zmk,chord-input-profile"` ノード（最大 8 件）の子ノードとして `zmk,chord-input-source` を配置する。
+接続先（USB または BLE プロファイル `0..15`）ごとに入力ソース定義や既定レイヤー抑止状態を分けたい場合、または同一接続先で複数の入力ソースリスト（例: Mac 用・Windows 用・配列別）を動的に切り替えたい場合は、`compatible = "zmk,chord-input-profile"` ノード（最大 8 件）の子ノードとして `zmk,chord-input-source` を配置する。
 
-- `endpoints`（任意）: このプロファイルを適用する接続先 ID（`CDIS_EP_USB` = `0x00`、`CDIS_EP_BLE(n)` = `0x10 + n`、`0 <= n < 16`）の配列。複数接続先で同一プロファイルを共有できる。省略した場合は既定（フォールバック）プロファイルとなる。
-- `suppress-layer-default`（任意、boolean、既定 `false`）: このプロファイルに属する接続先の起動時およびリセット時の `suppress_layer` 初期値。`true` の場合、デフォルトではソースレイヤーを有効化せず通常配列モードとして動作する。
+- `profile-id`（任意、`0..=254`）: プロファイルを識別する数値 ID（`&cdis_prof` や外部ホスト同期の指定対象）。省略時は DT インスタンス順の連番（`0, 1, ...`）を自動付与する。`0xFF`（未指定／既定リセット予約値）またはプロファイル間での重複 `profile-id` はビルドエラーとする。
+- `label`（任意、UTF-8 文字列、最大 24 byte）: プロファイルの表示名（外部ホスト同期のメニュー表示や優先プロファイル指定に使用）。省略時は空文字列とし、24 byte を超える場合はビルドエラーとする。
+- `endpoints`（任意）: このプロファイルを**既定プロファイル**として適用する接続先 ID（`CDIS_EP_USB` = `0x00`、`CDIS_EP_BLE(n)` = `0x10 + n`、`0 <= n < 16`）の配列。複数接続先で同一プロファイルを共有できる。省略した場合は既定（フォールバック）プロファイルとなる。
+- `suppress-layer-default`（任意、boolean、既定 `false`）: このプロファイルが既定適用される接続先の起動時および切断リセット時の `suppress_layer` 初期値。`true` の場合、デフォルトではソースレイヤーを有効化せず通常配列モードとして動作する。
 
 プロファイル解決と検証規則は次のとおりとする。
 
-1. `zmk,chord-input-profile` の子ではない `zmk,chord-input-source` ノード群は、後方互換のため既定（フォールバック）プロファイル（`suppress-layer-default = false`）として扱う。
-2. アクティブなエンドポイントに対しては、そのエンドポイントを `endpoints` に含むプロファイルを優先使用し、一致するものがなければ既定プロファイルを使用する。どちらも存在しない場合は空プロファイル（`layer > 0` 定義 0 件、自動 `layer_suppressed = true`）として扱う。
-3. 同一エンドポイントが複数の `zmk,chord-input-profile` に重複指定された場合、既定プロファイル（`endpoints` 省略プロファイルまたはトップレベル `zmk,chord-input-source` 群）が複数存在する場合、無効なエンドポイント ID、またはプロファイル総数上限（8 件）超過はいずれもビルドエラーとする。
-4. 接続先プロファイルは外部ホスト同期（`CONFIG_ZMK_CHORDIS_HOST_SYNC`）の有無にかかわらず機能する。`&cdis_src`、`&cdis_pt_word`（`ime-keycode` / `ime-restore-keycode` 省略時）および `auto-off-keys`（`auto-off-ime-keycode` 省略時）はいずれも現在アクティブなエンドポイントのプロファイルを参照する。
+1. `zmk,chord-input-profile` の子ではない `zmk,chord-input-source` ノード群は、後方互換のため既定（フォールバック）プロファイル（`profile-id = 0`、`label = ""`、`suppress-layer-default = false`）として扱う。
+2. 各エンドポイントスロット（USB および BLE `0..15`）は RAM 上に独立した `profile_override` を持つ。`profile_override` が設定されている場合はそのプロファイルを優先使用し、未設定の場合はそのエンドポイントを `endpoints` に含むプロファイル、次いで既定（フォールバック）プロファイルを使用する。いずれも存在しない場合は空プロファイル（`profile_id = 0xFF`、`layer > 0` 定義 0 件、自動 `layer_suppressed = true`）として扱う。
+3. 同一エンドポイントが複数の `zmk,chord-input-profile` に重複指定された場合、既定プロファイル（`endpoints` 省略プロファイルまたはトップレベル `zmk,chord-input-source` 群）が複数存在する場合、無効なエンドポイント ID、無効・重複 `profile-id`、`label` 24 byte 超過、またはプロファイル総数上限（8 件）超過はいずれもビルドエラーとする。
+4. 接続先プロファイルおよび動的プロファイル切替は外部ホスト同期（`CONFIG_ZMK_CHORDIS_HOST_SYNC`）の有無にかかわらず機能する。`&cdis_src`、`&cdis_layer`、`&cdis_prof`、`&cdis_pt_word`（`ime-keycode` / `ime-restore-keycode` 省略時）および `auto-off-keys`（`auto-off-ime-keycode` 省略時）はいずれも現在アクティブなエンドポイントの有効プロファイルを参照する。
 
 ### 7.2 ローカル入力ソース切替（`&cdis_src`）
 
-`&cdis_src <source_id>` は現在アクティブなエンドポイントのプロファイルに登録された入力ソースへ冪等に切り替える単一の behavior である。押下時は次の順に処理する。
+`&cdis_src <source_id>` は現在アクティブなエンドポイントの有効プロファイルに登録された入力ソースへ冪等に切り替える単一の behavior である。押下時は次の順に処理する。
 
 1. binding release 再試行が待機中であれば `-EAGAIN` を返して延期する（現在のレイヤーや `&cdis_pt_word` 状態は維持する）。
 2. 現在 active な non-default ソースレイヤーがあれば engine を flush する（flush に失敗した場合はレイヤーを変更せずエラーを返す）。
 3. 待機中の遅延切替（`pending_off` / `pending_next_layer`）をクリアし、`&cdis_pt_word` が active であればサイレント解除する。
-4. 実効レイヤー抑止中（`suppress_layer == true` またはアクティブプロファイルに `layer > 0` の定義がない）でない場合、現在 active なソースレイヤーと切替先 `layer` が異なれば旧レイヤーを deactivate し、切替先 `layer > 0` であれば activate する。実効レイヤー抑止中の場合は開いているソースレイヤーのみを閉じ、新レイヤーは開かない。他の active layer（一時レイヤー等）は変更しない。
+4. 実効レイヤー抑止中（`suppress_layer == true` または有効プロファイルに `layer > 0` の定義がない）でない場合、現在 active なソースレイヤーと切替先 `layer` が異なれば旧レイヤーを deactivate し、切替先 `layer > 0` であれば activate する。実効レイヤー抑止中の場合は開いているソースレイヤーのみを閉じ、新レイヤーは開かない。他の active layer（一時レイヤー等）は変更しない。
 5. 論理 `current_source_id` を切替先 `source-id` へ更新・通知し、`keycode != 0` であれば tap する。同じ操作を繰り返しても対象ソースの状態を維持する。
-6. 外部ホスト同期が有効かつ現在スロットが `helper_known == true` の場合、7.4 のオンデマンド生存確認（`EVT(SYNC_REQ)` 送信および未到達タイマー開始）を行う。
+6. 外部ホスト同期が有効かつ現在スロットが `helper_known == true` の場合、7.5 のオンデマンド生存確認（`EVT(SYNC_REQ)` 送信および未到達タイマー開始）を行う。
 
 ### 7.3 ローカルレイヤー有効／無効切替（`&cdis_layer`）
 
@@ -1084,26 +1087,46 @@ Chordis は OS の入力ソース（英数、日本語、韓国語等）とキ�
 3. 待機中の遅延切替（`pending_off`）をクリアし、`&cdis_pt_word` が active であればサイレント解除する。
 4. 現在接続先の `suppress_layer` を新値へ更新する（OS 切替 `keycode` は送信せず、論理 `current_source_id` は維持する）。
    - `suppress_layer == true` になった場合：開いているソースレイヤーがあれば deactivate する。
-   - `suppress_layer == false` になった場合：アクティブプロファイルに `layer > 0` の定義があり、かつ現在の `current_source_id` が `layer > 0` へマップされていれば、そのレイヤーを即座に activate する。
-5. 状態変化があれば 7.5 の `zmk_chordis_state_changed` を発行する。
-6. 外部ホスト同期が有効かつ現在スロットが `helper_known == true` の場合、7.4 に従いホストへ `EVT(SYNC_REQ | LAYER_MODE_CHANGED)` を送信して bridge 側 UI へ即時反映させ、オンデマンド未到達タイマーを開始する。
+   - `suppress_layer == false` になった場合：有効プロファイルに `layer > 0` の定義があり、かつ現在の `current_source_id` が `layer > 0` へマップされていれば、そのレイヤーを即座に activate する。
+5. 状態変化があれば 7.6 の `zmk_chordis_state_changed` を発行する。
+6. 外部ホスト同期が有効かつ現在スロットが `helper_known == true` の場合、7.5 に従いホストへ `EVT(SYNC_REQ | LAYER_MODE_CHANGED)` を送信して bridge 側 UI へ即時反映させ、オンデマンド未到達タイマーを開始する。
 
-### 7.4 IME同期の限界と外部ホスト同期
+### 7.4 ローカルプロファイル切替（`&cdis_prof`）
+
+`&cdis_prof <arg>` は現在アクティブな接続先（USB / BLE プロファイルいずれでも可）の有効な入力ソースプロファイル（ソースリスト）をキーボード単体で動的に切り替える behavior である。
+
+- `0..=254`: 指定した `profile-id` のプロファイルへ直接切り替える（未登録 ID の場合は状態を変更せずエラーを記録する）
+- `CDIS_PROF_NEXT`（`0x100`）: 登録済みプロファイル一覧の次へ循環切替する（登録数が 0〜1 件の場合は無変更）
+- `CDIS_PROF_PREV`（`0x101`）: 登録済みプロファイル一覧の前へ循環切替する（登録数が 0〜1 件の場合は無変更）
+- `CDIS_PROF_RESET`（`0x102`）: 現在スロットの `profile_override` を解除し、現在エンドポイントの DT 既定プロファイルへ復帰する
+
+押下時は次の順に処理する。
+
+1. binding release 再試行が待機中であれば `-EAGAIN` を返して延期する。
+2. 現在 active な non-default ソースレイヤーがあれば engine を flush する（flush に失敗した場合は状態を変更せずエラーを返す）。
+3. 待機中の遅延切替（`pending_off`）をクリアし、`&cdis_pt_word` が active であればサイレント解除する。
+4. 現在接続先スロットの `profile_override` を切替先へ更新する。**現在の `suppress_layer` および論理 `current_source_id` は維持し、OS 切替 `keycode` は送信しない**（プロファイル切替はソースリスト差し替えに専念し、`suppress_layer` と直交させる）。
+5. 新プロファイルに対して現在の `current_source_id` のレイヤーを再評価する。実効レイヤー抑止中（`suppress_layer == true` または新プロファイルに `layer > 0` の定義が 0 件）なら開いているソースレイヤーのみを閉じ、非抑止中なら新プロファイル上の対応 `layer`（未登録または `0` は default layer）へ即座に切り替える。
+6. 状態変化があれば 7.6 の `zmk_chordis_state_changed` を発行する。
+7. 外部ホスト同期が有効かつ現在スロットが `helper_known == true` の場合、7.5 に従いホストへ `EVT(SYNC_REQ, flags2 = PROFILE_CHANGED)` を送信して bridge 側 UI へ即時反映させ、オンデマンド未到達タイマーを開始する。
+
+### 7.5 IME同期の限界と外部ホスト同期
 
 標準の HID キーボード経路では、OS や application が独自に IME 状態を変えてもキーボードへその状態を通知する手段はない。外部ホスト同期を使用しない場合、Chord Input layer と IME がずれたら `&cdis_src <source_id>` で再同期する。
 
-オプトインのホスト入力ソース同期拡張（プロトコル v3、通信方式とプロトコル詳細は [host-ime-sync-spec.md](host-ime-sync-spec.md) を参照）を有効にした場合、Chordis は外部ホストからの数値入力ソース ID（`source_id`: `0..=254` または未マップ `0xFF`）とレイヤー抑止指定（`suppress_layer`）を次の規則で受け入れ、あわせてキーボードからの自発通知（`EVT`）による対等双方向同期とオンデマンド未到達検知を行う。
+オプトインのホスト入力ソース同期拡張（プロトコル v4、20 byte 固定バイナリ、通信方式とプロトコル詳細は [host-ime-sync-spec.md](host-ime-sync-spec.md) を参照）を有効にした場合、Chordis は外部ホストからの数値入力ソース ID（`source_id`: `0..=254` または未マップ `0xFF`）、レイヤー抑止指定（`suppress_layer`）、プロファイル切替要求（`CMD_SET_PROFILE`）、およびプロファイル一覧照会（`CMD_GET_PROFILE`）を次の規則で受け入れ、あわせてキーボードからの自発通知（`EVT`）による対等双方向同期とオンデマンド未到達検知を行う。
 
-1. **入力ソース定義の共有と未設定時の自動 disable**: 外部ホスト同期は現在アクティブなエンドポイントのプロファイル（`zmk,chord-input-profile` または既定の `zmk,chord-input-source`）の `(source_id, layer)` テーブルを `&cdis_src` と共通に参照する。アクティブプロファイルに non-default layer（`> 0`）へマップされたソースが 1 件もない場合（モジュールを組み込んだだけの未設定ビルドや、通常配列での単体利用）はビルドエラーにせず、レイヤー自動連動を自動で無効（`layer_suppressed = true`、数値 `source_id` / `ime_on` 同期・`auto-off-keys`・ZMK イベント通知のみ動作）とする。一方、`source-id` の重複・`0xFF`・レイヤー範囲外・16 件超過・エンドポイント重複といった明らかな定義矛盾はビルドエラーとする。論理 `ime_on` は `source_id != 0 && source_id != 0xFF` として定義する。
-2. **IME keycode 非送信**: 外部同期由来のソース切替および `suppress_layer` の切替では `keycode`（`LANG1`/`LANG2` 等）を送信せず、レイヤーと内部状態のみを更新する。
-3. **外部同期と `suppress_layer`（対等双方向同期）**:
+1. **入力ソース定義の共有と未設定時の自動 disable**: 外部ホスト同期は現在アクティブなエンドポイントの有効プロファイル（`zmk,chord-input-profile` または既定の `zmk,chord-input-source`）の `(source_id, layer)` テーブルを `&cdis_src` と共通に参照する。有効プロファイルに non-default layer（`> 0`）へマップされたソースが 1 件もない場合（モジュールを組み込んだだけの未設定ビルドや、通常配列での単体利用）はビルドエラーにせず、レイヤー自動連動を自動で無効（`layer_suppressed = true`、数値 `source_id` / `ime_on` 同期・`auto-off-keys`・ZMK イベント通知のみ動作）とする。一方、`source-id` の重複・`0xFF`・レイヤー範囲外・16 件超過・エンドポイント重複・`profile-id` 重複といった明らかな定義矛盾はビルドエラーとする。論理 `ime_on` は `source_id != 0 && source_id != 0xFF` として定義する。
+2. **IME keycode 非送信**: 外部同期由来のソース切替、`suppress_layer` の切替、およびプロファイル切替では `keycode`（`LANG1`/`LANG2` 等）を送信せず、レイヤーと内部状態のみを更新する。
+3. **外部同期と `suppress_layer`・プロファイル（対等双方向同期）**:
    - ホストは常に現在の OS 入力ソースに対応する数値 `source_id` を通知し、レイヤー抑止指定（`suppress_layer`）は独立したフラグとして伝える。
-   - `!suppress_layer` のとき、`source_id` に対応する現在プロファイルの登録 `layer`（未登録または `0xFF` は `0`）を切替先とする。
+   - `!suppress_layer` のとき、`source_id` に対応する現在有効プロファイルの登録 `layer`（未登録または `0xFF` は `0`）を切替先とする。
      - 現在 active なソースレイヤーと切替先が同じ場合: `HOST_SYNC` 由来の遅延切替が待機中であればキャンセルする（`AUTO_OFF` 由来の遅延 OFF はキャンセルしない）。
      - 現在 active なソースレイヤーがなく、切替先が non-default layer `L > 0` の場合: 即座に `L` を有効化する（`HOST_SYNC` 由来の遅延切替はキャンセルし、`AUTO_OFF` 由来の遅延 OFF は維持する）。
      - 現在 active なソースレイヤー `A > 0` から別レイヤー（default layer `0` または別ソースレイヤー `B > 0`）へ切り替える場合: 下記 4 の保護規則に従って即座または遅延で切り替える。
    - `suppress_layer == true` の場合、キーボードは真の `source_id`（および `ime_on`）をそのまま記憶・公開（API・イベント）しつつ、どのソースレイヤーも有効化しない。`suppress_layer` が `false → true` へ変化した時点でソースレイヤーが開いていれば、`keycode` を送らずにレイヤーを閉じる（下記 4 に従う）。`true → false` へ戻った時点で `source_id` にマップされた non-default layer があれば即座に有効化する。
-   - キーボード側 `&cdis_layer` による切替とホスト側 UI による切替は対等（Last-Writer-Wins）とし、`&cdis_layer` 押下時は `EVT(SYNC_REQ | LAYER_MODE_CHANGED)` をホストへ送ってホスト UI へ即時反映する。
+   - 外部ホストからの `CMD_SET_PROFILE(profile_id)` は送信元スロットの `profile_override` を更新する（`0xFF` は既定リセット、未登録 ID は `ERR(BAD_ARG)`）。送信元がアクティブエンドポイントなら `suppress_layer` と論理 `source_id` を維持したまま新プロファイルのレイヤーへ遷移する（下記 4 の保護規則を適用）。
+   - キーボード側 `&cdis_layer` / `&cdis_prof` による切替とホスト側 UI による切替は対等（Last-Writer-Wins）とし、`&cdis_layer` 押下時は `EVT(SYNC_REQ | LAYER_MODE_CHANGED)`、`&cdis_prof` 押下時は `EVT(SYNC_REQ, flags2 = PROFILE_CHANGED)` をホストへ送ってホスト UI へ即時反映する。
 4. **外部同期によるソースレイヤー切替・解除の保護**:
    - `&cdis_pt_word` が active の間はレイヤー切替／解除を無視する（遅延実行時点で `pt_word` が active になっている場合もスキップする）。
    - explicit modifier 押下中、内蔵 hold-tap（`TRK_HOLD`）押下中、または binding release 再試行中は即座に切り替えず、すべてが解放されるまで遅延する（`HOST_SYNC` 由来 `pending_off` / `pending_next_layer`）。
@@ -1111,15 +1134,16 @@ Chordis は OS の入力ソース（英数、日本語、韓国語等）とキ�
    - 確定時は、すでにホスト OS が別入力ソースへ移行している前提のため、未確定の文字 tracker と未使用の親指状態を出力せず破棄（タイマー停止・`IDLE` 復帰）してからレイヤーを切り替える。
 5. **ローカル切替との整合およびオンデマンド未到達検知**:
    - `&cdis_src <source_id>` は待機中の遅延切替（原因を問わない）をクリアし、即座にローカル切替を行う。ただしアクティブスロットが実効 `layer_suppressed == true` の間は対象レイヤーを有効化せず、開いているソースレイヤーがあれば閉じたうえで論理 `source_id` 更新と `keycode` 送信のみを行う。
-   - アクティブスロットが `helper_known == true` の状態で、**`&cdis_src` 押下**・**`&cdis_layer` 押下**・**`helper_known == true` 接続先へのエンドポイント切替** のいずれかが発生したとき、キーボードはホストへ `EVT(SYNC_REQ)`（`&cdis_layer` 時は `LAYER_MODE_CHANGED` も付与）を送信し、未到達タイマー（既定 500 ms、`CONFIG_ZMK_CHORDIS_HOST_SYNC_PROBE_TIMEOUT_MS`）を開始する。
+   - アクティブスロットが `helper_known == true` の状態で、**`&cdis_src` 押下**・**`&cdis_layer` 押下**・**`&cdis_prof` 押下**・**`helper_known == true` 接続先へのエンドポイント切替** のいずれかが発生したとき、キーボードはホストへ `EVT(SYNC_REQ)`（`&cdis_layer` 時は `LAYER_MODE_CHANGED`、`&cdis_prof` 時は `flags2 = PROFILE_CHANGED` も付与）を送信し、未到達タイマー（既定 500 ms、`CONFIG_ZMK_CHORDIS_HOST_SYNC_PROBE_TIMEOUT_MS`）を開始する。
    - 期限内にアクティブホストから `CMD_SOURCE` を受信すればタイマーを解除して受信状態へ同期する。期限内に応答がなければホスト未到達と確定し、`helper_known = false` へフォールバックする：
-     - **`&cdis_src` 起点**: `suppress_layer` を現在プロファイルの `suppress-layer-default` へリセットする。その結果 `suppress_layer == false` かつ直前に要求した `source_id` に `layer > 0` がマップされていればそのレイヤーを有効化し、`suppress_layer == true` なら開いているソースレイヤーを閉じる（上記 4 の保護規則を適用）。
+     - **`&cdis_src` 起点**: `suppress_layer` を現在有効プロファイルの `suppress-layer-default` へリセットする。その結果 `suppress_layer == false` かつ直前に要求した `source_id` に `layer > 0` がマップされていればそのレイヤーを有効化し、`suppress_layer == true` なら開いているソースレイヤーを閉じる（上記 4 の保護規則を適用）。
      - **`&cdis_layer` 起点**: `helper_known = false` へ移行し、ユーザーが `&cdis_layer` で指定した新しい `suppress_layer` は巻き戻さずそのまま維持する。
-     - **エンドポイント切替起点**: `source_id = 0`、`suppress_layer = profile.suppress_layer_default` へリセットし、開いているソースレイヤーを閉じる（上記 4 の保護規則を適用）。
+     - **`&cdis_prof` 起点**: `helper_known = false` へ移行し、ユーザーが `&cdis_prof` で指定したプロファイル選択および現在の `suppress_layer` は巻き戻さずそのまま維持する。
+     - **エンドポイント切替起点**: `profile_override` を解除し、`source_id = 0`、`suppress_layer = profile.suppress_layer_default` へリセットし、開いているソースレイヤーを閉じる（上記 4 の保護規則を適用）。
    - 外部ヘルパーが存在しないホストや停止時でもそのまま手動切替で動作する。
-6. **複数ホストの状態管理と状態公開**: USB および各 BLE プロファイルごとに `{ helper_known, source_id, suppress_layer }`（`suppress_layer` 初期値は該当接続先プロファイルの `suppress-layer-default`）を RAM 上に保持する。`helper_known` は有効な外部ソース通知（`CMD_SOURCE`）の受信で有効になり、状態照会（`CMD_QUERY`）のみでは変化しない。非アクティブホストからの通知は記憶更新のみを行い現在のレイヤーおよびアクティブ状態は変えない。未特定送信元からの通知はスロットもレイヤーも変更しない。アクティブエンドポイント切替時は、アクティブプロファイルを切替先へ更新し、待機中の未到達タイマーおよび `pending_off` をクリアし、`pt_word` をサイレント解除したうえで、切替先が `helper_known` なら記憶していた `{ source_id, suppress_layer }` を 0 ms で反映しつつ `EVT(SYNC_REQ)` を送信し、未導入ホストなら安全のため開いているソースレイヤーを閉じて `source_id = 0` へリセットし、切替先スロットのローカル `suppress_layer` を反映する（保留入力は破棄、`keycode` は送らない）。USB 切断・BLE 切断・終了通知（`CMD_BYE`）の受信時は、待機中の未到達タイマーを解除し、該当スロットを `helper_known = false, source_id = 0, suppress_layer = profile.suppress_layer_default` へリセットする。アクティブエンドポイントの状態が変化した場合は、7.5 に従い ZMK イベント（`zmk_chordis_state_changed`）を発行する。
+6. **複数ホストの状態管理と状態公開**: USB および各 BLE プロファイルごとに `{ helper_known, source_id, suppress_layer, profile_override }`（`profile_override` 初期値は未設定＝DT 既定、`suppress_layer` 初期値は該当接続先既定プロファイルの `suppress-layer-default`）を RAM 上に保持する。`helper_known` は有効な外部ソース通知（`CMD_SOURCE`）の受信で有効になり、状態照会（`CMD_QUERY` / `CMD_GET_PROFILE`）のみでは変化しない。非アクティブホストからの通知（`CMD_SOURCE` / `CMD_SET_PROFILE`）は記憶更新のみを行い現在のレイヤーおよびアクティブ状態は変えない。未特定送信元からの通知はスロットもレイヤーも変更しない。アクティブエンドポイント切替時は、アクティブプロファイルを切替先スロット（`profile_override` または DT 既定）へ更新し、待機中の未到達タイマーおよび `pending_off` をクリアし、`pt_word` をサイレント解除したうえで、切替先が `helper_known` なら記憶していた `{ source_id, suppress_layer, profile_override }` を 0 ms で反映しつつ `EVT(SYNC_REQ)` を送信し、未導入ホストなら安全のため開いているソースレイヤーを閉じて `source_id = 0` へリセットし、切替先スロットのローカル `suppress_layer` とプロファイルを反映する（保留入力は破棄、`keycode` は送らない）。USB 切断・BLE 切断・終了通知（`CMD_BYE`）の受信時は、待機中の未到達タイマーを解除し、該当スロットを `helper_known = false, source_id = 0, profile_override = 解除, suppress_layer = 既定プロファイルの suppress_layer_default` へリセットする。アクティブエンドポイントの状態が変化した場合は、7.6 に従い ZMK イベント（`zmk_chordis_state_changed`）を発行する。
 
-### 7.5 状態公開と ZMK 状態変化イベント（`chordis_get_state()` / `zmk_chordis_state_changed`）
+### 7.6 状態公開と ZMK 状態変化イベント（`chordis_get_state()` / `zmk_chordis_state_changed`）
 
 Chordis コア（`CONFIG_ZMK_CHORDIS_CORE`）は、LED・OLED・Prospector・外部モジュール等から現在の動作状態を観測できるよう、外部ホスト同期（`CONFIG_ZMK_CHORDIS_HOST_SYNC`）の有無にかかわらず統一状態スナップショット `struct chordis_state`（`<zmk-chordis/state.h>`）と ZMK イベント `zmk_chordis_state_changed`（`<zmk-chordis/events/state_changed.h>`）を公開する。
 
@@ -1128,6 +1152,7 @@ Chordis コア（`CONFIG_ZMK_CHORDIS_CORE`）は、LED・OLED・Prospector・外
 - `source_id`（`uint8_t`）: アクティブな論理入力ソース ID（`0..=254`、または未マップ `0xFF`）
 - `active_layer`（`uint8_t`）: 現在有効な非デフォルトソースレイヤー番号（`0` = default layer、`1..=254` = アクティブなソースレイヤー）
 - `endpoint`（`uint8_t`）: 現在のアクティブエンドポイント ID（`CDIS_EP_USB` = `0x00`、`CDIS_EP_BLE(0..15)` = `0x10..0x1F`、`CDIS_EP_UNKNOWN` = `0xFF`）
+- `profile_id`（`uint8_t`）: 現在の有効プロファイル ID（`0..=254`、プロファイル未定義時は `CHORDIS_PROFILE_NONE` = `0xFF`）
 - `ime_on`（`bool`）: `source_id != 0 && source_id != 0xFF`
 - `layer_suppressed`（`bool`）: 実効レイヤー抑止中（スロットの `suppress_layer` または `no_source_layers`）
 - `helper_known`（`bool`）: アクティブエンドポイントで外部ホスト同期ヘルパーが到達確認済みか（`CONFIG_ZMK_CHORDIS_HOST_SYNC` 無効時は常に `false`）
@@ -1139,8 +1164,8 @@ Chordis コア（`CONFIG_ZMK_CHORDIS_CORE`）は、LED・OLED・Prospector・外
 状態取得とイベント発行の規則は次のとおりとする。
 
 1. **スナップショット取得**: `chordis_get_state(struct chordis_state *out)` は現在の統一状態スナップショットを返す。ウィジェット等の初期描画はこれを使用する。
-2. **差分イベント発行**: `zmk_chordis_state_changed` は新しいスナップショット `state` と前回発行からの変化項目を示すビットマスク `changed`（`CHORDIS_STATE_CHANGED_SOURCE_ID` / `ACTIVE_LAYER` / `LAYER_SUPPRESSED` / `HELPER_KNOWN` / `PT_WORD` / `PENDING_OFF` / `ENDPOINT`）を運ぶ。
-3. **トランザクション単位・同値抑止・ロック外発行**: `&cdis_src`・`&cdis_layer`・`&cdis_pt_word`・`auto-off`・遅延レイヤー遷移完了・エンドポイント切替・外部ホスト同期（`CMD_SOURCE` / `CMD_BYE` / 切断 / 未到達タイムアウト）の各遷移完了後にエンジンロックおよび同期ロックを解放してから差分を評価し、`changed != 0` の場合のみ 1 回発行する。前回発行と同一状態であれば再発行しない。起動初期化時のベースライン確定ではイベントを発行しない。
+2. **差分イベント発行**: `zmk_chordis_state_changed` は新しいスナップショット `state` と前回発行からの変化項目を示すビットマスク `changed`（`CHORDIS_STATE_CHANGED_SOURCE_ID` / `ACTIVE_LAYER` / `LAYER_SUPPRESSED` / `HELPER_KNOWN` / `PT_WORD` / `PENDING_OFF` / `ENDPOINT` / `PROFILE`）を運ぶ。
+3. **トランザクション単位・同値抑止・ロック外発行**: `&cdis_src`・`&cdis_layer`・`&cdis_prof`・`&cdis_pt_word`・`auto-off`・遅延レイヤー遷移完了・エンドポイント切替・外部ホスト同期（`CMD_SOURCE` / `CMD_SET_PROFILE` / `CMD_BYE` / 切断 / 未到達タイムアウト）の各遷移完了後にエンジンロックおよび同期ロックを解放してから差分を評価し、`changed != 0` の場合のみ 1 回発行する。前回発行と同一状態であれば再発行しない。起動初期化時のベースライン確定ではイベントを発行しない。
 
 ## 8. Modifier passthrough
 
@@ -1209,7 +1234,7 @@ deactivation:
 複数instanceは排他的であり、新instanceへの切替時には途中でIME復帰を送らず、
 元の記憶 `source_id` を引き継ぐ。
 
-`&cdis_src`、`&cdis_layer`、`auto-off`、またはエンドポイント切替が発生したときに
+`&cdis_src`、`&cdis_layer`、`&cdis_prof`、`auto-off`、またはエンドポイント切替が発生したときに
 `&cdis_pt_word`がactiveであれば、IME復帰keycodeを送らずにactive状態だけを
 サイレント解除する（`&cdis_src`ではその後通常どおり切替先ソース自身の`keycode`を送信する）。
 また、active中に外部ホスト同期から別ソース／OFF通知が届いても

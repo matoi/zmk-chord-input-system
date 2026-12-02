@@ -3,7 +3,7 @@
  *
  * SPDX-License-Identifier: MIT
  *
- * Host Input Source Sync core (protocol v3, minimal bidirectional 8-byte
+ * Host Input Source Sync core (protocol v4, minimal bidirectional 20-byte
  * binary protocol). Transport-agnostic: shared between the ZMK USB/BLE vendor
  * HID transport and host unit tests. Uses the unified per-endpoint input source
  * profile registry (<zmk-chordis/sources.h>).
@@ -18,36 +18,44 @@
 #include <zmk-chordis/endpoints.h>
 #include <zmk-chordis/sources.h>
 
-/* ── 8-byte fixed binary protocol constants (v3) ─────────── */
+/* ── 20-byte fixed binary protocol constants (v4) ────────── */
 
-#define CHORDIS_HOST_SYNC_REPORT_SIZE 8
+#define CHORDIS_HOST_SYNC_REPORT_SIZE 20
 
 #define CHORDIS_HOST_SYNC_USAGE_PAGE 0xFF9C
 #define CHORDIS_HOST_SYNC_USAGE      0x01
 
 #define CHORDIS_HOST_SYNC_MAGIC_0 0x43 /* 'C' */
 #define CHORDIS_HOST_SYNC_MAGIC_1 0x53 /* 'S' */
-#define CHORDIS_HOST_SYNC_VERSION 0x03
+#define CHORDIS_HOST_SYNC_VERSION 0x04
 
 #ifndef CONFIG_ZMK_CHORDIS_HOST_SYNC_PROBE_TIMEOUT_MS
 #define CONFIG_ZMK_CHORDIS_HOST_SYNC_PROBE_TIMEOUT_MS 500
 #endif
 
-/* Reserved source_id indicating an unmapped OS input source */
+/* Reserved IDs */
 #define CHORDIS_SYNC_SOURCE_UNMAPPED CHORDIS_SOURCE_UNMAPPED
+#define CHORDIS_SYNC_PROFILE_NONE    CHORDIS_PROFILE_NONE
+
+/* Profile label chunking for CMD_GET_PROFILE / RSP_PROFILE */
+#define CHORDIS_SYNC_PROFILE_CHUNK_SIZE 12
+#define CHORDIS_SYNC_PROFILE_MAX_CHUNKS 2
 
 /* Host -> Keyboard command types (byte 3) */
-#define CHORDIS_SYNC_CMD_QUERY  0x01
-#define CHORDIS_SYNC_CMD_SOURCE 0x02
-#define CHORDIS_SYNC_CMD_BYE    0x03
+#define CHORDIS_SYNC_CMD_QUERY       0x01
+#define CHORDIS_SYNC_CMD_SOURCE      0x02
+#define CHORDIS_SYNC_CMD_BYE         0x03
+#define CHORDIS_SYNC_CMD_SET_PROFILE 0x04
+#define CHORDIS_SYNC_CMD_GET_PROFILE 0x05
 
 /* Host -> Keyboard SOURCE request flags (byte 5) */
 #define CHORDIS_SYNC_REQ_FLAG_SUPPRESS_LAYER (1u << 0)
 
 /* Keyboard -> Host report types (byte 3) */
-#define CHORDIS_SYNC_RSP_ACK 0x01
-#define CHORDIS_SYNC_RSP_EVT 0x02
-#define CHORDIS_SYNC_RSP_ERR 0xFF
+#define CHORDIS_SYNC_RSP_ACK     0x01
+#define CHORDIS_SYNC_RSP_EVT     0x02
+#define CHORDIS_SYNC_RSP_PROFILE 0x03
+#define CHORDIS_SYNC_RSP_ERR     0xFF
 
 /* ACK / EVT shared flags (byte 5) */
 #define CHORDIS_SYNC_FLAG_ME                 (1u << 0)
@@ -59,10 +67,24 @@
 #define CHORDIS_SYNC_FLAG_SYNC_REQ           (1u << 6) /* EVT: request unconditional SOURCE reply */
 #define CHORDIS_SYNC_FLAG_LAYER_MODE_CHANGED (1u << 7) /* EVT: local &cdis_layer changed suppress */
 
+/* ACK / EVT extended flags (byte 10) */
+#define CHORDIS_SYNC_FLAG2_PROFILE_CHANGED     (1u << 0) /* EVT: local &cdis_prof changed profile */
+#define CHORDIS_SYNC_FLAG2_PROFILE_IS_OVERRIDE (1u << 1) /* sender slot overrides DT default profile */
+
+/* RSP_PROFILE flags (byte 6) */
+#define CHORDIS_SYNC_PROF_FLAG_IS_DEFAULT          (1u << 0)
+#define CHORDIS_SYNC_PROF_FLAG_SUPPRESS_DEFAULT    (1u << 1)
+#define CHORDIS_SYNC_PROF_FLAG_HAS_ANY_LAYER       (1u << 2)
+#define CHORDIS_SYNC_PROF_FLAG_IS_ENDPOINT_DEFAULT (1u << 3)
+#define CHORDIS_SYNC_PROF_FLAG_IS_ACTIVE           (1u << 4)
+#define CHORDIS_SYNC_PROF_FLAG_HAS_MORE            (1u << 5)
+#define CHORDIS_SYNC_PROF_FLAG_CHUNK_1             (1u << 6)
+
 /* ERR codes (byte 5) */
 #define CHORDIS_SYNC_ERR_BAD_HEADER 0x01
 #define CHORDIS_SYNC_ERR_BAD_CMD    0x02
 #define CHORDIS_SYNC_ERR_BUSY       0x03
+#define CHORDIS_SYNC_ERR_BAD_ARG    0x04
 
 /* Sender encoding (byte 6) — matches CDIS_EP_* */
 #define CHORDIS_SYNC_SENDER_USB      CDIS_EP_USB

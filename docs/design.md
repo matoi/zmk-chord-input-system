@@ -31,6 +31,7 @@ chordis は、ZMK 上で親指シフト系・同時打鍵系の日本語入力�
 | `behaviors/chordis_state.c` | 統一状態スナップショット（`chordis_get_state()`）と ZMK イベント `zmk_chordis_state_changed` の差分発行 |
 | `behaviors/behavior_cdis_source.c` | 入力ソース（layer と OS 切替キー）の切替（`&cdis_src`） |
 | `behaviors/behavior_cdis_layer.c` | 接続先ごとのソースレイヤー有効／抑止切替（`&cdis_layer`） |
+| `behaviors/behavior_cdis_profile.c` | 接続先ごとの入力ソースプロファイル動的切替（`&cdis_prof`） |
 | `behaviors/behavior_cdis_passthrough.c` | modifier 等を包む passthrough adapter |
 | `behaviors/behavior_cdis_passthrough_hold.c` | 押下中のみの default layer passthrough |
 | `behaviors/behavior_cdis_passthrough_word.c` | 一時的な ASCII passthrough |

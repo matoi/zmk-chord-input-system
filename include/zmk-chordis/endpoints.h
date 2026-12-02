@@ -25,3 +25,8 @@
 #define CDIS_LAYER_TOGGLE  0
 #define CDIS_LAYER_ENABLE  1
 #define CDIS_LAYER_DISABLE 2
+
+/* &cdis_prof <arg> parameter constants (0..254 = explicit profile-id) */
+#define CDIS_PROF_NEXT  0x100
+#define CDIS_PROF_PREV  0x101
+#define CDIS_PROF_RESET 0x102

@@ -6,15 +6,26 @@ description: Chordis Endpoint Input Source Profile (groups child zmk,chord-input
 compatible: "zmk,chord-input-profile"
 
 properties:
+  profile-id:
+    type: int
+    description: |
+      Numeric profile identifier (0..254; 0xFF is reserved for reset/none).
+      When omitted, assigned sequentially in Devicetree instance order.
+      Duplicate or out-of-range profile-id values fail at build time.
+  label:
+    type: string
+    description: |
+      Optional UTF-8 display label (at most 24 bytes) reported to chordis-bridge
+      for menu display and preferred-profile selection.
   endpoints:
     type: array
     description: |
-      Endpoint IDs (CDIS_EP_USB, CDIS_EP_BLE(0..15)) that use this profile.
-      Omit to define the default (fallback) profile for endpoints without an
-      explicit profile assignment.
+      Endpoint IDs (CDIS_EP_USB, CDIS_EP_BLE(0..15)) that use this profile by
+      default. Omit to define the default (fallback) profile for endpoints
+      without an explicit profile assignment.
   suppress-layer-default:
     type: boolean
     description: |
-      When set, endpoints matching this profile start (and reset on host
-      disconnect, BYE, or non-layer liveness timeout) with source layer
+      When set, endpoints matching this profile by default start (and reset on
+      host disconnect, BYE, or endpoint liveness timeout) with source layer
       activation suppressed (default/normal layout mode).

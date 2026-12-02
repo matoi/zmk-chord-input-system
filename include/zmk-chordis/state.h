@@ -34,6 +34,7 @@
 #define CHORDIS_STATE_CHANGED_PT_WORD          (1u << 4) /* pt_word */
 #define CHORDIS_STATE_CHANGED_PENDING_OFF      (1u << 5) /* pending_off */
 #define CHORDIS_STATE_CHANGED_ENDPOINT         (1u << 6) /* endpoint */
+#define CHORDIS_STATE_CHANGED_PROFILE          (1u << 7) /* profile_id */
 
 /**
  * Snapshot of Chordis runtime state on the currently active output endpoint.
@@ -42,6 +43,7 @@ struct chordis_state {
     uint8_t source_id;      /* 0..=254, or CHORDIS_SOURCE_UNMAPPED (0xFF) */
     uint8_t active_layer;   /* 0 = default layer, 1..=254 = active source layer */
     uint8_t endpoint;       /* CDIS_EP_USB / CDIS_EP_BLE(0..15) / CDIS_EP_UNKNOWN */
+    uint8_t profile_id;     /* 0..=254, or CHORDIS_PROFILE_NONE (0xFF) */
     bool ime_on;            /* source_id != 0 && source_id != CHORDIS_SOURCE_UNMAPPED */
     bool layer_suppressed;  /* effective suppression: slot suppress_layer || no_source_layers */
     bool helper_known;      /* true when host sync helper is reachable on active endpoint */

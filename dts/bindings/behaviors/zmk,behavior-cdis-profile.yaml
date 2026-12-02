@@ -1,0 +1,8 @@
+# Copyright (c) 2026 The ZMK Contributors
+# SPDX-License-Identifier: MIT
+
+description: Chordis Input Source Profile Switch Behavior (&cdis_prof <arg>)
+
+compatible: "zmk,behavior-chord-input-profile"
+
+include: one_param.yaml

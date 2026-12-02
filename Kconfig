@@ -3,6 +3,7 @@ config ZMK_CHORDIS_CORE
     default y if DT_HAS_ZMK_BEHAVIOR_CHORD_INPUT_ENABLED || \
                  DT_HAS_ZMK_BEHAVIOR_CHORD_INPUT_SOURCE_ENABLED || \
                  DT_HAS_ZMK_BEHAVIOR_CHORD_INPUT_LAYER_ENABLED || \
+                 DT_HAS_ZMK_BEHAVIOR_CHORD_INPUT_PROFILE_ENABLED || \
                  DT_HAS_ZMK_BEHAVIOR_CHORD_INPUT_PASSTHROUGH_ENABLED || \
                  DT_HAS_ZMK_BEHAVIOR_CHORD_INPUT_PASSTHROUGH_HOLD_ENABLED || \
                  DT_HAS_ZMK_BEHAVIOR_CHORD_INPUT_PASSTHROUGH_WORD_ENABLED
@@ -23,6 +24,12 @@ config ZMK_BEHAVIOR_CHORDIS_LAYER
     bool
     default y
     depends on DT_HAS_ZMK_BEHAVIOR_CHORD_INPUT_LAYER_ENABLED
+    select ZMK_CHORDIS_CORE
+
+config ZMK_BEHAVIOR_CHORDIS_PROFILE
+    bool
+    default y
+    depends on DT_HAS_ZMK_BEHAVIOR_CHORD_INPUT_PROFILE_ENABLED
     select ZMK_CHORDIS_CORE
 
 config ZMK_BEHAVIOR_CHORDIS_PASSTHROUGH_WORD
@@ -86,11 +93,12 @@ config ZMK_CHORDIS_HOST_SYNC
     depends on !ZMK_SPLIT || ZMK_SPLIT_ROLE_CENTRAL
     help
       Adds a vendor-defined HID interface (Usage Page 0xFF9C, Usage 0x01,
-      8-byte Input/Output reports, protocol v3) over USB and/or BLE so a host
-      helper (chordis-bridge) can synchronize host OS input source IDs and any
-      layers configured via zmk,chord-input-source / zmk,chord-input-profile
-      nodes. Works both with Chordis layouts and standalone normal layouts.
-      Hosts without a helper continue to work normally via &cdis_src and &cdis_layer.
+      20-byte Input/Output reports, protocol v4) over USB and/or BLE so a host
+      helper (chordis-bridge) can synchronize host OS input source IDs, profile
+      selection, and any layers configured via zmk,chord-input-source /
+      zmk,chord-input-profile nodes. Works both with Chordis layouts and
+      standalone normal layouts. Hosts without a helper continue to work
+      normally via &cdis_src, &cdis_layer, and &cdis_prof.
 
 if ZMK_CHORDIS_HOST_SYNC
 

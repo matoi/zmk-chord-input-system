@@ -19,6 +19,8 @@
 #define CHORDIS_MAX_INPUT_SOURCES 16
 #define CHORDIS_MAX_PROFILES      8
 #define CHORDIS_SOURCE_UNMAPPED   0xFF
+#define CHORDIS_PROFILE_NONE      0xFF
+#define CHORDIS_PROFILE_LABEL_MAX 24
 
 struct chordis_input_source {
     uint8_t source_id; /* 0..=254 (CHORDIS_SOURCE_UNMAPPED is reserved) */
@@ -28,7 +30,9 @@ struct chordis_input_source {
 
 struct chordis_input_profile_view {
     const struct chordis_input_source *sources;
+    const char *label;      /* Optional UTF-8 display label (<= 24 bytes), "" when unset */
     uint32_t endpoint_mask; /* bit 0 = USB, bit 1..16 = BLE#0..15; 0 when is_default */
+    uint8_t profile_id;     /* 0..=254 (CHORDIS_PROFILE_NONE is reserved) */
     uint8_t source_count;
     bool is_default;
     bool suppress_layer_default;
@@ -37,6 +41,8 @@ struct chordis_input_profile_view {
 #ifdef CHORDIS_HOST_TEST
 struct chordis_input_profile {
     uint32_t endpoint_mask;
+    uint8_t profile_id;
+    const char *label;
     bool is_default;
     bool suppress_layer_default;
     struct chordis_input_source sources[CHORDIS_MAX_INPUT_SOURCES];
@@ -84,11 +90,30 @@ void chordis_sources_set_active_endpoint_slot(int slot_idx);
 int chordis_sources_get_active_endpoint_slot(void);
 
 /**
- * Resolve the effective profile view for a specific endpoint slot (or the
- * currently active slot), or NULL if none exists.
+ * Enumerate registered input source profiles (0..chordis_profile_count()-1).
  */
+size_t chordis_profile_count(void);
+const struct chordis_input_profile_view *chordis_profile_at(size_t index);
+int chordis_profile_index_by_id(uint8_t profile_id);
+bool chordis_profile_has_any_layer(const struct chordis_input_profile_view *profile);
+
+/**
+ * Resolve the DT default profile (ignoring runtime override) or the effective
+ * profile (respecting per-slot runtime override) for a slot / active slot.
+ */
+const struct chordis_input_profile_view *chordis_default_profile_for_slot(int slot_idx);
 const struct chordis_input_profile_view *chordis_profile_for_slot(int slot_idx);
 const struct chordis_input_profile_view *chordis_active_profile(void);
+
+/**
+ * Per-slot runtime profile selection (USB and BLE#0..15).
+ */
+int chordis_slot_get_profile_index(int slot_idx);
+uint8_t chordis_slot_get_profile_id(int slot_idx);
+bool chordis_slot_is_profile_overridden(int slot_idx);
+bool chordis_slot_set_profile_by_id(int slot_idx, uint8_t profile_id);
+bool chordis_slot_step_profile(int slot_idx, int delta);
+void chordis_slot_reset_profile(int slot_idx);
 
 /**
  * Return the DTS default suppress_layer value for the given slot (or active slot).

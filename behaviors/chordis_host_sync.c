@@ -35,6 +35,7 @@ enum chordis_probe_origin {
     CHORDIS_PROBE_NONE = 0,
     CHORDIS_PROBE_LOCAL_SRC,
     CHORDIS_PROBE_LOCAL_LAYER,
+    CHORDIS_PROBE_LOCAL_PROFILE,
     CHORDIS_PROBE_ENDPOINT,
 };
 
@@ -190,8 +191,10 @@ static uint8_t sync_engine_state_locked(void) {
 static void format_report_locked(uint8_t rsp_type,
                                  struct chordis_sync_endpoint sender,
                                  uint8_t extra_flags,
+                                 uint8_t extra_flags2,
                                  uint8_t rsp[CHORDIS_HOST_SYNC_REPORT_SIZE]) {
     uint8_t flags = extra_flags;
+    uint8_t flags2 = extra_flags2;
     uint8_t source_id = 0;
     bool ime_on = false;
     bool suppressed = false;
@@ -203,6 +206,8 @@ static void format_report_locked(uint8_t rsp_type,
         (source_id == 0) ||
         (source_id != CHORDIS_SYNC_SOURCE_UNMAPPED && chordis_source_find(source_id) != NULL);
     int active_layer = chordis_engine_get_active_layer();
+    int sender_slot = endpoint_to_slot(sender);
+    int profile_slot = (sender_slot >= 0) ? sender_slot : endpoint_to_slot(sync_active_ep);
 
     if (endpoints_equal(sender, sync_active_ep)) {
         flags |= CHORDIS_SYNC_FLAG_ME;
@@ -222,6 +227,9 @@ static void format_report_locked(uint8_t rsp_type,
     if (!has_layers) {
         flags |= CHORDIS_SYNC_FLAG_NO_SOURCE_LAYERS;
     }
+    if (chordis_slot_is_profile_overridden(profile_slot)) {
+        flags2 |= CHORDIS_SYNC_FLAG2_PROFILE_IS_OVERRIDE;
+    }
 
     memset(rsp, 0, CHORDIS_HOST_SYNC_REPORT_SIZE);
     rsp[0] = CHORDIS_HOST_SYNC_MAGIC_0;
@@ -232,11 +240,73 @@ static void format_report_locked(uint8_t rsp_type,
     rsp[5] = flags;
     rsp[6] = encode_sender(sender);
     rsp[7] = (active_layer > 0 && active_layer < 255) ? (uint8_t)active_layer : 0x00;
+    rsp[8] = chordis_slot_get_profile_id(profile_slot);
+    rsp[9] = (uint8_t)chordis_profile_count();
+    rsp[10] = flags2;
 }
 
 static void format_ack_locked(struct chordis_sync_endpoint sender,
                               uint8_t rsp[CHORDIS_HOST_SYNC_REPORT_SIZE]) {
-    format_report_locked(CHORDIS_SYNC_RSP_ACK, sender, 0, rsp);
+    format_report_locked(CHORDIS_SYNC_RSP_ACK, sender, 0, 0, rsp);
+}
+
+static void format_profile_report_locked(struct chordis_sync_endpoint sender,
+                                         uint8_t index, uint8_t chunk,
+                                         uint8_t rsp[CHORDIS_HOST_SYNC_REPORT_SIZE]) {
+    const struct chordis_input_profile_view *p = chordis_profile_at((size_t)index);
+    int sender_slot = endpoint_to_slot(sender);
+    int target_slot = (sender_slot >= 0) ? sender_slot : endpoint_to_slot(sync_active_ep);
+    const struct chordis_input_profile_view *ep_def = chordis_default_profile_for_slot(target_slot);
+    int active_idx = chordis_slot_get_profile_index(target_slot);
+
+    const char *label = (p != NULL && p->label != NULL) ? p->label : "";
+    size_t total_len = strlen(label);
+    if (total_len > CHORDIS_PROFILE_LABEL_MAX) {
+        total_len = CHORDIS_PROFILE_LABEL_MAX;
+    }
+    size_t offset = (size_t)chunk * CHORDIS_SYNC_PROFILE_CHUNK_SIZE;
+    size_t chunk_len = (offset < total_len) ? (total_len - offset) : 0u;
+    if (chunk_len > CHORDIS_SYNC_PROFILE_CHUNK_SIZE) {
+        chunk_len = CHORDIS_SYNC_PROFILE_CHUNK_SIZE;
+    }
+
+    uint8_t pflags = 0u;
+    if (p != NULL) {
+        if (p->is_default) {
+            pflags |= CHORDIS_SYNC_PROF_FLAG_IS_DEFAULT;
+        }
+        if (p->suppress_layer_default) {
+            pflags |= CHORDIS_SYNC_PROF_FLAG_SUPPRESS_DEFAULT;
+        }
+        if (chordis_profile_has_any_layer(p)) {
+            pflags |= CHORDIS_SYNC_PROF_FLAG_HAS_ANY_LAYER;
+        }
+        if (p == ep_def) {
+            pflags |= CHORDIS_SYNC_PROF_FLAG_IS_ENDPOINT_DEFAULT;
+        }
+        if (active_idx == (int)index) {
+            pflags |= CHORDIS_SYNC_PROF_FLAG_IS_ACTIVE;
+        }
+    }
+    if (chunk == 0u && total_len > CHORDIS_SYNC_PROFILE_CHUNK_SIZE) {
+        pflags |= CHORDIS_SYNC_PROF_FLAG_HAS_MORE;
+    }
+    if (chunk != 0u) {
+        pflags |= CHORDIS_SYNC_PROF_FLAG_CHUNK_1;
+    }
+
+    memset(rsp, 0, CHORDIS_HOST_SYNC_REPORT_SIZE);
+    rsp[0] = CHORDIS_HOST_SYNC_MAGIC_0;
+    rsp[1] = CHORDIS_HOST_SYNC_MAGIC_1;
+    rsp[2] = CHORDIS_HOST_SYNC_VERSION;
+    rsp[3] = CHORDIS_SYNC_RSP_PROFILE;
+    rsp[4] = index;
+    rsp[5] = (p != NULL) ? p->profile_id : CHORDIS_SYNC_PROFILE_NONE;
+    rsp[6] = pflags;
+    rsp[7] = (uint8_t)chunk_len;
+    if (chunk_len > 0u) {
+        memcpy(&rsp[8], label + offset, chunk_len);
+    }
 }
 
 static void probe_timeout_work_handler(struct k_work *work) {
@@ -285,8 +355,15 @@ static void probe_timeout_work_handler(struct k_work *work) {
         chordis_slot_set_suppress_layer(slot_idx, req_suppress);
         break;
 
+    case CHORDIS_PROBE_LOCAL_PROFILE:
+        /* Preserve the user's explicit &cdis_prof selection and current
+         * suppress_layer rather than snapping back 500 ms later. */
+        chordis_slot_set_suppress_layer(slot_idx, req_suppress);
+        break;
+
     case CHORDIS_PROBE_ENDPOINT:
     default:
+        chordis_slot_reset_profile(slot_idx);
         chordis_slot_reset_suppress_layer(slot_idx);
         if (is_active) {
             chordis_set_current_source_id(0);
@@ -304,6 +381,7 @@ static void probe_timeout_work_handler(struct k_work *work) {
 static void arm_probe_locked(int slot_idx, enum chordis_probe_origin origin,
                              uint8_t req_sid, bool req_suppress,
                              uint8_t evt_extra_flags,
+                             uint8_t evt_extra_flags2,
                              uint8_t evt_out[CHORDIS_HOST_SYNC_REPORT_SIZE]) {
     if (!probe_work_initialized) {
         k_work_init_delayable(&probe_timeout_work, probe_timeout_work_handler);
@@ -315,7 +393,8 @@ static void arm_probe_locked(int slot_idx, enum chordis_probe_origin origin,
     probe_layer_suppress = req_suppress;
 
     struct chordis_sync_endpoint target = slot_to_endpoint(slot_idx);
-    format_report_locked(CHORDIS_SYNC_RSP_EVT, target, evt_extra_flags, evt_out);
+    format_report_locked(CHORDIS_SYNC_RSP_EVT, target, evt_extra_flags,
+                         evt_extra_flags2, evt_out);
     k_work_reschedule(&probe_timeout_work,
                       K_MSEC(CONFIG_ZMK_CHORDIS_HOST_SYNC_PROBE_TIMEOUT_MS));
 }
@@ -366,7 +445,7 @@ static void on_local_src_pressed(uint8_t new_source_id, int64_t timestamp) {
     if (slot_idx >= 0 && sync_slots[slot_idx].helper_known) {
         arm_probe_locked(slot_idx, CHORDIS_PROBE_LOCAL_SRC, new_source_id,
                          chordis_slot_get_suppress_layer(slot_idx),
-                         CHORDIS_SYNC_FLAG_SYNC_REQ, evt);
+                         CHORDIS_SYNC_FLAG_SYNC_REQ, 0, evt);
         send_evt = true;
     }
     SYNC_UNLOCK();
@@ -393,7 +472,32 @@ static void on_local_layer_change(bool new_suppress_layer, int64_t timestamp) {
         arm_probe_locked(slot_idx, CHORDIS_PROBE_LOCAL_LAYER, source_id,
                          new_suppress_layer,
                          CHORDIS_SYNC_FLAG_SYNC_REQ | CHORDIS_SYNC_FLAG_LAYER_MODE_CHANGED,
-                         evt);
+                         0, evt);
+        send_evt = true;
+    }
+    SYNC_UNLOCK();
+
+    if (send_evt) {
+        dispatch_evt_unlocked(target, evt);
+    }
+}
+
+static void on_local_profile_change(uint8_t new_profile_id, int64_t timestamp) {
+    (void)new_profile_id;
+    (void)timestamp;
+    bool send_evt = false;
+    struct chordis_sync_endpoint target = sync_active_ep;
+    uint8_t evt[CHORDIS_HOST_SYNC_REPORT_SIZE];
+
+    SYNC_LOCK();
+    target = sync_active_ep;
+    int slot_idx = endpoint_to_slot(sync_active_ep);
+    uint8_t source_id = sync_engine_state_locked();
+    if (slot_idx >= 0 && sync_slots[slot_idx].helper_known) {
+        arm_probe_locked(slot_idx, CHORDIS_PROBE_LOCAL_PROFILE, source_id,
+                         chordis_slot_get_suppress_layer(slot_idx),
+                         CHORDIS_SYNC_FLAG_SYNC_REQ,
+                         CHORDIS_SYNC_FLAG2_PROFILE_CHANGED, evt);
         send_evt = true;
     }
     SYNC_UNLOCK();
@@ -413,6 +517,7 @@ void chordis_host_sync_init(void) {
 #endif
     memset(sync_slots, 0, sizeof(sync_slots));
     for (int i = 0; i < CHORDIS_SYNC_SLOT_COUNT; i++) {
+        chordis_slot_reset_profile(i);
         chordis_slot_reset_suppress_layer(i);
     }
     chordis_sources_set_active_endpoint_slot(endpoint_to_slot(sync_active_ep));
@@ -423,6 +528,7 @@ void chordis_host_sync_init(void) {
     chordis_register_local_source_change_cb(on_local_source_change);
     chordis_register_local_src_pressed_cb(on_local_src_pressed);
     chordis_register_local_layer_change_cb(on_local_layer_change);
+    chordis_register_local_profile_change_cb(on_local_profile_change);
 }
 
 void chordis_host_sync_set_initial_endpoint(struct chordis_sync_endpoint ep) {
@@ -456,7 +562,7 @@ void chordis_host_sync_set_active_endpoint(struct chordis_sync_endpoint ep,
         (void)sync_engine_state_locked();
         arm_probe_locked(slot_idx, CHORDIS_PROBE_ENDPOINT,
                          sync_slots[slot_idx].source_id, slot_sup,
-                         CHORDIS_SYNC_FLAG_SYNC_REQ, evt);
+                         CHORDIS_SYNC_FLAG_SYNC_REQ, 0, evt);
         send_evt = true;
     } else {
         chordis_set_current_source_id(0);
@@ -480,6 +586,7 @@ void chordis_host_sync_on_disconnect(struct chordis_sync_endpoint ep) {
         }
         sync_slots[slot_idx].helper_known = false;
         sync_slots[slot_idx].source_id = 0;
+        chordis_slot_reset_profile(slot_idx);
         chordis_slot_reset_suppress_layer(slot_idx);
         if (slot_idx == endpoint_to_slot(sync_active_ep) &&
             chordis_active_is_layer_suppressed() &&
@@ -506,8 +613,8 @@ void chordis_host_sync_handle_packet(
     }
 
     uint8_t cmd = req[3];
-    uint8_t source_id = req[4];
-    uint8_t req_flags = req[5];
+    uint8_t arg0 = req[4];
+    uint8_t arg1 = req[5];
     bool should_publish = false;
 
     SYNC_LOCK();
@@ -522,16 +629,16 @@ void chordis_host_sync_handle_packet(
         int slot_idx = endpoint_to_slot(sender);
         if (slot_idx >= 0) {
             bool suppress_layer =
-                (req_flags & CHORDIS_SYNC_REQ_FLAG_SUPPRESS_LAYER) != 0;
+                (arg1 & CHORDIS_SYNC_REQ_FLAG_SUPPRESS_LAYER) != 0;
             if (probe_slot == slot_idx) {
                 cancel_probe_locked();
             }
             sync_slots[slot_idx].helper_known = true;
-            sync_slots[slot_idx].source_id = source_id;
+            sync_slots[slot_idx].source_id = arg0;
             chordis_slot_set_suppress_layer(slot_idx, suppress_layer);
 
             if (endpoints_equal(sender, sync_active_ep)) {
-                apply_source_layer_locked(source_id, suppress_layer, timestamp);
+                apply_source_layer_locked(arg0, suppress_layer, timestamp);
                 (void)sync_engine_state_locked();
                 should_publish = true;
             }
@@ -548,6 +655,7 @@ void chordis_host_sync_handle_packet(
             }
             sync_slots[slot_idx].helper_known = false;
             sync_slots[slot_idx].source_id = 0;
+            chordis_slot_reset_profile(slot_idx);
             chordis_slot_reset_suppress_layer(slot_idx);
             if (endpoints_equal(sender, sync_active_ep) &&
                 chordis_active_is_layer_suppressed() &&
@@ -560,6 +668,45 @@ void chordis_host_sync_handle_packet(
             should_publish = true;
         }
         format_ack_locked(sender, rsp);
+        break;
+    }
+
+    case CHORDIS_SYNC_CMD_SET_PROFILE: {
+        int slot_idx = endpoint_to_slot(sender);
+        if (arg0 != CHORDIS_SYNC_PROFILE_NONE &&
+            chordis_profile_index_by_id(arg0) < 0) {
+            SYNC_UNLOCK();
+            chordis_host_sync_format_err(CHORDIS_SYNC_ERR_BAD_ARG, sender, rsp);
+            return;
+        }
+        if (slot_idx >= 0) {
+            if (!chordis_slot_set_profile_by_id(slot_idx, arg0)) {
+                SYNC_UNLOCK();
+                chordis_host_sync_format_err(CHORDIS_SYNC_ERR_BAD_ARG, sender, rsp);
+                return;
+            }
+            if (endpoints_equal(sender, sync_active_ep)) {
+                uint8_t cur_sid = sync_slots[slot_idx].helper_known
+                                      ? sync_slots[slot_idx].source_id
+                                      : chordis_get_current_source_id();
+                bool eff_sup = chordis_active_is_layer_suppressed();
+                apply_source_layer_locked(cur_sid, eff_sup, timestamp);
+                (void)sync_engine_state_locked();
+                should_publish = true;
+            }
+        }
+        format_ack_locked(sender, rsp);
+        break;
+    }
+
+    case CHORDIS_SYNC_CMD_GET_PROFILE: {
+        if ((size_t)arg0 >= chordis_profile_count() ||
+            arg1 >= CHORDIS_SYNC_PROFILE_MAX_CHUNKS) {
+            SYNC_UNLOCK();
+            chordis_host_sync_format_err(CHORDIS_SYNC_ERR_BAD_ARG, sender, rsp);
+            return;
+        }
+        format_profile_report_locked(sender, arg0, arg1, rsp);
         break;
     }
 

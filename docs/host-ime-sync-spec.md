@@ -1,9 +1,9 @@
 # ホスト IME 同期（Host IME Sync）設計仕様書
 
 > [!NOTE]
-> この文書は、`zmk-chord-input-system`（Chordis）とホスト OS 側 `chordis-bridge` 間で入力ソース ID およびレイヤー抑止状態を同期する拡張機能の **設計仕様書** です（プロトコル v3：接続先別プロファイル・キーボード単体 `&cdis_layer` 双方向同期・オンデマンド未到達検知対応）。
+> この文書は、`zmk-chord-input-system`（Chordis）とホスト OS 側 `chordis-bridge` 間で入力ソース ID・レイヤー抑止状態・動的プロファイル切替（USB・BLE 両対応）を同期する拡張機能の **設計仕様書** です（プロトコル v4：20 byte 固定バイナリ・接続先別プロファイル動的切替・`&cdis_layer` / `&cdis_prof` 双方向同期・オンデマンド未到達検知対応）。
 >
-> 入力エンジン上の規範動作は [docs/chordis-spec.md](chordis-spec.md)（§7, §10, §12）に定義されており、この文書は通信プロトコル（8 byte Raw HID）およびホスト側 `chordis-bridge` の仕様を定める。
+> 入力エンジン上の規範動作は [docs/chordis-spec.md](chordis-spec.md)（§7, §10, §12）に定義されており、この文書は通信プロトコル（20 byte Raw HID）およびホスト側 `chordis-bridge` の仕様を定める。
 
 ---
 
@@ -119,55 +119,89 @@ flowchart LR
 - **HID レポートディスクリプタ**:
   - Usage Page: `0xFF9C`（`zmk-raw-hid`=`0xFF60`、`zmk-gaze-switch`=`0xFF9A` と非重複）
   - Usage: `0x01`
-  - Report Size: **8 byte**（Input / Output 各 1 本、Report ID なし）
-  - USB Full Speed 最小パケット（8 byte）および BLE 最小 ATT MTU（23 byte）に分割なし 1 パケットで収まる。
+  - Report Size: **20 byte**（Input / Output 各 1 本、Report ID なし）
+  - USB Full Speed 最大パケット（64 byte）および BLE 最小 ATT MTU（23 byte、GATT ペイロード上限 20 byte）に分割なし 1 パケットで収まる。
 
-### 3.2 プロトコル仕様（v3・8 byte 固定バイナリ・最小双方向）
+### 3.2 プロトコル仕様（v4・20 byte 固定バイナリ・最小双方向）
 
 > [!NOTE]
-> プロトコル v3（`VERSION = 0x03`）では、v2 の数値入力ソース ID（`0..=254`, `0xFF` = 未マップ）と `SUPPRESS_LAYER` を引き継ぎつつ、Keyboard → Host の自発通知 **`EVT` (`0x02`)**（`SYNC_REQ` / `LAYER_MODE_CHANGED`）を追加している。旧 v1 / v2 との後方互換は持たず、バージョン不一致時は `ERR(bad header/ver)` で明示的に拒否する（旧 v2 bridge は `EVT` に応答できず誤って未到達判定になるため）。
+> プロトコル v4（`VERSION = 0x04`、`REPORT_SIZE = 20`）では、v3 の数値入力ソース ID・`SUPPRESS_LAYER`・自発通知 `EVT` を引き継ぎつつ、接続先スロット（USB / BLE 両対応）での動的プロファイル切替（`CMD_SET_PROFILE`）、プロファイル一覧および UTF-8 ラベル照会（`CMD_GET_PROFILE` / `RSP_PROFILE`）、および `ACK` / `EVT` への `profile_id` / `profile_count` / `flags2` 同梱を追加している。旧 v1〜v3 との後方互換は持たず、バージョン不一致時は `ERR(bad header/ver)` で明示的に拒否する。
 
-#### Host → Keyboard（Output Report, 8 byte）
-
-| Byte | フィールド | 値 |
-| :-: | --- | --- |
-| 0–1 | `magic` | `0x43, 0x53`（`"CS"`） |
-| 2 | `version` | `0x03` |
-| 3 | `type` | `0x01`=`QUERY`（ハンドシェイク・読み取り専用照会）、`0x02`=`SOURCE`（入力ソース ID およびフラグ通知）、`0x03`=`BYE`（ヘルパー終了／一時停止通知） |
-| 4 | `source_id` | **ホスト側マッピング済みの数値入力ソース ID**（`0..=254`、未マップは `0xFF`）※`SOURCE` 時のみ有効、それ以外は `0` |
-| 5 | `flags` | `SOURCE` 時のみ有効（それ以外は `0`）：bit0=`SUPPRESS_LAYER`（`0`=レイヤー自動連動、`1`=`source_id` のみ同期し同期対象レイヤーを有効化しない）、bit1–7=`0`（予約） |
-| 6–7 | `reserved` | `0x00`（将来の拡張用予約） |
-
-#### Keyboard → Host（Input Report, 8 byte）
+#### Host → Keyboard（Output Report, 20 byte）
 
 | Byte | フィールド | 値 |
 | :-: | --- | --- |
 | 0–1 | `magic` | `0x43, 0x53`（`"CS"`） |
-| 2 | `version` | `0x03` |
-| 3 | `type` | `0x01`=`ACK`（正常応答）、`0x02`=`EVT`（キーボード自発通知）、`0xFF`=`ERR`（エラー） |
+| 2 | `version` | `0x04` |
+| 3 | `type` | `0x01`=`QUERY`（読み取り専用ハンドシェイク）、`0x02`=`SOURCE`（入力ソース ID および抑止フラグ通知）、`0x03`=`BYE`（終了／一時停止通知）、`0x04`=`SET_PROFILE`（送信元スロットの動的プロファイル切替）、`0x05`=`GET_PROFILE`（プロファイル情報・ラベル照会） |
+| 4 | `arg0` | `SOURCE`: `source_id`（`0..=254` または `0xFF`）<br/>`SET_PROFILE`: `profile_id`（`0..=254`、または `0xFF` = DT 既定リセット）<br/>`GET_PROFILE`: プロファイル配列インデックス `index`（`0..profile_count-1`）<br/>その他は `0` |
+| 5 | `arg1` / `flags` | `SOURCE`: bit0=`SUPPRESS_LAYER`、bit1–7=`0`<br/>`GET_PROFILE`: ラベルチャンク番号 `chunk`（`0` = 先頭 12 byte、`1` = 続き 12 byte）<br/>その他は `0` |
+| 6–19 | `reserved` | `0x00`（将来の拡張用予約） |
+
+#### Keyboard → Host（Input Report, 20 byte）
+
+##### `RSP_ACK` (`0x01`) / `RSP_EVT` (`0x02`)
+
+| Byte | フィールド | 値 |
+| :-: | --- | --- |
+| 0–1 | `magic` | `0x43, 0x53`（`"CS"`） |
+| 2 | `version` | `0x04` |
+| 3 | `type` | `0x01`=`ACK`（正常応答）、`0x02`=`EVT`（キーボード自発通知） |
 | 4 | `source_id` | キーボードが認識しているアクティブな論理 `source_id`（`0..=254` または `0xFF`） |
-| 5 | `flags` / `err` | `ACK` / `EVT` 共通ビットフラグ：bit0=`me`, bit1=`pt_word`, bit2=`pending_off`, bit3=`layer_suppressed`（レイヤー抑止またはソースレイヤー未定義）, bit4=`source_registered`（現在 `source_id` が登録済み；`0` は常に `1`、`0xFF` は `0`）, bit5=`no_source_layers`（現在プロファイルの non-default ソースレイヤー定義が 0 件）、bit6=`sync_req`（`EVT` 時：最新 `SOURCE` の無条件返信要求）、bit7=`layer_mode_changed`（`EVT` 時：キーボード側 `&cdis_layer` による `layer_suppressed` 変更の反映要求）<br/>`ERR` 時：`0x01`=bad header/ver, `0x02`=bad cmd, `0x03`=busy |
+| 5 | `flags` | bit0=`me`, bit1=`pt_word`, bit2=`pending_off`, bit3=`layer_suppressed`, bit4=`source_registered`, bit5=`no_source_layers`, bit6=`sync_req`（`EVT` 時）, bit7=`layer_mode_changed`（`EVT` 時） |
 | 6 | `sender` | `0x00`=USB、`0x10..0x1F`=BLE プロファイル `0..15`、`0xFF`=不明 |
-| 7 | `active_layer` | `ACK` / `EVT` 時：現在有効な非デフォルトソースレイヤー番号（`0` = default layer、`1..=254` = アクティブなソースレイヤー）。`ERR` 時は `0x00` |
+| 7 | `active_layer` | 現在有効な非デフォルトソースレイヤー番号（`0` = default layer、`1..=254` = アクティブなソースレイヤー） |
+| 8 | `profile_id` | 送信元スロット（アクティブ時は現在スロット）の有効プロファイル ID（`0..=254`、未定義時は `0xFF`） |
+| 9 | `profile_count` | キーボードに定義されているプロファイル総数（`0..=8`） |
+| 10 | `flags2` | 拡張フラグ：bit0=`profile_changed`（`EVT` 時：キーボード側 `&cdis_prof` によるプロファイル変更）、bit1=`profile_is_override`（送信元スロットが DT 既定から上書き中）、bit2–7=`0`（予約） |
+| 11–19 | `reserved` | `0x00`（将来の拡張用予約） |
+
+##### `RSP_PROFILE` (`0x03`, `CMD_GET_PROFILE` への応答)
+
+| Byte | フィールド | 値 |
+| :-: | --- | --- |
+| 0–1 | `magic` | `0x43, 0x53`（`"CS"`） |
+| 2 | `version` | `0x04` |
+| 3 | `type` | `0x03`=`RSP_PROFILE` |
+| 4 | `index` | 要求されたテーブルインデックス（`0..profile_count-1`） |
+| 5 | `profile_id` | 当該プロファイルの `profile-id`（`0..=254`） |
+| 6 | `flags` | bit0=`is_default`（フォールバックプロファイル）, bit1=`suppress_layer_default`, bit2=`has_any_layer`, bit3=`is_endpoint_default`（送信元エンドポイントの DT 既定）, bit4=`is_active`（送信元スロットで現在選択中）, bit5=`has_more`（`chunk == 0` かつ `label` が 12 byte 超）, bit6=`chunk` (`0` or `1`), bit7=`0` |
+| 7 | `chunk_len` | このパケットに含まれる UTF-8 ラベル断片長（`0..=12`） |
+| 8–19 | `label_chunk` | UTF-8 ラベル断片（最大 12 byte、残余は `0x00` パディング） |
+
+##### `RSP_ERR` (`0xFF`)
+
+| Byte | フィールド | 値 |
+| :-: | --- | --- |
+| 0–1 | `magic` | `0x43, 0x53`（`"CS"`） |
+| 2 | `version` | `0x04` |
+| 3 | `type` | `0xFF`=`ERR` |
+| 4 | `source_id` | 現在のアクティブ論理 `source_id` |
+| 5 | `err` | `0x01`=bad header/ver, `0x02`=bad cmd, `0x03`=busy, `0x04`=bad arg（未登録 `profile_id` / 範囲外 `index`・`chunk`） |
+| 6 | `sender` | 送信元エンドポイント |
+| 7–19 | `reserved` | `0x00` |
 
 #### 送受信ルール
 
-- **1 req = 1 resp ＋ 自発 `EVT`**: `QUERY` / `SOURCE` / `BYE` の全コマンドに対してキーボードは 1 件の `ACK`（または `ERR`）を返す（`pt_word` 中に `SOURCE` によるレイヤー解除を無視したときも必ず `ACK` を返す。アプリ終了時の `BYE` はホストが `ACK` を待たず閉じてよい）。これに加え、キーボードは `helper_known == true` のアクティブスロットで `&cdis_src`・`&cdis_layer`・エンドポイント切替が発生したときのみ `EVT` を自発送信する。
+- **1 req = 1 resp ＋ 自発 `EVT`**: 全コマンドに対してキーボードは 1 件の `ACK` / `RSP_PROFILE` / `ERR` を返す。これに加え、キーボードは `helper_known == true` のアクティブスロットで `&cdis_src`・`&cdis_layer`・`&cdis_prof`・エンドポイント切替が発生したときのみ `EVT` を自発送信する。
+- **低遅延ハンドシェイク順序（`SOURCE` 先行＋裏で `GET_PROFILE`）**:
+  - 接続時、ホストは `QUERY -> ACK` でバージョン（v4）を確認した直後に、**まず現在の `SOURCE(actual_id, flags)` を即座に送信して入力ソース同期を最速完了**させる（`config.toml` に数値 `profile` が指定されており `ack.profile_id` と異なる場合のみ、必要なら直後に `SET_PROFILE`）。
+  - 初回 `SOURCE` の `ACK` 受信後、`ack.profile_count > 0` であればバックグラウンドで `GET_PROFILE(index, chunk)` を順に取得してセッションキャッシュを構築する（12 byte 以下のラベルは 1 往復/件、13〜24 byte は 2 往復/件）。
+  - 取得完了時、`config.toml` の `profile`（数値またはラベル文字列）が指定されておりキーボード側のプロファイル一覧に一致する項目が存在し、かつ未適用であれば `CMD_SET_PROFILE` を 1 回送信して自動切替する。
 - **オンデマンド未到達検知（既定 500 ms）**:
   - キーボードは `EVT(SYNC_REQ)` 送信と同時に未到達タイマー（`CONFIG_ZMK_CHORDIS_HOST_SYNC_PROBE_TIMEOUT_MS`、既定 500 ms）を開始する。
   - ホストが `EVT` を受信したときの処理：
-    - `SessionPhase::Ready`：`LAYER_MODE_CHANGED` が `1` なら `chord_layer_disabled = evt.flags.layer_suppressed` を更新（メニューバー UI へ即時反映、`config.toml` は変更しない）し全 `Ready` セッションへ `SOURCE` を配信。`SYNC_REQ` のみなら送信元セッションへ無条件で現在の `SOURCE(actual_id, flags)` を返信する。
+    - `SessionPhase::Ready`：送信元セッションの `last_ack` を更新。`LAYER_MODE_CHANGED` が `1` なら当該セッションの `suppress_layer = evt.flags.layer_suppressed` を更新（メニューバー UI へ即時反映、`config.toml` は変更しない）し当該セッションへ `SOURCE` を返信。`PROFILE_CHANGED` または `SYNC_REQ` 時も送信元セッションへ無条件で現在の `SOURCE(actual_id, session.suppress_layer)` を返信する。
     - `SessionPhase::Probing`：`in_flight` が無ければ即座に `QUERY` を送信してハンドシェイクを進める。
     - `SessionPhase::Paused` / `VersionMismatch`：無視する。
-  - キーボードが期限内に `SOURCE` を受信すればタイマーを解除する。期限内に受信できなければ bridge 未到達と確定し、`helper_known = false` へ自動復帰する（`&cdis_src` 起点なら `suppress_layer` をプロファイル既定値へ戻して直前要求ソースのレイヤーを反映、`&cdis_layer` 起点なら選択した `suppress_layer` を維持、エンドポイント切替起点なら `source_id = 0`・プロファイル既定値・default layer へリセット）。
+  - キーボードが期限内に `SOURCE` を受信すればタイマーを解除する。期限内に受信できなければ bridge 未到達と確定し、`helper_known = false` へ自動復帰する（`&cdis_src` 起点なら `suppress_layer` を現在有効プロファイルの既定値へ戻して直前要求ソースのレイヤーを反映、`&cdis_layer` / `&cdis_prof` 起点ならユーザー選択を維持、エンドポイント切替起点なら `profile_override` 解除・`source_id = 0`・既定 `suppress_layer`・default layer へリセット）。
 - **ハンドシェイク・`helper_known` 遷移・初回リトライ**:
-  - `QUERY` は副作用なしの純粋な状態照会とし、`helper_known` を変更しない。有効な **`SOURCE` コマンドを受信した時点で `helper_known = true` かつ `{ source_id, suppress_layer }` 有効** とする。
-  - ホスト接続時は `QUERY` → `ACK`（`"CS"` + ver `3`）で対象キーボードを検証し、直ちに現在の実測 `source_id` と `flags` を `SOURCE(actual_id, flags)` で送る。BLE 接続直後は CCCD 完了前に初回 `QUERY` が失敗し得るため、応答がないデバイスを数秒おいてリトライする。
-- **`suppress_layer` の同期トリガーとフェイルセーフ**:
-  - **必須送信**: キーボード接続時（`QUERY` 成功直後および `Resume` 時）・ホスト側設定変更時（チェックボックス切替／`Reload Config`）・キーボードからの `EVT(SYNC_REQ)` / `EVT(LAYER_MODE_CHANGED)` 受信時・復帰再同期時（アプリ切替／スリープ復帰／画面ロック解除／手動 `Sync Now`）に必ず `SOURCE(actual_id, flags)` を送信する。
-  - **フェイルセーフ**: 通常の OS 入力ソース変化時に送る `SOURCE` パケットの byte 5 にも常に現在の `flags` を同梱する。
-- **ホスト側畳み込み（coalescing）**: `ACK` 待ち中に連続して `source_id` または `suppress_layer` が変わった場合は、最新の `(source_id, suppress_layer)` 1 件だけに畳み込んで `ACK` 受信後に送信する。
-- **一時停止（Pause）とバージョン不一致**: メニューバーで一時停止した際は全セッションへ `BYE` を送ってキーボードを手動モード（`helper_known = false`、プロファイル既定 `suppress_layer`）へ退避させ、再開時に `QUERY` → `SOURCE` からやり直す。`ERR(bad header/ver)` を受けたデバイス（v1 / v2 ファームウェア含む）はバージョン不一致として UI 通知し、無限リトライしない。
+  - `QUERY` および `GET_PROFILE` は副作用なしの純粋な読み取り照会とし、`helper_known` を変更しない。有効な **`SOURCE` コマンドを受信した時点で `helper_known = true` かつ `{ source_id, suppress_layer }` 有効** とする。
+  - BLE 接続直後は CCCD 完了前に初回 `QUERY` が失敗し得るため、応答がないデバイスを数秒おいてリトライする。
+- **`suppress_layer`・`profile` のセッション単位管理と畳み込み**:
+  - セッションごとに独立した `suppress_layer`（初期値は `config.disable_chord_layer`）とキャッシュ済みプロファイル一覧を保持する。
+  - `ACK` 待ち中に連続して `source_id` または `suppress_layer` が変わった場合は最新 1 件に畳み込み、ユーザー操作の `SET_PROFILE` は別スロット（`pending_profile`）で優先送信してから最新 `SOURCE` を送る。
+- **一時停止（Pause）とバージョン不一致**: メニューバーで一時停止した際は全セッションへ `BYE` を送ってキーボードを手動モード（`helper_known = false`、プロファイル・`suppress_layer` 既定復帰）へ退避させ、再開時に `QUERY` → `SOURCE` → `GET_PROFILE` からやり直す。`ERR(bad header/ver)` を受けたデバイス（v1〜v3 ファームウェア含む）はバージョン不一致として UI 通知し、無限リトライしない。
 
 ### 3.3 複数キーボード同時接続の仕様
 

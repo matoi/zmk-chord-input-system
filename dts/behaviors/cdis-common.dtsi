@@ -66,6 +66,12 @@
             compatible = "zmk,behavior-chord-input-layer";
             #binding-cells = <1>;
         };
+
+        /* === Input source profile switch (&cdis_prof <profile_id|CDIS_PROF_*>) === */
+        cdis_prof: cdis_prof {
+            compatible = "zmk,behavior-chord-input-profile";
+            #binding-cells = <1>;
+        };
     };
 };
 

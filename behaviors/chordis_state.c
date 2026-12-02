@@ -71,6 +71,7 @@ static void build_state_snapshot(struct chordis_state *out) {
     out->source_id = source_id;
     out->active_layer = active_layer;
     out->endpoint = chordis_endpoint_slot_to_id(slot);
+    out->profile_id = chordis_slot_get_profile_id(slot);
     out->ime_on = ime_on;
     out->layer_suppressed = suppressed;
     out->helper_known = helper_known;
@@ -107,6 +108,9 @@ static uint16_t compute_state_diff(const struct chordis_state *prev,
     }
     if (prev->endpoint != curr->endpoint) {
         changed |= CHORDIS_STATE_CHANGED_ENDPOINT;
+    }
+    if (prev->profile_id != curr->profile_id) {
+        changed |= CHORDIS_STATE_CHANGED_PROFILE;
     }
 
     return changed;
@@ -147,7 +151,8 @@ void chordis_state_publish(void) {
                   CHORDIS_STATE_CHANGED_HELPER_KNOWN |
                   CHORDIS_STATE_CHANGED_PT_WORD |
                   CHORDIS_STATE_CHANGED_PENDING_OFF |
-                  CHORDIS_STATE_CHANGED_ENDPOINT;
+                  CHORDIS_STATE_CHANGED_ENDPOINT |
+                  CHORDIS_STATE_CHANGED_PROFILE;
         last_published_state = snap;
         last_published_valid = true;
     } else {

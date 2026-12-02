@@ -507,6 +507,9 @@ extern const struct device __test_dev_zmk_behavior_chord_input_passthrough_word_
 #define TEST_DT_NODE_zmk_chord_input_profile_1 prof_ipad
 
 /* prof_win: BLE#1 (17 = CDIS_EP_BLE(1)), keycodes INT5 / INT4, layer 3 */
+#define TEST_DT_HAS_prof_win_profile_id 0
+#define TEST_DT_HAS_prof_win_label 1
+#define TEST_DT_PROP_prof_win_label "Win NICOLA"
 #define TEST_DT_HAS_prof_win_endpoints 1
 #define TEST_DT_LEN_prof_win_endpoints 1
 #define TEST_DT_FOREACH_ELEM_prof_win_endpoints(node, prop, fn) fn(node, prop, 0)
@@ -526,7 +529,11 @@ extern const struct device __test_dev_zmk_behavior_chord_input_passthrough_word_
 #define TEST_DT_PROP_prof_win_ja_layer     3
 #define TEST_DT_PROP_prof_win_ja_keycode   LC(J)
 
-/* prof_ipad: BLE#2 (18 = CDIS_EP_BLE(2)), suppress-layer-default = true */
+/* prof_ipad: BLE#2 (18 = CDIS_EP_BLE(2)), suppress-layer-default = true, explicit profile-id = 5 */
+#define TEST_DT_HAS_prof_ipad_profile_id 1
+#define TEST_DT_PROP_prof_ipad_profile_id 5
+#define TEST_DT_HAS_prof_ipad_label 1
+#define TEST_DT_PROP_prof_ipad_label "iPad Default Mode"
 #define TEST_DT_HAS_prof_ipad_endpoints 1
 #define TEST_DT_LEN_prof_ipad_endpoints 1
 #define TEST_DT_FOREACH_ELEM_prof_ipad_endpoints(node, prop, fn) fn(node, prop, 0)
@@ -556,6 +563,11 @@ extern const struct device __test_dev_zmk_behavior_chord_input_passthrough_word_
 #define TEST_DT_FOREACH_zmk_behavior_chord_input_layer(fn) fn(0)
 #define TEST_DT_NODE_zmk_behavior_chord_input_layer_0 clayer_0
 #define TEST_DT_DEVNAME_clayer_0 "cdis_layer"
+
+/* ── zmk,behavior-chord-input-profile (1 instance) ──────────── */
+#define TEST_DT_FOREACH_zmk_behavior_chord_input_profile(fn) fn(0)
+#define TEST_DT_NODE_zmk_behavior_chord_input_profile_0 cprof_0
+#define TEST_DT_DEVNAME_cprof_0 "cdis_prof"
 
 /* ── zmk,behavior-chord-input-passthrough (2 instances) ─────── */
 #define TEST_DT_FOREACH_zmk_behavior_chord_input_passthrough(fn) fn(0) fn(1)

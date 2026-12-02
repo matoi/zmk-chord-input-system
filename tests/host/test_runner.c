@@ -2573,8 +2573,9 @@ static void sync_make_req(uint8_t out[CHORDIS_HOST_SYNC_REPORT_SIZE],
     out[4] = source_id;
 }
 
-static void sync_make_source_req(uint8_t out[8], uint8_t source_id, uint8_t flags) {
-    memset(out, 0, 8);
+static void sync_make_source_req(uint8_t out[CHORDIS_HOST_SYNC_REPORT_SIZE],
+                                 uint8_t source_id, uint8_t flags) {
+    memset(out, 0, CHORDIS_HOST_SYNC_REPORT_SIZE);
     out[0] = CHORDIS_HOST_SYNC_MAGIC_0;
     out[1] = CHORDIS_HOST_SYNC_MAGIC_1;
     out[2] = CHORDIS_HOST_SYNC_VERSION;
@@ -2588,7 +2589,7 @@ static void test_host_sync_query_is_read_only(void) {
     sync_init_default_sources();
     chordis_host_sync_set_initial_endpoint(chordis_sync_ep_usb());
 
-    uint8_t req[8], rsp[8];
+    uint8_t req[CHORDIS_HOST_SYNC_REPORT_SIZE], rsp[CHORDIS_HOST_SYNC_REPORT_SIZE];
     sync_make_req(req, CHORDIS_SYNC_CMD_QUERY, 0);
     chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 10, rsp);
 
@@ -2607,7 +2608,7 @@ static void test_host_sync_rejects_bad_packets(void) {
     TEST_BEGIN("host-sync: bad header, v1 version, short len, and unknown cmd return ERR");
     sync_init_default_sources();
 
-    uint8_t req[8] = {0}, rsp[8] = {0};
+    uint8_t req[CHORDIS_HOST_SYNC_REPORT_SIZE] = {0}, rsp[CHORDIS_HOST_SYNC_REPORT_SIZE] = {0};
     /* Bad magic */
     chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 0, rsp);
     CHECK(rsp[3] == CHORDIS_SYNC_RSP_ERR && rsp[5] == CHORDIS_SYNC_ERR_BAD_HEADER,
@@ -2650,7 +2651,7 @@ static void test_host_sync_ime_on_off_no_keycode(void) {
     sync_init_default_sources();
     chordis_host_sync_set_initial_endpoint(chordis_sync_ep_usb());
 
-    uint8_t req[8], rsp[8];
+    uint8_t req[CHORDIS_HOST_SYNC_REPORT_SIZE], rsp[CHORDIS_HOST_SYNC_REPORT_SIZE];
     sync_make_req(req, CHORDIS_SYNC_CMD_SOURCE, 1);
     chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 10, rsp);
 
@@ -2677,7 +2678,7 @@ static void test_host_sync_off_cancels_pending_kana_and_thumb(void) {
     sync_init_default_sources();
     chordis_host_sync_set_initial_endpoint(chordis_sync_ep_usb());
 
-    uint8_t req[8], rsp[8];
+    uint8_t req[CHORDIS_HOST_SYNC_REPORT_SIZE], rsp[CHORDIS_HOST_SYNC_REPORT_SIZE];
     sync_make_req(req, CHORDIS_SYNC_CMD_SOURCE, 1);
     chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 0, rsp);
 
@@ -2709,7 +2710,7 @@ static void test_host_sync_off_deferred_during_mod_and_cancelled_by_on(void) {
     sync_init_default_sources();
     chordis_host_sync_set_initial_endpoint(chordis_sync_ep_usb());
 
-    uint8_t req[8], rsp[8];
+    uint8_t req[CHORDIS_HOST_SYNC_REPORT_SIZE], rsp[CHORDIS_HOST_SYNC_REPORT_SIZE];
     sync_make_req(req, CHORDIS_SYNC_CMD_SOURCE, 1);
     chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 0, rsp);
 
@@ -2739,7 +2740,7 @@ static void test_host_sync_off_sync_complete_on_press_prevents_race(void) {
     sync_init_default_sources();
     chordis_host_sync_set_initial_endpoint(chordis_sync_ep_usb());
 
-    uint8_t req[8], rsp[8];
+    uint8_t req[CHORDIS_HOST_SYNC_REPORT_SIZE], rsp[CHORDIS_HOST_SYNC_REPORT_SIZE];
     sync_make_req(req, CHORDIS_SYNC_CMD_SOURCE, 1);
     chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 0, rsp);
 
@@ -2764,7 +2765,7 @@ static void test_host_sync_off_deferred_during_builtin_hold_tap(void) {
     sync_init_default_sources();
     chordis_host_sync_set_initial_endpoint(chordis_sync_ep_usb());
 
-    uint8_t req[8], rsp[8];
+    uint8_t req[CHORDIS_HOST_SYNC_REPORT_SIZE], rsp[CHORDIS_HOST_SYNC_REPORT_SIZE];
     sync_make_req(req, CHORDIS_SYNC_CMD_SOURCE, 1);
     chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 0, rsp);
 
@@ -2800,7 +2801,7 @@ static void test_host_sync_off_deferred_during_release_retry(void) {
     sync_init_default_sources();
     chordis_host_sync_set_initial_endpoint(chordis_sync_ep_usb());
 
-    uint8_t req[8], rsp[8];
+    uint8_t req[CHORDIS_HOST_SYNC_REPORT_SIZE], rsp[CHORDIS_HOST_SYNC_REPORT_SIZE];
     sync_make_req(req, CHORDIS_SYNC_CMD_SOURCE, 1);
     chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 0, rsp);
 
@@ -2828,7 +2829,7 @@ static void test_host_sync_auto_off_priority_over_host_sync(void) {
     sync_init_default_sources();
     chordis_host_sync_set_initial_endpoint(chordis_sync_ep_usb());
 
-    uint8_t req[8], rsp[8];
+    uint8_t req[CHORDIS_HOST_SYNC_REPORT_SIZE], rsp[CHORDIS_HOST_SYNC_REPORT_SIZE];
     sync_make_req(req, CHORDIS_SYNC_CMD_SOURCE, 1);
     chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 0, rsp);
 
@@ -2858,7 +2859,7 @@ static void test_host_sync_pt_word_coordination(void) {
     sync_init_default_sources();
     chordis_host_sync_set_initial_endpoint(chordis_sync_ep_usb());
 
-    uint8_t req[8], rsp[8];
+    uint8_t req[CHORDIS_HOST_SYNC_REPORT_SIZE], rsp[CHORDIS_HOST_SYNC_REPORT_SIZE];
     sync_make_req(req, CHORDIS_SYNC_CMD_SOURCE, 1);
     chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 0, rsp);
 
@@ -2904,7 +2905,7 @@ static void test_host_sync_multi_host_and_disconnect(void) {
     sync_init_default_sources();
     chordis_host_sync_set_initial_endpoint(chordis_sync_ep_usb());
 
-    uint8_t req[8], rsp[8];
+    uint8_t req[CHORDIS_HOST_SYNC_REPORT_SIZE], rsp[CHORDIS_HOST_SYNC_REPORT_SIZE];
 
     /* USB active -> ON (source 1) */
     sync_make_req(req, CHORDIS_SYNC_CMD_SOURCE, 1);
@@ -2958,7 +2959,7 @@ static void test_host_sync_unknown_sender_ignored(void) {
     sync_init_default_sources();
     chordis_host_sync_set_initial_endpoint(chordis_sync_ep_usb());
 
-    uint8_t req[8], rsp[8];
+    uint8_t req[CHORDIS_HOST_SYNC_REPORT_SIZE], rsp[CHORDIS_HOST_SYNC_REPORT_SIZE];
     sync_make_req(req, CHORDIS_SYNC_CMD_SOURCE, 1);
     chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_ble(-1), 10, rsp);
     CHECK(rsp[3] == CHORDIS_SYNC_RSP_ACK, "ACK returned");
@@ -2974,7 +2975,7 @@ static void test_host_sync_local_toggle_updates_slot_and_clears_pending_off(void
     sync_init_default_sources();
     chordis_host_sync_set_initial_endpoint(chordis_sync_ep_usb());
 
-    uint8_t req[8], rsp[8];
+    uint8_t req[CHORDIS_HOST_SYNC_REPORT_SIZE], rsp[CHORDIS_HOST_SYNC_REPORT_SIZE];
     /* Mark USB helper known in source 0 state */
     sync_make_req(req, CHORDIS_SYNC_CMD_SOURCE, 0);
     chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 0, rsp);
@@ -3014,7 +3015,7 @@ static void test_host_sync_suppress_layer_separates_ime_and_layer(void) {
     test_state_event_count = 0;
     chordis_state_register_event_cb_for_test(test_state_event_recorder);
 
-    uint8_t req[8], rsp[8];
+    uint8_t req[CHORDIS_HOST_SYNC_REPORT_SIZE], rsp[CHORDIS_HOST_SYNC_REPORT_SIZE];
     /* SOURCE 1 + SUPPRESS_LAYER: layer stays OFF, but source_id=1 & ime_on=true & layer_suppressed=true */
     sync_make_source_req(req, 1, CHORDIS_SYNC_REQ_FLAG_SUPPRESS_LAYER);
     chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 10, rsp);
@@ -3087,7 +3088,7 @@ static void test_host_sync_default_layer_auto_off_emits_lang2_only(void) {
     test_state_event_count = 0;
     chordis_state_register_event_cb_for_test(test_state_event_recorder);
 
-    uint8_t req[8], rsp[8];
+    uint8_t req[CHORDIS_HOST_SYNC_REPORT_SIZE], rsp[CHORDIS_HOST_SYNC_REPORT_SIZE];
     sync_make_source_req(req, 1, CHORDIS_SYNC_REQ_FLAG_SUPPRESS_LAYER);
     chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 10, rsp);
     CHECK(chordis_engine_get_active_layer() == -1, "on default layer");
@@ -3145,7 +3146,7 @@ static void test_host_sync_standalone_layerless_mode(void) {
     CHECK(!chordis_host_sync_is_ime_on(), "initially ime_on=false");
     CHECK(chordis_host_sync_is_layer_suppressed(), "layer-less build reports layer_suppressed=true");
 
-    uint8_t req[8], rsp[8];
+    uint8_t req[CHORDIS_HOST_SYNC_REPORT_SIZE], rsp[CHORDIS_HOST_SYNC_REPORT_SIZE];
     /* Even with flags=0, layer-less mode does not activate any layer */
     sync_make_source_req(req, 3, 0);
     chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 10, rsp);
@@ -3190,7 +3191,7 @@ static void test_host_sync_multi_host_preserves_suppress_per_slot(void) {
     sync_init_default_sources();
     chordis_host_sync_set_initial_endpoint(chordis_sync_ep_usb());
 
-    uint8_t req[8], rsp[8];
+    uint8_t req[CHORDIS_HOST_SYNC_REPORT_SIZE], rsp[CHORDIS_HOST_SYNC_REPORT_SIZE];
     /* USB: source 1 + suppressed (normal layout) */
     sync_make_source_req(req, 1, CHORDIS_SYNC_REQ_FLAG_SUPPRESS_LAYER);
     chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 10, rsp);
@@ -3232,7 +3233,7 @@ static void test_host_sync_multi_source_layer_mapping(void) {
     test_state_event_count = 0;
     chordis_state_register_event_cb_for_test(test_state_event_recorder);
 
-    uint8_t req[8], rsp[8];
+    uint8_t req[CHORDIS_HOST_SYNC_REPORT_SIZE], rsp[CHORDIS_HOST_SYNC_REPORT_SIZE];
 
     /* source 1 (Hiragana) -> layer 1 active */
     sync_make_source_req(req, 1, 0);
@@ -3367,7 +3368,7 @@ static void test_state_event_helper_known_deferred_endpoint_and_pack_flags(void)
     CHECK(chordis_state_pack_flags(&st) == CHORDIS_STATE_FLAG_SOURCE_REGISTERED,
           "initial packed flags = SOURCE_REGISTERED only");
 
-    uint8_t req[8], rsp[8];
+    uint8_t req[CHORDIS_HOST_SYNC_REPORT_SIZE], rsp[CHORDIS_HOST_SYNC_REPORT_SIZE];
     /* Pure QUERY must not change helper_known or emit an event */
     memset(req, 0, sizeof(req));
     req[0] = CHORDIS_HOST_SYNC_MAGIC_0;
@@ -3519,22 +3520,199 @@ static void test_evt_recorder(struct chordis_sync_endpoint target,
 }
 
 static void test_host_sync_v3_rejects_v2_packets(void) {
-    TEST_BEGIN("host-sync v3: rejects v1 and v2 packets with ERR_BAD_HEADER");
+    TEST_BEGIN("host-sync v4: rejects v1, v2, and v3 packets with ERR_BAD_HEADER");
     chordis_host_sync_init();
-    uint8_t req[8] = { 'C', 'S', 0x02, CHORDIS_SYNC_CMD_QUERY, 0, 0, 0, 0 };
-    uint8_t rsp[8];
+    uint8_t req[CHORDIS_HOST_SYNC_REPORT_SIZE] = { 'C', 'S', 0x03, CHORDIS_SYNC_CMD_QUERY };
+    uint8_t rsp[CHORDIS_HOST_SYNC_REPORT_SIZE];
 
     chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 10, rsp);
     CHECK(rsp[0] == 'C' && rsp[1] == 'S' &&
           rsp[2] == CHORDIS_HOST_SYNC_VERSION &&
           rsp[3] == CHORDIS_SYNC_RSP_ERR &&
           rsp[5] == CHORDIS_SYNC_ERR_BAD_HEADER,
-          "v2 QUERY rejected with v3 ERR_BAD_HEADER");
+          "v3 QUERY rejected with v4 ERR_BAD_HEADER");
+
+    req[2] = 0x02;
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 15, rsp);
+    CHECK(rsp[3] == CHORDIS_SYNC_RSP_ERR && rsp[5] == CHORDIS_SYNC_ERR_BAD_HEADER,
+          "v2 QUERY rejected with ERR_BAD_HEADER");
 
     req[2] = 0x01;
     chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 20, rsp);
     CHECK(rsp[3] == CHORDIS_SYNC_RSP_ERR && rsp[5] == CHORDIS_SYNC_ERR_BAD_HEADER,
           "v1 QUERY rejected with ERR_BAD_HEADER");
+    TEST_END();
+}
+
+static void test_host_sync_v4_dynamic_profiles_labels_and_evt(void) {
+    TEST_BEGIN("host-sync v4: dynamic USB/BLE profile switch, GET_PROFILE labels, EVT & timeout");
+    struct chordis_input_profile profiles[3];
+    memset(profiles, 0, sizeof(profiles));
+
+    /* Profile 0 (id=0): USB default, "Mac Naginata" (12B -> 1 chunk), source 1 -> layer 1 */
+    profiles[0].profile_id = 0;
+    profiles[0].label = "Mac Naginata";
+    profiles[0].endpoint_mask = (1u << CDIS_EP_SLOT_USB);
+    profiles[0].sources[0] = (struct chordis_input_source){ .source_id = 0, .layer = 0, .keycode = LANG2 };
+    profiles[0].sources[1] = (struct chordis_input_source){ .source_id = 1, .layer = 1, .keycode = LANG1 };
+    profiles[0].source_count = 2;
+
+    /* Profile 1 (id=4): BLE#1 default, 20B label -> 2 chunks, source 1 -> layer 2 */
+    profiles[1].profile_id = 4;
+    profiles[1].label = "Win NICOLA (Desktop)";
+    profiles[1].endpoint_mask = (1u << CDIS_EP_SLOT_BLE(1));
+    profiles[1].sources[0] = (struct chordis_input_source){ .source_id = 0, .layer = 0, .keycode = LC(E) };
+    profiles[1].sources[1] = (struct chordis_input_source){ .source_id = 1, .layer = 2, .keycode = LC(J) };
+    profiles[1].source_count = 2;
+
+    /* Profile 2 (id=7): Fallback, suppress-layer-default, layerless */
+    profiles[2].profile_id = 7;
+    profiles[2].label = "Plain";
+    profiles[2].is_default = true;
+    profiles[2].suppress_layer_default = true;
+    profiles[2].sources[0] = (struct chordis_input_source){ .source_id = 0, .layer = 0, .keycode = LANG2 };
+    profiles[2].source_count = 1;
+
+    chordis_profiles_set(profiles, 3);
+    chordis_host_sync_init();
+    chordis_host_sync_set_initial_endpoint(chordis_sync_ep_usb());
+    test_sent_evt_count = 0;
+    chordis_host_sync_register_send_evt_cb(test_evt_recorder);
+    test_state_event_count = 0;
+    chordis_state_register_event_cb_for_test(test_state_event_recorder);
+
+    uint8_t req[CHORDIS_HOST_SYNC_REPORT_SIZE];
+    uint8_t rsp[CHORDIS_HOST_SYNC_REPORT_SIZE];
+
+    /* 1. QUERY reports active profile_id=0, profile_count=3, not overridden */
+    sync_make_req(req, CHORDIS_SYNC_CMD_QUERY, 0);
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 10, rsp);
+    CHECK(rsp[3] == CHORDIS_SYNC_RSP_ACK && rsp[8] == 0 && rsp[9] == 3 &&
+              (rsp[10] & CHORDIS_SYNC_FLAG2_PROFILE_IS_OVERRIDE) == 0,
+          "QUERY reports profile_id=0, count=3, override=0");
+
+    /* 2. GET_PROFILE index=0 chunk=0 -> "Mac Naginata" in 1 chunk (has_more=0) */
+    sync_make_req(req, CHORDIS_SYNC_CMD_GET_PROFILE, 0);
+    req[5] = 0;
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 15, rsp);
+    CHECK(rsp[3] == CHORDIS_SYNC_RSP_PROFILE && rsp[4] == 0 && rsp[5] == 0 &&
+              (rsp[6] & CHORDIS_SYNC_PROF_FLAG_IS_ENDPOINT_DEFAULT) != 0 &&
+              (rsp[6] & CHORDIS_SYNC_PROF_FLAG_IS_ACTIVE) != 0 &&
+              (rsp[6] & CHORDIS_SYNC_PROF_FLAG_HAS_ANY_LAYER) != 0 &&
+              (rsp[6] & CHORDIS_SYNC_PROF_FLAG_HAS_MORE) == 0 &&
+              rsp[7] == 12 && memcmp(&rsp[8], "Mac Naginata", 12) == 0,
+          "GET_PROFILE[0] returns full 12B label in single chunk");
+
+    /* 3. GET_PROFILE index=1 chunk=0 & chunk=1 -> 20B label across 2 chunks */
+    sync_make_req(req, CHORDIS_SYNC_CMD_GET_PROFILE, 1);
+    req[5] = 0;
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 16, rsp);
+    CHECK(rsp[3] == CHORDIS_SYNC_RSP_PROFILE && rsp[5] == 4 &&
+              (rsp[6] & CHORDIS_SYNC_PROF_FLAG_HAS_MORE) != 0 &&
+              (rsp[6] & CHORDIS_SYNC_PROF_FLAG_CHUNK_1) == 0 &&
+              rsp[7] == 12 && memcmp(&rsp[8], "Win NICOLA (", 12) == 0,
+          "GET_PROFILE[1] chunk 0 returns first 12B with has_more=1");
+    req[5] = 1;
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 17, rsp);
+    CHECK(rsp[3] == CHORDIS_SYNC_RSP_PROFILE && rsp[5] == 4 &&
+              (rsp[6] & CHORDIS_SYNC_PROF_FLAG_HAS_MORE) == 0 &&
+              (rsp[6] & CHORDIS_SYNC_PROF_FLAG_CHUNK_1) != 0 &&
+              rsp[7] == 8 && memcmp(&rsp[8], "Desktop)", 8) == 0,
+          "GET_PROFILE[1] chunk 1 returns remaining 8B");
+
+    /* Out-of-range GET_PROFILE returns ERR_BAD_ARG */
+    sync_make_req(req, CHORDIS_SYNC_CMD_GET_PROFILE, 3);
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 18, rsp);
+    CHECK(rsp[3] == CHORDIS_SYNC_RSP_ERR && rsp[5] == CHORDIS_SYNC_ERR_BAD_ARG,
+          "GET_PROFILE out-of-range index returns ERR_BAD_ARG");
+
+    /* 4. SOURCE 1 on USB activates layer 1; SET_PROFILE 4 switches USB to layer 2 while keeping suppress=false */
+    sync_make_source_req(req, 1, 0);
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 20, rsp);
+    CHECK(chordis_engine_get_active_layer() == 1 && rsp[8] == 0, "USB source 1 -> layer 1 on profile 0");
+
+    sync_make_req(req, CHORDIS_SYNC_CMD_SET_PROFILE, 4);
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 30, rsp);
+    CHECK(rsp[3] == CHORDIS_SYNC_RSP_ACK && rsp[8] == 4 &&
+              (rsp[10] & CHORDIS_SYNC_FLAG2_PROFILE_IS_OVERRIDE) != 0 &&
+              rsp[7] == 2 && chordis_engine_get_active_layer() == 2,
+          "SET_PROFILE 4 dynamically switches USB to profile 4 -> layer 2");
+    CHECK(test_state_event_last.profile_id == 4 &&
+              test_state_event_last.active_layer == 2 &&
+              (test_state_event_last_changed &
+               (CHORDIS_STATE_CHANGED_PROFILE | CHORDIS_STATE_CHANGED_ACTIVE_LAYER)) ==
+                  (CHORDIS_STATE_CHANGED_PROFILE | CHORDIS_STATE_CHANGED_ACTIVE_LAYER),
+          "state_changed reports PROFILE | ACTIVE_LAYER");
+
+    /* Invalid SET_PROFILE returns ERR_BAD_ARG without altering active profile */
+    sync_make_req(req, CHORDIS_SYNC_CMD_SET_PROFILE, 99);
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 35, rsp);
+    CHECK(rsp[3] == CHORDIS_SYNC_RSP_ERR && rsp[5] == CHORDIS_SYNC_ERR_BAD_ARG &&
+              chordis_slot_get_profile_id(CDIS_EP_SLOT_USB) == 4,
+          "unknown profile_id returns ERR_BAD_ARG");
+
+    /* 5. Dynamic switch on BLE#1 (even while background): set BLE#1 to profile 0 */
+    sync_make_source_req(req, 1, 0);
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_ble(1), 40, rsp);
+    sync_make_req(req, CHORDIS_SYNC_CMD_SET_PROFILE, 0);
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_ble(1), 45, rsp);
+    CHECK(rsp[3] == CHORDIS_SYNC_RSP_ACK && rsp[8] == 0 &&
+              (rsp[10] & CHORDIS_SYNC_FLAG2_PROFILE_IS_OVERRIDE) != 0,
+          "background BLE#1 SET_PROFILE 0 updates BLE#1 slot only");
+    CHECK(chordis_engine_get_active_layer() == 2, "active USB layer 2 unaffected");
+
+    /* Switch active endpoint to BLE#1 -> restores BLE#1 overridden profile 0 (layer 1) */
+    chordis_host_sync_set_active_endpoint(chordis_sync_ep_ble(1), 50);
+    CHECK(chordis_slot_get_profile_id(CDIS_EP_SLOT_BLE(1)) == 0 &&
+              chordis_engine_get_active_layer() == 1,
+          "switching to BLE#1 applies its overridden profile 0 -> layer 1");
+
+    /* Reply to endpoint probe so BLE#1 remains helper_known */
+    sync_make_source_req(req, 1, 0);
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_ble(1), 60, rsp);
+
+    /* 6. Local &cdis_prof notification emits EVT(SYNC_REQ, PROFILE_CHANGED) & preserves override on timeout */
+    test_sent_evt_count = 0;
+    CHECK(chordis_slot_set_profile_by_id(CDIS_EP_SLOT_BLE(1), 4), "switch BLE#1 back to profile 4");
+    chordis_set_active_layer(2);
+    chordis_notify_local_profile_change(4, 70);
+    CHECK(test_sent_evt_count == 1 &&
+              test_sent_evt_last_report[3] == CHORDIS_SYNC_RSP_EVT &&
+              (test_sent_evt_last_report[5] & CHORDIS_SYNC_FLAG_SYNC_REQ) != 0 &&
+              (test_sent_evt_last_report[10] & CHORDIS_SYNC_FLAG2_PROFILE_CHANGED) != 0 &&
+              test_sent_evt_last_report[8] == 4,
+          "local profile change emits EVT(SYNC_REQ, PROFILE_CHANGED, profile_id=4)");
+
+    /* Timeout drops helper_known but preserves chosen profile */
+    mock_advance_time(CONFIG_ZMK_CHORDIS_HOST_SYNC_PROBE_TIMEOUT_MS + 10);
+    CHECK(!chordis_host_sync_is_helper_known(chordis_sync_ep_ble(1)) &&
+              chordis_slot_get_profile_id(CDIS_EP_SLOT_BLE(1)) == 4,
+          "local profile probe timeout preserves user profile selection");
+
+    /* 7. Switch back to USB and verify CMD_SET_PROFILE(0xFF) resets to USB default profile 0 */
+    chordis_host_sync_set_active_endpoint(chordis_sync_ep_usb(), 700);
+    CHECK(chordis_slot_get_profile_id(CDIS_EP_SLOT_USB) == 4 &&
+              chordis_engine_get_active_layer() == 2,
+          "USB retains overridden profile 4");
+    sync_make_req(req, CHORDIS_SYNC_CMD_SET_PROFILE, CHORDIS_SYNC_PROFILE_NONE);
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 710, rsp);
+    CHECK(rsp[3] == CHORDIS_SYNC_RSP_ACK && rsp[8] == 0 &&
+              (rsp[10] & CHORDIS_SYNC_FLAG2_PROFILE_IS_OVERRIDE) == 0 &&
+              chordis_engine_get_active_layer() == 1,
+          "SET_PROFILE(0xFF) resets USB to default profile 0 -> layer 1");
+
+    /* 8. CMD_BYE resets overridden profile back to DT default */
+    sync_make_req(req, CHORDIS_SYNC_CMD_SET_PROFILE, 4);
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 720, rsp);
+    CHECK(chordis_slot_get_profile_id(CDIS_EP_SLOT_USB) == 4, "USB overridden to 4");
+    sync_make_req(req, CHORDIS_SYNC_CMD_BYE, 0);
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 730, rsp);
+    CHECK(chordis_slot_get_profile_id(CDIS_EP_SLOT_USB) == 0 &&
+              !chordis_slot_is_profile_overridden(CDIS_EP_SLOT_USB),
+          "CMD_BYE resets USB profile override to DT default");
+
+    chordis_host_sync_register_send_evt_cb(NULL);
+    chordis_state_register_event_cb_for_test(NULL);
     TEST_END();
 }
 
@@ -3579,7 +3757,7 @@ static void test_host_sync_v3_per_endpoint_profiles_and_defaults(void) {
     chordis_host_sync_set_active_endpoint(chordis_sync_ep_ble(1), 10);
     CHECK(chordis_source_layer_for_id(1) == 3 && chordis_source_keycode_for_id(1) == LC(J),
           "BLE#1 uses Windows profile");
-    uint8_t req[8], rsp[8];
+    uint8_t req[CHORDIS_HOST_SYNC_REPORT_SIZE], rsp[CHORDIS_HOST_SYNC_REPORT_SIZE];
     sync_make_source_req(req, 1, 0);
     chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_ble(1), 20, rsp);
     CHECK(chordis_engine_get_active_layer() == 3 && rsp[7] == 3,
@@ -3619,7 +3797,7 @@ static void test_host_sync_v3_probe_local_src_reply_and_timeout(void) {
     test_sent_evt_count = 0;
     chordis_host_sync_register_send_evt_cb(test_evt_recorder);
 
-    uint8_t req[8], rsp[8];
+    uint8_t req[CHORDIS_HOST_SYNC_REPORT_SIZE], rsp[CHORDIS_HOST_SYNC_REPORT_SIZE];
     /* Bridge connects with SUPPRESS_LAYER=1 (default layout mode) */
     sync_make_source_req(req, 0, CHORDIS_SYNC_REQ_FLAG_SUPPRESS_LAYER);
     chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 10, rsp);
@@ -3688,7 +3866,7 @@ static void test_host_sync_v3_probe_local_layer_preserves_user_choice(void) {
     test_sent_evt_count = 0;
     chordis_host_sync_register_send_evt_cb(test_evt_recorder);
 
-    uint8_t req[8], rsp[8];
+    uint8_t req[CHORDIS_HOST_SYNC_REPORT_SIZE], rsp[CHORDIS_HOST_SYNC_REPORT_SIZE];
     /* USB connected to bridge with suppress=false */
     sync_make_source_req(req, 1, 0);
     chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 10, rsp);
@@ -3745,7 +3923,7 @@ static void test_host_sync_v3_probe_endpoint_switch_resync_and_timeout(void) {
     test_sent_evt_count = 0;
     chordis_host_sync_register_send_evt_cb(test_evt_recorder);
 
-    uint8_t req[8], rsp[8];
+    uint8_t req[CHORDIS_HOST_SYNC_REPORT_SIZE], rsp[CHORDIS_HOST_SYNC_REPORT_SIZE];
     /* Background BLE#0 reported source=1, suppress=false */
     sync_make_source_req(req, 1, 0);
     chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_ble(0), 10, rsp);
@@ -3984,16 +4162,17 @@ static void test_combo_timeout_shorter_than_timeout_ms_commits_standalone(void) 
 }
 
 static void test_host_sync_rejects_oversized_packet(void) {
-    TEST_BEGIN("B-7: host-sync rejects oversized (>8 byte) packet with ERR_BAD_HEADER");
+    TEST_BEGIN("B-7: host-sync rejects oversized (>20 byte) packet with ERR_BAD_HEADER");
     sync_init_default_sources();
     chordis_host_sync_set_initial_endpoint(chordis_sync_ep_usb());
 
-    uint8_t oversized[9] = {
+    uint8_t oversized[CHORDIS_HOST_SYNC_REPORT_SIZE + 1] = {
         CHORDIS_HOST_SYNC_MAGIC_0, CHORDIS_HOST_SYNC_MAGIC_1,
         CHORDIS_HOST_SYNC_VERSION, CHORDIS_SYNC_CMD_SOURCE,
-        1, 0, 0, 0, 0xAA
+        1
     };
-    uint8_t rsp[8];
+    oversized[CHORDIS_HOST_SYNC_REPORT_SIZE] = 0xAA;
+    uint8_t rsp[CHORDIS_HOST_SYNC_REPORT_SIZE];
     chordis_host_sync_handle_packet(oversized, sizeof(oversized),
                                     chordis_sync_ep_usb(), 10, rsp);
     CHECK(rsp[3] == CHORDIS_SYNC_RSP_ERR &&
@@ -4010,7 +4189,7 @@ static void test_host_sync_auto_off_deactivates_layer_activated_before_release(v
     chordis_host_sync_set_initial_endpoint(chordis_sync_ep_usb());
 
     /* Start in suppressed normal-layout mode (layer=-1, source_id=1). */
-    uint8_t req[8], rsp[8];
+    uint8_t req[CHORDIS_HOST_SYNC_REPORT_SIZE], rsp[CHORDIS_HOST_SYNC_REPORT_SIZE];
     sync_make_source_req(req, 1, CHORDIS_SYNC_REQ_FLAG_SUPPRESS_LAYER);
     chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 10, rsp);
     CHECK(chordis_engine_get_active_layer() == -1, "layer initially suppressed");
@@ -4152,7 +4331,7 @@ static void test_hold_release_retry_abandons_after_max_attempts(void) {
     TEST_BEGIN("S-3: hold release retry abandons after 100 attempts and completes pending OFF");
     sync_init_default_sources();
     chordis_host_sync_set_initial_endpoint(chordis_sync_ep_usb());
-    uint8_t req[8], rsp[8];
+    uint8_t req[CHORDIS_HOST_SYNC_REPORT_SIZE], rsp[CHORDIS_HOST_SYNC_REPORT_SIZE];
     sync_make_source_req(req, 1, 0);
     chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 0, rsp);
     CHECK(chordis_engine_get_active_layer() == 1, "layer active");
@@ -5641,6 +5820,7 @@ int main(int argc, char **argv) {
     test_host_sync_multi_source_layer_mapping();
     test_state_event_helper_known_deferred_endpoint_and_pack_flags();
     test_host_sync_v3_rejects_v2_packets();
+    test_host_sync_v4_dynamic_profiles_labels_and_evt();
     test_host_sync_v3_per_endpoint_profiles_and_defaults();
     test_host_sync_v3_probe_local_src_reply_and_timeout();
     test_host_sync_v3_probe_local_layer_preserves_user_choice();

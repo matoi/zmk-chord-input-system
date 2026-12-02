@@ -12,6 +12,7 @@ set(CHORDIS_GUARDED_SOURCES
   behaviors/chordis_char_combo.c
   behaviors/behavior_cdis_source.c
   behaviors/behavior_cdis_layer.c
+  behaviors/behavior_cdis_profile.c
   behaviors/behavior_cdis_passthrough.c
   behaviors/behavior_cdis_passthrough_hold.c
   behaviors/behavior_cdis_passthrough_word.c
@@ -62,6 +63,10 @@ if ((NOT CONFIG_ZMK_SPLIT) OR CONFIG_ZMK_SPLIT_ROLE_CENTRAL)
   target_sources_ifdef(
     CONFIG_ZMK_BEHAVIOR_CHORDIS_LAYER app PRIVATE
     behaviors/behavior_cdis_layer.c
+  )
+  target_sources_ifdef(
+    CONFIG_ZMK_BEHAVIOR_CHORDIS_PROFILE app PRIVATE
+    behaviors/behavior_cdis_profile.c
   )
   target_sources_ifdef(
     CONFIG_ZMK_BEHAVIOR_CHORDIS_PASSTHROUGH app PRIVATE

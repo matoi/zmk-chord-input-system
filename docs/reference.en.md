@@ -476,11 +476,13 @@ child `zmk,chord-input-source` nodes under `zmk,chord-input-profile` (up to 8
 profiles):
 
 ```dts
-#include <zmk-chordis/keys.h> /* CDIS_EP_USB / CDIS_EP_BLE(n) / CDIS_LAYER_* */
+#include <zmk-chordis/keys.h> /* CDIS_EP_USB / CDIS_EP_BLE(n) / CDIS_LAYER_* / CDIS_PROF_* */
 
 / {
     cdis_profile_mac: cdis_profile_mac {
         compatible = "zmk,chord-input-profile";
+        profile-id = <0>;
+        label = "Mac Naginata";
         endpoints = <CDIS_EP_USB CDIS_EP_BLE(0)>;
 
         en { compatible = "zmk,chord-input-source"; source-id = <0>; layer = <0>; keycode = <LANG2>; };
@@ -489,6 +491,8 @@ profiles):
 
     cdis_profile_win: cdis_profile_win {
         compatible = "zmk,chord-input-profile";
+        profile-id = <1>;
+        label = "Win Naginata";
         endpoints = <CDIS_EP_BLE(1)>;
 
         en { compatible = "zmk,chord-input-source"; source-id = <0>; layer = <0>; keycode = <INT5>; };
@@ -498,6 +502,8 @@ profiles):
     /* Omitting endpoints defines the default (fallback) profile */
     cdis_profile_default: cdis_profile_default {
         compatible = "zmk,chord-input-profile";
+        profile-id = <2>;
+        label = "Default";
         suppress-layer-default;
 
         en { compatible = "zmk,chord-input-source"; source-id = <0>; layer = <0>; keycode = <LANG2>; };
@@ -508,41 +514,44 @@ profiles):
 
 | property | required / default | purpose |
 | --- | --- | --- |
-| `endpoints` (profile) | optional (fallback if omitted) | array of endpoint IDs (`CDIS_EP_USB`, `CDIS_EP_BLE(0..15)`) |
+| `profile-id` (profile) | optional (`0..=254`, sequential if omitted) | numeric profile ID targeted by `&cdis_prof <id>` and `chordis-bridge` (duplicates and `255` fail the build) |
+| `label` (profile) | optional (UTF-8, max 24 bytes) | display label reported to `chordis-bridge` menus and name-based selection |
+| `endpoints` (profile) | optional (fallback if omitted) | array of endpoint IDs (`CDIS_EP_USB`, `CDIS_EP_BLE(0..15)`) using this profile by default |
 | `suppress-layer-default` (profile) | optional (boolean, default `false`) | initial and reset layer-suppression state for matching endpoints |
 | `source-id` (source) | required (`0..=254`) | numeric input source ID (duplicates within a profile and `255` fail the build); `0` is the baseline ASCII source, `1..=254` are symmetric |
 | `layer` (source) | optional (default `0`) | keyboard layer (`0` = default layer) |
 | `keycode` (source) | required | single ZMK encoded keycode tapped by `&cdis_src` (set explicitly to `0` or `NONE` for no OS keycode) |
 
 Place `&cdis_src 0` (ASCII), `&cdis_src 1` (Japanese), and optionally
-`&cdis_layer CDIS_LAYER_TOGGLE` / `CDIS_LAYER_ENABLE` / `CDIS_LAYER_DISABLE` in
-your keymap. Endpoint profiles and `&cdis_layer` work even when
+`&cdis_layer CDIS_LAYER_TOGGLE` / `CDIS_LAYER_ENABLE` / `CDIS_LAYER_DISABLE` and
+`&cdis_prof <profile-id>` / `CDIS_PROF_NEXT` / `CDIS_PROF_PREV` / `CDIS_PROF_RESET`
+in your keymap. Dynamic profile switching works on both USB and BLE even when
 `CONFIG_ZMK_CHORDIS_HOST_SYNC=n`.
 
-## Host Input Source Sync (Opt-In, Protocol v3)
+## Host Input Source Sync (Opt-In, Protocol v4)
 
 Add `snippet: chordis-host-sync-hid` to your central build target in
 `build.yaml`, and define your input sources using `zmk,chord-input-source` /
 `zmk,chord-input-profile` nodes as shown above. If the active profile defines no
 non-default `layer > 0` sources, the build still succeeds and automatic layer
 switching is safely disabled (source ID sync only). Hosts without
-`chordis-bridge` installed continue to work manually via `&cdis_src <id>` and
-`&cdis_layer <mode>` using the exact same profile definitions.
+`chordis-bridge` installed continue to work manually via `&cdis_src <id>`,
+`&cdis_layer <mode>`, and `&cdis_prof <arg>` using the exact same profile definitions.
 
-- **Multi-source / multi-layer mapping & bidirectional sync**:
-  Protocol v3 receives numeric host input source IDs (`0..=254`, or `0xFF` for
-  unmapped sources) and `SUPPRESS_LAYER`, mirrors keyboard `&cdis_layer` toggles
-  back to the host UI via `EVT`, and performs on-demand liveness probing (default
-  500 ms) on `&cdis_src`, `&cdis_layer`, and endpoint switches so the keyboard
-  automatically recovers to standalone operation if `chordis-bridge` stops
-  responding.
+- **Multi-source / multi-layer mapping & dynamic profile sync**:
+  Protocol v4 (20-byte fixed binary) receives numeric host input source IDs (`0..=254`, or `0xFF` for
+  unmapped sources), `SUPPRESS_LAYER`, `SET_PROFILE`, and `GET_PROFILE` (UTF-8 labels), mirrors
+  keyboard `&cdis_layer` and `&cdis_prof` switches back to the host UI via `EVT`, and performs
+  on-demand liveness probing (default 500 ms) on `&cdis_src`, `&cdis_layer`, `&cdis_prof`, and
+  endpoint switches so the keyboard automatically recovers to standalone operation if
+  `chordis-bridge` stops responding.
 - **Standalone normal-layout use (`CONFIG_ZMK_BEHAVIOR_CHORDIS=n`)**:
   `CONFIG_ZMK_CHORDIS_HOST_SYNC=y` can also be enabled on non-Chordis keyboards
   without defining any `zmk,chord-input-source` nodes; numeric `source_id` /
   `ime_on` sync, default-layer `auto-off-keys`, ZMK events, and any optional
   `zmk,chord-input-source` layer mappings still operate.
 - **Public C API & ZMK Event** (available from core regardless of `CONFIG_ZMK_CHORDIS_HOST_SYNC`):
-  - `chordis_get_state(struct chordis_state *out)` / `chordis_state_pack_flags()` (`<zmk-chordis/state.h>`): unified state snapshot for the active endpoint (`source_id`, `active_layer`, `endpoint`, `ime_on`, `layer_suppressed`, `helper_known`, `pt_word`, `pending_off`, `source_registered`, `no_source_layers`)
+  - `chordis_get_state(struct chordis_state *out)` / `chordis_state_pack_flags()` (`<zmk-chordis/state.h>`): unified state snapshot for the active endpoint (`source_id`, `active_layer`, `endpoint`, `profile_id`, `ime_on`, `layer_suppressed`, `helper_known`, `pt_word`, `pending_off`, `source_registered`, `no_source_layers`)
   - `zmk_chordis_state_changed` event (`<zmk-chordis/events/state_changed.h>`, carrying `struct chordis_state state` and changed-field bitmask `uint16_t changed`)
   - Host Sync helpers: `chordis_host_sync_is_helper_known(ep)` / `chordis_host_sync_get_source_id()` / `chordis_host_sync_is_ime_on()` / `chordis_host_sync_is_layer_suppressed()` (`<zmk-chordis/host_sync.h>`)
 - On BLE-only boards (`CONFIG_ZMK_USB=n`), set `CONFIG_ZMK_CHORDIS_HOST_SYNC=y`

@@ -327,6 +327,7 @@ static int64_t chordis_pending_off_timestamp;
 static chordis_local_source_change_cb_t chordis_local_source_change_cb;
 static chordis_local_src_pressed_cb_t chordis_local_src_pressed_cb;
 static chordis_local_layer_change_cb_t chordis_local_layer_change_cb;
+static chordis_local_profile_change_cb_t chordis_local_profile_change_cb;
 
 static void chordis_pending_off_work_handler(struct k_work *work);
 
@@ -445,6 +446,18 @@ void chordis_notify_local_layer_change(bool suppress_layer, int64_t timestamp) {
     chordis_local_layer_change_cb_t cb = chordis_local_layer_change_cb;
     if (cb != NULL) {
         cb(suppress_layer, timestamp);
+    }
+    chordis_state_publish();
+}
+
+void chordis_register_local_profile_change_cb(chordis_local_profile_change_cb_t cb) {
+    chordis_local_profile_change_cb = cb;
+}
+
+void chordis_notify_local_profile_change(uint8_t profile_id, int64_t timestamp) {
+    chordis_local_profile_change_cb_t cb = chordis_local_profile_change_cb;
+    if (cb != NULL) {
+        cb(profile_id, timestamp);
     }
     chordis_state_publish();
 }

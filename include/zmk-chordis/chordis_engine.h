@@ -310,6 +310,7 @@ bool chordis_engine_is_layer_suppressed(void);
 typedef void (*chordis_local_source_change_cb_t)(uint8_t source_id);
 typedef void (*chordis_local_src_pressed_cb_t)(uint8_t source_id, int64_t timestamp);
 typedef void (*chordis_local_layer_change_cb_t)(bool suppress_layer, int64_t timestamp);
+typedef void (*chordis_local_profile_change_cb_t)(uint8_t profile_id, int64_t timestamp);
 
 void chordis_register_local_source_change_cb(chordis_local_source_change_cb_t cb);
 void chordis_notify_local_source_change(uint8_t source_id);
@@ -319,6 +320,9 @@ void chordis_notify_local_src_pressed(uint8_t source_id, int64_t timestamp);
 
 void chordis_register_local_layer_change_cb(chordis_local_layer_change_cb_t cb);
 void chordis_notify_local_layer_change(bool suppress_layer, int64_t timestamp);
+
+void chordis_register_local_profile_change_cb(chordis_local_profile_change_cb_t cb);
+void chordis_notify_local_profile_change(uint8_t profile_id, int64_t timestamp);
 
 #ifdef CHORDIS_HOST_TEST
 /**

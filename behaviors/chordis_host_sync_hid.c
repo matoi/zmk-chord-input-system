@@ -7,7 +7,7 @@
  * and/or BLE.
  *
  * Exposes one vendor-defined HID interface (Usage Page 0xFF9C, Usage 0x01,
- * 8-byte Input/Output reports, no Report ID). Delegates protocol parsing and
+ * 20-byte Input/Output reports, no Report ID). Delegates protocol parsing and
  * state synchronisation to behaviors/chordis_host_sync.c.
  */
 
@@ -44,7 +44,7 @@
 
 LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 
-/* ── HID report descriptor (8-byte IN/OUT, no report ID) ─── */
+/* ── HID report descriptor (20-byte IN/OUT, no report ID) ── */
 
 static const uint8_t report_desc[] = {
     0x06, CHORDIS_HOST_SYNC_USAGE_PAGE & 0xFF, CHORDIS_HOST_SYNC_USAGE_PAGE >> 8,
@@ -53,7 +53,7 @@ static const uint8_t report_desc[] = {
     0x15, 0x00,                               /*   Logical Minimum (0) */
     0x26, 0xFF, 0x00,                         /*   Logical Maximum (255) */
     0x75, 0x08,                               /*   Report Size (8) */
-    0x95, CHORDIS_HOST_SYNC_REPORT_SIZE,      /*   Report Count (8) */
+    0x95, CHORDIS_HOST_SYNC_REPORT_SIZE,      /*   Report Count (20) */
     0x09, 0x01,                               /*   Usage (reply) */
     0x81, 0x02,                               /*   Input (Data,Var,Abs) */
     0x09, 0x02,                               /*   Usage (command) */
