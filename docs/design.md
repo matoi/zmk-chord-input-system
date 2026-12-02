@@ -26,7 +26,7 @@ chordis は、ZMK 上で親指シフト系・同時打鍵系の日本語入力�
 | `behaviors/chordis_engine.c` | tracker、timer、親指シフト、文字コンボ、built-in hold-tap、出力順序、汎用遅延 OFF |
 | `behaviors/behavior_cdis.c` | 文字 behavior と engine の接続 |
 | `behaviors/behavior_cdis_thumb.c` | 親指 behavior と engine の接続 |
-| `behaviors/chordis_char_combo.c` | Devicetree の文字コンボ登録 |
+| `behaviors/chordis_char_combo.c` | Devicetree の文字コンボセット（`zmk,chord-input-combo-set`）および配列設定（`zmk,chord-input-layout`）の静的 Flash テーブル生成・登録 |
 | `behaviors/chordis_sources.c` | 統一入力ソース定義（`zmk,chord-input-source`）の登録と参照 |
 | `behaviors/behavior_cdis_source.c` | 入力ソース（layer と OS 切替キー）の切替（`&cdis_src`） |
 | `behaviors/behavior_cdis_passthrough.c` | modifier 等を包む passthrough adapter |
@@ -114,7 +114,7 @@ default-layer binding を直接 invoke する。release は press 時に選ん�
   案も検討したが、全ショートカットにバッファ遅延が乗るうえ、熟練者の素早い
   ショートカット（10〜20 ms 程度の重なり）をかな／親指シフトへ誤判定する副作用が
   大きいため採用しない。
-- **default layer の同位置 binding への依存**: passthrough 中は `&cdis_thumb_*` の
+- **default layer の同位置 binding への依存**: passthrough 中は親指 behavior（`&cdis_nc_thumb_*` / `&cdis_ng_thumb_*` 等）の
   tap parameter ではなく default layer の同位置 binding を invoke する。default layer
   側の親指位置が `&none` 等の特殊な keymap では passthrough 中に反応しなくなる。
 
@@ -186,7 +186,7 @@ ZMK（BLE 有効時）の既定値は次の通り小さい：
 
 ### Flash / RAM 配置と永続リソース
 
-- Devicetree 由来の不変テーブル（プロファイル定義 `dt_all_profiles[]`、コンボ定義 `dt_char_combos[]` / `dt_combo_bindings[]`）は `static const` として Flash（RODATA）へ直接配置し、起動時の RAM コピーやスタック一時領域を使わない。
+- Devicetree 由来の不変テーブル（プロファイル定義 `dt_all_profiles[]`、コンボ定義 `dt_char_combos[]` / `dt_combo_bindings[]`、配列設定 `dt_chordis_layouts[]`）は `static const` として Flash（RODATA）へ直接配置し、起動時の RAM コピーやスタック一時領域を使わない。コンボの所属セット ID（`set_id`）は `chordis_char_combo_entry` の末尾パディングへ収めて 1 件 20 bytes を維持し、コンボ検索用ビットマップはエンジン内に 1 セットだけ共用して配列切替時のみ遅延再構築する。
 - 動的メモリ確保（`k_malloc` / `malloc`）および内蔵 Flash への設定書き込み（NVS / Settings）は使用しない。
 - 常駐の周期タイマーやポーリングループは持たず、アイドル時のディープスリープを阻害しない。
 

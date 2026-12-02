@@ -5041,6 +5041,263 @@ static void test_continuous_space_before_shifted_char_order(void) {
     TEST_END();
 }
 
+/* ── Multi-layout & combo-set scope isolation tests ──────────── */
+
+static void test_multi_layout_nicola_vs_naginata_and_combo_isolation(void) {
+    TEST_BEGIN("multi-layout: NICOLA oneshot vs Naginata continuous + combo isolation");
+
+    /* Register combos in set 1 & set 2 so set 0 (used by legacy single-layout
+     * tests) is untouched. */
+    chordis_register_char_combo3_in_set(1, KANA_KI, KANA_YA, KANA_NONE, KANA_KYA,
+                                        CHORDIS_COMBO_MATCH_INHERIT);
+    chordis_register_char_combo3_in_set(2, KANA_KI, KANA_YO, KANA_NONE, KANA_KYO,
+                                        CHORDIS_COMBO_MATCH_INHERIT);
+
+    struct chordis_timing_config base = chordis_engine_get_global_timing_for_test();
+    struct chordis_layout_config layouts[2];
+    /* Layer 1: Naginata-like (continuous, sets 1|2, timeout=100) */
+    layouts[0].layer_mask = (1u << 1);
+    layouts[0].combo_set_mask = (1u << 1) | (1u << 2);
+    layouts[0].timing = base;
+    layouts[0].timing.thumb_shift_mode = CHORDIS_THUMB_SHIFT_CONTINUOUS;
+    layouts[0].timing.timeout_ms = 100;
+    /* Layer 2: NICOLA-like (oneshot, no combos, timeout=80) */
+    layouts[1].layer_mask = (1u << 2);
+    layouts[1].combo_set_mask = 0u;
+    layouts[1].timing = base;
+    layouts[1].timing.thumb_shift_mode = CHORDIS_THUMB_SHIFT_ONESHOT;
+    layouts[1].timing.timeout_ms = 80;
+
+    chordis_engine_set_layouts_for_test(layouts, 2);
+
+    uint32_t k_ki[CHORDIS_KANA_SLOTS] = { KANA_KI, KANA_GI, KANA_NO, KANA_NONE, KANA_NONE };
+    uint32_t k_ya[CHORDIS_KANA_SLOTS] = { KANA_KU, KANA_YA, KANA_RU, KANA_NONE, KANA_NONE };
+    uint32_t k_yo[CHORDIS_KANA_SLOTS] = { KANA_RU, KANA_YO, KANA_MA, KANA_NONE, KANA_NONE };
+
+    /* 1. On Layer 1 (Naginata): KI+YA -> kya, KI+YO -> kyo, continuous prefix */
+    chordis_set_active_layer(1);
+    press_kana(k_ki, 10, 0);
+    press_kana(k_ya, 11, 10);
+    release_char(11, 30);
+    release_char(10, 40);
+    expect_romaji("kya");
+
+    mock_reset();
+    press_kana(k_ki, 10, 100);
+    press_kana(k_yo, 11, 110);
+    release_char(11, 130);
+    release_char(10, 140);
+    expect_romaji("kyo");
+
+    /* Continuous prefix thumb shifts 2 non-combo chars immediately. */
+    mock_reset();
+    uint32_t k_a[CHORDIS_KANA_SLOTS] = { KANA_A, KANA_I, KANA_U, KANA_NONE, KANA_NONE };
+    uint32_t k_e[CHORDIS_KANA_SLOTS] = { KANA_E, KANA_O, KANA_KA, KANA_NONE, KANA_NONE };
+    press_thumb(CHORDIS_SHIFT_0, 30, 200);
+    press_kana(k_a, 12, 220);
+    release_char(12, 230);
+    press_kana(k_e, 13, 240);
+    release_char(13, 250);
+    release_thumb(CHORDIS_SHIFT_0, 30, 260);
+    expect_romaji("io");
+
+    /* 2. Switch to Layer 2 (NICOLA): combos must NOT fire AND KI must remain a
+     * plain char (accepts postfix thumb after release within 80ms timeout). */
+    mock_reset();
+    chordis_set_active_layer(2);
+    press_kana(k_ki, 10, 400);
+    release_char(10, 415); /* Must NOT commit immediately as combo candidate */
+    CHECK(mock_event_count == 0, "NICOLA KI stays in CHAR_WAIT after release");
+    press_thumb(CHORDIS_SHIFT_1, 31, 450); /* Postfix right thumb at +50ms (< 80ms) */
+    release_thumb(CHORDIS_SHIFT_1, 31, 470);
+    expect_romaji("no");
+
+    /* KI+YA pressed together on Layer 2 must NOT form kya; emits plain ki + ku. */
+    mock_reset();
+    press_kana(k_ki, 10, 600);
+    press_kana(k_ya, 11, 610);
+    release_char(11, 630);
+    release_char(10, 640);
+    mock_advance_time(760);
+    expect_romaji("kiku");
+
+    /* Layer 2 timeout_ms=80: postfix thumb at +85ms is too late -> standalone + thumb tap. */
+    mock_reset();
+    press_kana(k_ki, 10, 900);
+    release_char(10, 910);
+    mock_advance_time(985); /* fires timeout at 980 */
+    expect_romaji("ki");
+    press_thumb(CHORDIS_SHIFT_0, 30, 985);
+    release_thumb(CHORDIS_SHIFT_0, 30, 1005);
+    CHECK(mock_event_count == 6 &&
+          mock_event_log[4].kind == MOCK_EVT_BINDING_PRESS &&
+          mock_event_log[5].kind == MOCK_EVT_BINDING_RELEASE,
+          "NICOLA 80ms timeout expired before 985ms thumb");
+
+    /* Layer 2 oneshot: prefix thumb shifts only 1st char, 2nd char is unshifted. */
+    mock_reset();
+    press_thumb(CHORDIS_SHIFT_0, 30, 1200);
+    press_kana(k_a, 12, 1220);
+    CHECK(mock_event_count == 0, "oneshot buffers 1st char in S5");
+    release_char(12, 1240);
+    expect_romaji("i");
+    press_kana(k_e, 13, 1260);
+    release_char(13, 1280);
+    release_thumb(CHORDIS_SHIFT_0, 30, 1290);
+    mock_advance_time(1400);
+    expect_romaji("ie");
+
+    TEST_END();
+}
+
+static void test_multi_layout_shared_combo_set_and_match_mode(void) {
+    TEST_BEGIN("multi-layout: shared combo-set respects per-layout default-combo-match-mode");
+
+    chordis_register_char_combo3_in_set(3, KANA_KI, KANA_YA, KANA_NONE, KANA_KYA,
+                                        CHORDIS_COMBO_MATCH_INHERIT);
+
+    struct chordis_timing_config base = chordis_engine_get_global_timing_for_test();
+    struct chordis_layout_config layouts[2];
+    /* Layer 1: ANY_FACE -> KI(face0) + YA(face1 on H) matches unshifted */
+    layouts[0].layer_mask = (1u << 1);
+    layouts[0].combo_set_mask = (1u << 3);
+    layouts[0].timing = base;
+    layouts[0].timing.default_combo_match_mode = CHORDIS_COMBO_MATCH_ANY_FACE;
+    /* Layer 2: same combo set 3, but UNSHIFTED_ONLY -> face1 YA does NOT match */
+    layouts[1].layer_mask = (1u << 2);
+    layouts[1].combo_set_mask = (1u << 3);
+    layouts[1].timing = base;
+    layouts[1].timing.default_combo_match_mode = CHORDIS_COMBO_MATCH_UNSHIFTED_ONLY;
+
+    chordis_engine_set_layouts_for_test(layouts, 2);
+
+    uint32_t k_ki[CHORDIS_KANA_SLOTS] = { KANA_KI, KANA_NE, KANA_NONE, KANA_NONE, KANA_NONE };
+    uint32_t k_h[CHORDIS_KANA_SLOTS]  = { KANA_KU, KANA_YA, KANA_NONE, KANA_NONE, KANA_NONE };
+
+    chordis_set_active_layer(1);
+    press_kana(k_ki, 10, 0);
+    press_kana(k_h, 11, 10);
+    release_char(11, 30);
+    release_char(10, 40);
+    expect_romaji("kya");
+
+    mock_reset();
+    chordis_set_active_layer(2);
+    press_kana(k_ki, 10, 200);
+    press_kana(k_h, 11, 210);
+    release_char(11, 230);
+    release_char(10, 240);
+    mock_advance_time(360);
+    expect_romaji("kiku");
+
+    TEST_END();
+}
+
+static void test_multi_layout_zmk_layer_switch_auto_flush_and_fallback(void) {
+    TEST_BEGIN("multi-layout: event.layer switch auto-flushes old layout & unregistered falls back");
+
+    chordis_register_char_combo3_in_set(4, KANA_KI, KANA_YA, KANA_NONE, KANA_KYA,
+                                        CHORDIS_COMBO_MATCH_ANY_FACE);
+
+    struct chordis_timing_config base = chordis_engine_get_global_timing_for_test();
+    struct chordis_layout_config layouts[2];
+    layouts[0].layer_mask = (1u << 1);
+    layouts[0].combo_set_mask = (1u << 4);
+    layouts[0].timing = base;
+    layouts[1].layer_mask = (1u << 2);
+    layouts[1].combo_set_mask = 0u;
+    layouts[1].timing = base;
+    layouts[1].timing.thumb_shift_mode = CHORDIS_THUMB_SHIFT_ONESHOT;
+
+    chordis_engine_set_layouts_for_test(layouts, 2);
+
+    uint32_t k_ki[CHORDIS_KANA_SLOTS] = { KANA_KI, KANA_NONE, KANA_NONE, KANA_NONE, KANA_NONE };
+    uint32_t k_ya[CHORDIS_KANA_SLOTS] = { KANA_YA, KANA_NONE, KANA_NONE, KANA_NONE, KANA_NONE };
+
+    /* Press KI on layer 1 (without calling chordis_set_active_layer, simulating &to). */
+    struct zmk_behavior_binding_event ev1 = { .layer = 1, .position = 10, .timestamp = 0 };
+    mock_set_time(0);
+    chordis_on_char_pressed(k_ki, ev1, NULL);
+    CHECK(mock_event_count == 0, "KI buffered on layer 1");
+
+    /* Next press arrives from layer 2: old layer 1 KI must flush standalone, NOT combo into kya. */
+    struct zmk_behavior_binding_event ev2 = { .layer = 2, .position = 11, .timestamp = 15 };
+    mock_set_time(15);
+    chordis_on_char_pressed(k_ya, ev2, NULL);
+    expect_romaji("ki");
+    release_char(10, 25);
+    release_char(11, 35);
+    mock_advance_time(150);
+    expect_romaji("kiya");
+
+    /* Unregistered layer 5 falls back to global defaults with combos disabled. */
+    mock_reset();
+    struct zmk_behavior_binding_event u1 = { .layer = 5, .position = 10, .timestamp = 300 };
+    struct zmk_behavior_binding_event u2 = { .layer = 5, .position = 11, .timestamp = 310 };
+    mock_set_time(300);
+    chordis_on_char_pressed(k_ki, u1, NULL);
+    mock_set_time(310);
+    chordis_on_char_pressed(k_ya, u2, NULL);
+    release_char(11, 325);
+    release_char(10, 335);
+    mock_advance_time(450);
+    expect_romaji("kiya");
+
+    TEST_END();
+}
+
+static void test_multi_layout_per_layout_hold_tap_defaults(void) {
+    TEST_BEGIN("multi-layout: per-layout hold-tap defaults override global");
+
+    struct chordis_timing_config base = chordis_engine_get_global_timing_for_test();
+    struct chordis_layout_config layouts[2];
+    /* Layer 1: fast tapping-term = 120ms */
+    layouts[0].layer_mask = (1u << 1);
+    layouts[0].combo_set_mask = 0u;
+    layouts[0].timing = base;
+    layouts[0].timing.default_tapping_term_ms = 120;
+    /* Layer 2: slow tapping-term = 260ms */
+    layouts[1].layer_mask = (1u << 2);
+    layouts[1].combo_set_mask = 0u;
+    layouts[1].timing = base;
+    layouts[1].timing.default_tapping_term_ms = 260;
+
+    chordis_engine_set_layouts_for_test(layouts, 2);
+
+    uint32_t k_si[CHORDIS_KANA_SLOTS] = { KANA_SI, KANA_NONE, KANA_NONE, KANA_NONE, KANA_NONE };
+    struct chordis_hold_config hold = {
+        .binding = { .behavior_dev = "kp", .param1 = LSHFT, .param2 = 0 },
+        .flavor = CHORDIS_HT_FLAVOR_INHERIT,
+        .tapping_term_ms = 0, /* inherit from layout */
+    };
+
+    /* Layer 1: held 130ms -> resolves to HOLD (> 120ms) */
+    chordis_set_active_layer(1);
+    struct zmk_behavior_binding_event p1 = { .layer = 1, .position = 10, .timestamp = 0 };
+    mock_set_time(0);
+    chordis_on_char_pressed(k_si, p1, &hold);
+    mock_advance_time(130);
+    CHECK(mock_event_count == 1 &&
+          mock_event_log[0].kind == MOCK_EVT_BINDING_PRESS &&
+          mock_event_log[0].value == LSHFT,
+          "layer 1 resolved HOLD at 130ms (layout tt=120)");
+    release_char(10, 150);
+
+    /* Layer 2: held 130ms -> still TAP (< 260ms) */
+    mock_reset();
+    chordis_set_active_layer(2);
+    struct zmk_behavior_binding_event p2 = { .layer = 2, .position = 10, .timestamp = 500 };
+    mock_set_time(500);
+    chordis_on_char_pressed(k_si, p2, &hold);
+    mock_advance_time(630);
+    CHECK(mock_event_count == 0, "layer 2 still undecided at 130ms (layout tt=260)");
+    release_char(10, 640);
+    mock_advance_time(760);
+    expect_romaji("si");
+
+    TEST_END();
+}
+
 int main(int argc, char **argv) {
     if (argc > 1 && strcmp(argv[1], "-v") == 0) {
         mock_verbose = 1;
@@ -5224,6 +5481,12 @@ int main(int argc, char **argv) {
     test_oneshot_postfix_consumes_thumb_and_d1_gt_d2_enters_s5();
     test_oneshot_multi_thumb_rollover();
     test_continuous_space_before_shifted_char_order();
+
+    /* Multi-layout & combo-set scope isolation */
+    test_multi_layout_nicola_vs_naginata_and_combo_isolation();
+    test_multi_layout_shared_combo_set_and_match_mode();
+    test_multi_layout_zmk_layer_switch_auto_flush_and_fallback();
+    test_multi_layout_per_layout_hold_tap_defaults();
 
     fprintf(stderr, "\n%d run, %d failed\n", tests_run, tests_failed);
     return tests_failed == 0 ? 0 : 1;

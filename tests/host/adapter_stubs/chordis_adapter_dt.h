@@ -31,6 +31,7 @@ extern const struct device __test_dev_zmk_behavior_chord_input_passthrough_word_
 #define DT_INST_FOREACH_STATUS_OKAY(fn)   CDIS_CAT2(TEST_DT_FOREACH_, DT_DRV_COMPAT)(fn)
 #define DT_PARENT(node)                   CDIS_CAT2(TEST_DT_PARENT_, node)
 #define DT_NODE_HAS_COMPAT(node, compat)  CDIS_CAT4(TEST_DT_COMPAT_, node, _, compat)
+#define DT_NODE_HAS_STATUS(node, status)  1
 #define DT_INST_FOREACH_CHILD_STATUS_OKAY(n, fn) \
     CDIS_CAT2(TEST_DT_CHILDREN_, DT_DRV_INST(n))(fn)
 
@@ -42,8 +43,10 @@ extern const struct device __test_dev_zmk_behavior_chord_input_passthrough_word_
 #define DT_INST_PROP_LEN(n, prop)         DT_PROP_LEN(DT_DRV_INST(n), prop)
 #define DT_PROP_BY_IDX(node, prop, idx)   CDIS_CAT6(TEST_DT_IDX_, node, _, prop, _, idx)
 #define DT_INST_PROP_BY_IDX(n, prop, idx) DT_PROP_BY_IDX(DT_DRV_INST(n), prop, idx)
+#define DT_PROP_HAS_IDX(node, prop, idx) \
+    CDIS_CAT6(TEST_DT_HASIDX_, node, _, prop, _, idx)
 #define DT_INST_PROP_HAS_IDX(n, prop, idx) \
-    CDIS_CAT6(TEST_DT_HASIDX_, DT_DRV_INST(n), _, prop, _, idx)
+    DT_PROP_HAS_IDX(DT_DRV_INST(n), prop, idx)
 #define DT_PROP_OR(node, prop, def) \
     COND_CODE_1(DT_NODE_HAS_PROP(node, prop), (DT_PROP(node, prop)), (def))
 #define DT_INST_PROP_OR(n, prop, def)     DT_PROP_OR(DT_DRV_INST(n), prop, def)
@@ -67,7 +70,9 @@ extern const struct device __test_dev_zmk_behavior_chord_input_passthrough_word_
 /* ── zmk,chord-input-config (1 instance) ────────────────────── */
 #define TEST_DT_NUM_zmk_chord_input_config 1
 #define TEST_DT_NODE_zmk_chord_input_config_0 cfg_0
+#define TEST_DT_HAS_cfg_0_timeout_ms                     1
 #define TEST_DT_PROP_cfg_0_timeout_ms                    100
+#define TEST_DT_HAS_cfg_0_combo_timeout_ms               1
 #define TEST_DT_PROP_cfg_0_combo_timeout_ms              300
 #define TEST_DT_HAS_cfg_0_combo_max_gap_ms               0
 #define TEST_DT_HAS_cfg_0_combo_sequential_ratio_threshold 0
@@ -75,13 +80,20 @@ extern const struct device __test_dev_zmk_behavior_chord_input_passthrough_word_
 #define TEST_DT_HAS_cfg_0_default_combo_match_mode       0
 #define TEST_DT_HAS_cfg_0_default_hold_tap_flavor        0
 #define TEST_DT_HAS_cfg_0_default_hold_trigger_on_release 0
+#define TEST_DT_HAS_cfg_0_sequential_ratio_threshold     1
 #define TEST_DT_PROP_cfg_0_sequential_ratio_threshold    2
+#define TEST_DT_HAS_cfg_0_sequential_min_overlap_ms      1
 #define TEST_DT_PROP_cfg_0_sequential_min_overlap_ms     20
 #define TEST_DT_HAS_cfg_0_thumb_shift_mode               0
+#define TEST_DT_HAS_cfg_0_thumb_watchdog_ms              1
 #define TEST_DT_PROP_cfg_0_thumb_watchdog_ms             5000
+#define TEST_DT_HAS_cfg_0_default_tapping_term_ms        1
 #define TEST_DT_PROP_cfg_0_default_tapping_term_ms       200
+#define TEST_DT_HAS_cfg_0_default_quick_tap_ms           1
 #define TEST_DT_PROP_cfg_0_default_quick_tap_ms          0
+#define TEST_DT_HAS_cfg_0_default_require_prior_idle_ms  1
 #define TEST_DT_PROP_cfg_0_default_require_prior_idle_ms 0
+#define TEST_DT_HAS_cfg_0_hold_after_partner_release_ms  1
 #define TEST_DT_PROP_cfg_0_hold_after_partner_release_ms 30
 #define TEST_DT_HAS_cfg_0_auto_off_ime_keycode           1
 #define TEST_DT_PROP_cfg_0_auto_off_ime_keycode          LANG2
@@ -114,15 +126,15 @@ extern const struct device __test_dev_zmk_behavior_chord_input_passthrough_word_
 
 /* 0: cdis_plain (KA / GA / KI) */
 #define TEST_DT_DEVNAME_cdis_0 "cdis_plain"
-#define TEST_DT_LEN_cdis_0_kana 3
-#define TEST_DT_HASIDX_cdis_0_kana_0 1
-#define TEST_DT_HASIDX_cdis_0_kana_1 1
-#define TEST_DT_HASIDX_cdis_0_kana_2 1
-#define TEST_DT_HASIDX_cdis_0_kana_3 0
-#define TEST_DT_HASIDX_cdis_0_kana_4 0
-#define TEST_DT_IDX_cdis_0_kana_0 KANA_KA
-#define TEST_DT_IDX_cdis_0_kana_1 KANA_GA
-#define TEST_DT_IDX_cdis_0_kana_2 KANA_KI
+#define TEST_DT_LEN_cdis_0_keys 3
+#define TEST_DT_HASIDX_cdis_0_keys_0 1
+#define TEST_DT_HASIDX_cdis_0_keys_1 1
+#define TEST_DT_HASIDX_cdis_0_keys_2 1
+#define TEST_DT_HASIDX_cdis_0_keys_3 0
+#define TEST_DT_HASIDX_cdis_0_keys_4 0
+#define TEST_DT_IDX_cdis_0_keys_0 KANA_KA
+#define TEST_DT_IDX_cdis_0_keys_1 KANA_GA
+#define TEST_DT_IDX_cdis_0_keys_2 KANA_KI
 #define TEST_DT_HAS_cdis_0_hold_behavior 0
 #define TEST_DT_HAS_cdis_0_hold_param    0
 #define TEST_DT_HAS_cdis_0_flavor        0
@@ -136,15 +148,15 @@ extern const struct device __test_dev_zmk_behavior_chord_input_passthrough_word_
 
 /* 1: cdis_ht (SA / ZA / SI, LSHFT, tt=180, trigger={20,21}) */
 #define TEST_DT_DEVNAME_cdis_1 "cdis_ht"
-#define TEST_DT_LEN_cdis_1_kana 3
-#define TEST_DT_HASIDX_cdis_1_kana_0 1
-#define TEST_DT_HASIDX_cdis_1_kana_1 1
-#define TEST_DT_HASIDX_cdis_1_kana_2 1
-#define TEST_DT_HASIDX_cdis_1_kana_3 0
-#define TEST_DT_HASIDX_cdis_1_kana_4 0
-#define TEST_DT_IDX_cdis_1_kana_0 KANA_SA
-#define TEST_DT_IDX_cdis_1_kana_1 KANA_ZA
-#define TEST_DT_IDX_cdis_1_kana_2 KANA_SI
+#define TEST_DT_LEN_cdis_1_keys 3
+#define TEST_DT_HASIDX_cdis_1_keys_0 1
+#define TEST_DT_HASIDX_cdis_1_keys_1 1
+#define TEST_DT_HASIDX_cdis_1_keys_2 1
+#define TEST_DT_HASIDX_cdis_1_keys_3 0
+#define TEST_DT_HASIDX_cdis_1_keys_4 0
+#define TEST_DT_IDX_cdis_1_keys_0 KANA_SA
+#define TEST_DT_IDX_cdis_1_keys_1 KANA_ZA
+#define TEST_DT_IDX_cdis_1_keys_2 KANA_SI
 #define TEST_DT_HAS_cdis_1_hold_behavior 1
 #define TEST_DT_PROP_cdis_1_hold_behavior dev_kp
 #define TEST_DT_HAS_cdis_1_hold_param    1
@@ -161,15 +173,15 @@ extern const struct device __test_dev_zmk_behavior_chord_input_passthrough_word_
 
 /* 2: cdis_ht_tap_pref (TA / DA / TI, LCTRL, tt=200, flavor=tap-preferred) */
 #define TEST_DT_DEVNAME_cdis_2 "cdis_ht_tap_pref"
-#define TEST_DT_LEN_cdis_2_kana 3
-#define TEST_DT_HASIDX_cdis_2_kana_0 1
-#define TEST_DT_HASIDX_cdis_2_kana_1 1
-#define TEST_DT_HASIDX_cdis_2_kana_2 1
-#define TEST_DT_HASIDX_cdis_2_kana_3 0
-#define TEST_DT_HASIDX_cdis_2_kana_4 0
-#define TEST_DT_IDX_cdis_2_kana_0 KANA_TA
-#define TEST_DT_IDX_cdis_2_kana_1 KANA_DA
-#define TEST_DT_IDX_cdis_2_kana_2 KANA_TI
+#define TEST_DT_LEN_cdis_2_keys 3
+#define TEST_DT_HASIDX_cdis_2_keys_0 1
+#define TEST_DT_HASIDX_cdis_2_keys_1 1
+#define TEST_DT_HASIDX_cdis_2_keys_2 1
+#define TEST_DT_HASIDX_cdis_2_keys_3 0
+#define TEST_DT_HASIDX_cdis_2_keys_4 0
+#define TEST_DT_IDX_cdis_2_keys_0 KANA_TA
+#define TEST_DT_IDX_cdis_2_keys_1 KANA_DA
+#define TEST_DT_IDX_cdis_2_keys_2 KANA_TI
 #define TEST_DT_HAS_cdis_2_hold_behavior 1
 #define TEST_DT_PROP_cdis_2_hold_behavior dev_kp
 #define TEST_DT_HAS_cdis_2_hold_param    1
@@ -187,15 +199,15 @@ extern const struct device __test_dev_zmk_behavior_chord_input_passthrough_word_
 
 /* 3: cdis_ht_a_lgui (RO, LGUI, balanced, trigger_on_release, right hand={20..24,30}) */
 #define TEST_DT_DEVNAME_cdis_3 "cdis_ht_a_lgui"
-#define TEST_DT_LEN_cdis_3_kana 3
-#define TEST_DT_HASIDX_cdis_3_kana_0 1
-#define TEST_DT_HASIDX_cdis_3_kana_1 1
-#define TEST_DT_HASIDX_cdis_3_kana_2 1
-#define TEST_DT_HASIDX_cdis_3_kana_3 0
-#define TEST_DT_HASIDX_cdis_3_kana_4 0
-#define TEST_DT_IDX_cdis_3_kana_0 KANA_RO
-#define TEST_DT_IDX_cdis_3_kana_1 KANA_GA
-#define TEST_DT_IDX_cdis_3_kana_2 KANA_ZA
+#define TEST_DT_LEN_cdis_3_keys 3
+#define TEST_DT_HASIDX_cdis_3_keys_0 1
+#define TEST_DT_HASIDX_cdis_3_keys_1 1
+#define TEST_DT_HASIDX_cdis_3_keys_2 1
+#define TEST_DT_HASIDX_cdis_3_keys_3 0
+#define TEST_DT_HASIDX_cdis_3_keys_4 0
+#define TEST_DT_IDX_cdis_3_keys_0 KANA_RO
+#define TEST_DT_IDX_cdis_3_keys_1 KANA_GA
+#define TEST_DT_IDX_cdis_3_keys_2 KANA_ZA
 #define TEST_DT_HAS_cdis_3_hold_behavior 1
 #define TEST_DT_PROP_cdis_3_hold_behavior dev_kp
 #define TEST_DT_HAS_cdis_3_hold_param    1
@@ -214,15 +226,15 @@ extern const struct device __test_dev_zmk_behavior_chord_input_passthrough_word_
 
 /* 4: cdis_ht_d_lshft (TO, LSHFT, balanced, trigger_on_release, right hand={20..24,30}) */
 #define TEST_DT_DEVNAME_cdis_4 "cdis_ht_d_lshft"
-#define TEST_DT_LEN_cdis_4_kana 3
-#define TEST_DT_HASIDX_cdis_4_kana_0 1
-#define TEST_DT_HASIDX_cdis_4_kana_1 1
-#define TEST_DT_HASIDX_cdis_4_kana_2 1
-#define TEST_DT_HASIDX_cdis_4_kana_3 0
-#define TEST_DT_HASIDX_cdis_4_kana_4 0
-#define TEST_DT_IDX_cdis_4_kana_0 KANA_TO
-#define TEST_DT_IDX_cdis_4_kana_1 KANA_NONE
-#define TEST_DT_IDX_cdis_4_kana_2 KANA_NONE
+#define TEST_DT_LEN_cdis_4_keys 3
+#define TEST_DT_HASIDX_cdis_4_keys_0 1
+#define TEST_DT_HASIDX_cdis_4_keys_1 1
+#define TEST_DT_HASIDX_cdis_4_keys_2 1
+#define TEST_DT_HASIDX_cdis_4_keys_3 0
+#define TEST_DT_HASIDX_cdis_4_keys_4 0
+#define TEST_DT_IDX_cdis_4_keys_0 KANA_TO
+#define TEST_DT_IDX_cdis_4_keys_1 KANA_NONE
+#define TEST_DT_IDX_cdis_4_keys_2 KANA_NONE
 #define TEST_DT_HAS_cdis_4_hold_behavior 1
 #define TEST_DT_PROP_cdis_4_hold_behavior dev_kp
 #define TEST_DT_HAS_cdis_4_hold_param    1
@@ -241,16 +253,16 @@ extern const struct device __test_dev_zmk_behavior_chord_input_passthrough_word_
 
 /* 5: cdis_ht_f_lctrl (KA / GA / ZA / DAKUTEN_L, LCTRL, balanced, tt=280, grace=45, right={20..24,30}) */
 #define TEST_DT_DEVNAME_cdis_5 "cdis_ht_f_lctrl"
-#define TEST_DT_LEN_cdis_5_kana 4
-#define TEST_DT_HASIDX_cdis_5_kana_0 1
-#define TEST_DT_HASIDX_cdis_5_kana_1 1
-#define TEST_DT_HASIDX_cdis_5_kana_2 1
-#define TEST_DT_HASIDX_cdis_5_kana_3 1
-#define TEST_DT_HASIDX_cdis_5_kana_4 0
-#define TEST_DT_IDX_cdis_5_kana_0 KANA_KA
-#define TEST_DT_IDX_cdis_5_kana_1 KANA_GA
-#define TEST_DT_IDX_cdis_5_kana_2 KANA_ZA
-#define TEST_DT_IDX_cdis_5_kana_3 KANA_DAKUTEN_L
+#define TEST_DT_LEN_cdis_5_keys 4
+#define TEST_DT_HASIDX_cdis_5_keys_0 1
+#define TEST_DT_HASIDX_cdis_5_keys_1 1
+#define TEST_DT_HASIDX_cdis_5_keys_2 1
+#define TEST_DT_HASIDX_cdis_5_keys_3 1
+#define TEST_DT_HASIDX_cdis_5_keys_4 0
+#define TEST_DT_IDX_cdis_5_keys_0 KANA_KA
+#define TEST_DT_IDX_cdis_5_keys_1 KANA_GA
+#define TEST_DT_IDX_cdis_5_keys_2 KANA_ZA
+#define TEST_DT_IDX_cdis_5_keys_3 KANA_DAKUTEN_L
 #define TEST_DT_HAS_cdis_5_hold_behavior 1
 #define TEST_DT_PROP_cdis_5_hold_behavior dev_kp
 #define TEST_DT_HAS_cdis_5_hold_param    1
@@ -269,15 +281,15 @@ extern const struct device __test_dev_zmk_behavior_chord_input_passthrough_word_
 
 /* 6: cdis_ht_j_rctrl (TO / DAKUTEN_R, RCTRL, balanced, left={1..5,10..13}) */
 #define TEST_DT_DEVNAME_cdis_6 "cdis_ht_j_rctrl"
-#define TEST_DT_LEN_cdis_6_kana 3
-#define TEST_DT_HASIDX_cdis_6_kana_0 1
-#define TEST_DT_HASIDX_cdis_6_kana_1 1
-#define TEST_DT_HASIDX_cdis_6_kana_2 1
-#define TEST_DT_HASIDX_cdis_6_kana_3 0
-#define TEST_DT_HASIDX_cdis_6_kana_4 0
-#define TEST_DT_IDX_cdis_6_kana_0 KANA_TO
-#define TEST_DT_IDX_cdis_6_kana_1 KANA_DAKUTEN_R
-#define TEST_DT_IDX_cdis_6_kana_2 KANA_NONE
+#define TEST_DT_LEN_cdis_6_keys 3
+#define TEST_DT_HASIDX_cdis_6_keys_0 1
+#define TEST_DT_HASIDX_cdis_6_keys_1 1
+#define TEST_DT_HASIDX_cdis_6_keys_2 1
+#define TEST_DT_HASIDX_cdis_6_keys_3 0
+#define TEST_DT_HASIDX_cdis_6_keys_4 0
+#define TEST_DT_IDX_cdis_6_keys_0 KANA_TO
+#define TEST_DT_IDX_cdis_6_keys_1 KANA_DAKUTEN_R
+#define TEST_DT_IDX_cdis_6_keys_2 KANA_NONE
 #define TEST_DT_HAS_cdis_6_hold_behavior 1
 #define TEST_DT_PROP_cdis_6_hold_behavior dev_kp
 #define TEST_DT_HAS_cdis_6_hold_param    1
@@ -295,15 +307,15 @@ extern const struct device __test_dev_zmk_behavior_chord_input_passthrough_word_
 
 /* 7: cdis_ht_mo (SI, &mo 4, balanced, tt=200) */
 #define TEST_DT_DEVNAME_cdis_7 "cdis_ht_mo"
-#define TEST_DT_LEN_cdis_7_kana 3
-#define TEST_DT_HASIDX_cdis_7_kana_0 1
-#define TEST_DT_HASIDX_cdis_7_kana_1 1
-#define TEST_DT_HASIDX_cdis_7_kana_2 1
-#define TEST_DT_HASIDX_cdis_7_kana_3 0
-#define TEST_DT_HASIDX_cdis_7_kana_4 0
-#define TEST_DT_IDX_cdis_7_kana_0 KANA_SI
-#define TEST_DT_IDX_cdis_7_kana_1 KANA_NONE
-#define TEST_DT_IDX_cdis_7_kana_2 KANA_NONE
+#define TEST_DT_LEN_cdis_7_keys 3
+#define TEST_DT_HASIDX_cdis_7_keys_0 1
+#define TEST_DT_HASIDX_cdis_7_keys_1 1
+#define TEST_DT_HASIDX_cdis_7_keys_2 1
+#define TEST_DT_HASIDX_cdis_7_keys_3 0
+#define TEST_DT_HASIDX_cdis_7_keys_4 0
+#define TEST_DT_IDX_cdis_7_keys_0 KANA_SI
+#define TEST_DT_IDX_cdis_7_keys_1 KANA_NONE
+#define TEST_DT_IDX_cdis_7_keys_2 KANA_NONE
 #define TEST_DT_HAS_cdis_7_hold_behavior 1
 #define TEST_DT_PROP_cdis_7_hold_behavior dev_mo
 #define TEST_DT_HAS_cdis_7_hold_param    1
@@ -321,15 +333,15 @@ extern const struct device __test_dev_zmk_behavior_chord_input_passthrough_word_
 
 /* 8: cdis_ku (KU plain, combo with DAKUTEN_L -> GU) */
 #define TEST_DT_DEVNAME_cdis_8 "cdis_ku"
-#define TEST_DT_LEN_cdis_8_kana 3
-#define TEST_DT_HASIDX_cdis_8_kana_0 1
-#define TEST_DT_HASIDX_cdis_8_kana_1 1
-#define TEST_DT_HASIDX_cdis_8_kana_2 1
-#define TEST_DT_HASIDX_cdis_8_kana_3 0
-#define TEST_DT_HASIDX_cdis_8_kana_4 0
-#define TEST_DT_IDX_cdis_8_kana_0 KANA_KU
-#define TEST_DT_IDX_cdis_8_kana_1 KANA_NONE
-#define TEST_DT_IDX_cdis_8_kana_2 KANA_NONE
+#define TEST_DT_LEN_cdis_8_keys 3
+#define TEST_DT_HASIDX_cdis_8_keys_0 1
+#define TEST_DT_HASIDX_cdis_8_keys_1 1
+#define TEST_DT_HASIDX_cdis_8_keys_2 1
+#define TEST_DT_HASIDX_cdis_8_keys_3 0
+#define TEST_DT_HASIDX_cdis_8_keys_4 0
+#define TEST_DT_IDX_cdis_8_keys_0 KANA_KU
+#define TEST_DT_IDX_cdis_8_keys_1 KANA_NONE
+#define TEST_DT_IDX_cdis_8_keys_2 KANA_NONE
 #define TEST_DT_HAS_cdis_8_hold_behavior 0
 #define TEST_DT_HAS_cdis_8_hold_param    0
 #define TEST_DT_HAS_cdis_8_flavor        0
@@ -343,15 +355,15 @@ extern const struct device __test_dev_zmk_behavior_chord_input_passthrough_word_
 
 /* 9: cdis_si_plain (SI plain, for 3-key chain SI + YO + DAKUTEN_L -> ZYO) */
 #define TEST_DT_DEVNAME_cdis_9 "cdis_si_plain"
-#define TEST_DT_LEN_cdis_9_kana 3
-#define TEST_DT_HASIDX_cdis_9_kana_0 1
-#define TEST_DT_HASIDX_cdis_9_kana_1 1
-#define TEST_DT_HASIDX_cdis_9_kana_2 1
-#define TEST_DT_HASIDX_cdis_9_kana_3 0
-#define TEST_DT_HASIDX_cdis_9_kana_4 0
-#define TEST_DT_IDX_cdis_9_kana_0 KANA_SI
-#define TEST_DT_IDX_cdis_9_kana_1 KANA_NONE
-#define TEST_DT_IDX_cdis_9_kana_2 KANA_NONE
+#define TEST_DT_LEN_cdis_9_keys 3
+#define TEST_DT_HASIDX_cdis_9_keys_0 1
+#define TEST_DT_HASIDX_cdis_9_keys_1 1
+#define TEST_DT_HASIDX_cdis_9_keys_2 1
+#define TEST_DT_HASIDX_cdis_9_keys_3 0
+#define TEST_DT_HASIDX_cdis_9_keys_4 0
+#define TEST_DT_IDX_cdis_9_keys_0 KANA_SI
+#define TEST_DT_IDX_cdis_9_keys_1 KANA_NONE
+#define TEST_DT_IDX_cdis_9_keys_2 KANA_NONE
 #define TEST_DT_HAS_cdis_9_hold_behavior 0
 #define TEST_DT_HAS_cdis_9_hold_param    0
 #define TEST_DT_HAS_cdis_9_flavor        0
@@ -365,15 +377,15 @@ extern const struct device __test_dev_zmk_behavior_chord_input_passthrough_word_
 
 /* 10: cdis_yo_plain (YO plain) */
 #define TEST_DT_DEVNAME_cdis_10 "cdis_yo_plain"
-#define TEST_DT_LEN_cdis_10_kana 3
-#define TEST_DT_HASIDX_cdis_10_kana_0 1
-#define TEST_DT_HASIDX_cdis_10_kana_1 1
-#define TEST_DT_HASIDX_cdis_10_kana_2 1
-#define TEST_DT_HASIDX_cdis_10_kana_3 0
-#define TEST_DT_HASIDX_cdis_10_kana_4 0
-#define TEST_DT_IDX_cdis_10_kana_0 KANA_YO
-#define TEST_DT_IDX_cdis_10_kana_1 KANA_NONE
-#define TEST_DT_IDX_cdis_10_kana_2 KANA_NONE
+#define TEST_DT_LEN_cdis_10_keys 3
+#define TEST_DT_HASIDX_cdis_10_keys_0 1
+#define TEST_DT_HASIDX_cdis_10_keys_1 1
+#define TEST_DT_HASIDX_cdis_10_keys_2 1
+#define TEST_DT_HASIDX_cdis_10_keys_3 0
+#define TEST_DT_HASIDX_cdis_10_keys_4 0
+#define TEST_DT_IDX_cdis_10_keys_0 KANA_YO
+#define TEST_DT_IDX_cdis_10_keys_1 KANA_NONE
+#define TEST_DT_IDX_cdis_10_keys_2 KANA_NONE
 #define TEST_DT_HAS_cdis_10_hold_behavior 0
 #define TEST_DT_HAS_cdis_10_hold_param    0
 #define TEST_DT_HAS_cdis_10_flavor        0
@@ -387,15 +399,15 @@ extern const struct device __test_dev_zmk_behavior_chord_input_passthrough_word_
 
 /* 11: cdis_ht_no_tor (RO, LGUI, balanced, hold_trigger_on_release=false, right={20..24,30}) */
 #define TEST_DT_DEVNAME_cdis_11 "cdis_ht_no_tor"
-#define TEST_DT_LEN_cdis_11_kana 3
-#define TEST_DT_HASIDX_cdis_11_kana_0 1
-#define TEST_DT_HASIDX_cdis_11_kana_1 1
-#define TEST_DT_HASIDX_cdis_11_kana_2 1
-#define TEST_DT_HASIDX_cdis_11_kana_3 0
-#define TEST_DT_HASIDX_cdis_11_kana_4 0
-#define TEST_DT_IDX_cdis_11_kana_0 KANA_RO
-#define TEST_DT_IDX_cdis_11_kana_1 KANA_NONE
-#define TEST_DT_IDX_cdis_11_kana_2 KANA_NONE
+#define TEST_DT_LEN_cdis_11_keys 3
+#define TEST_DT_HASIDX_cdis_11_keys_0 1
+#define TEST_DT_HASIDX_cdis_11_keys_1 1
+#define TEST_DT_HASIDX_cdis_11_keys_2 1
+#define TEST_DT_HASIDX_cdis_11_keys_3 0
+#define TEST_DT_HASIDX_cdis_11_keys_4 0
+#define TEST_DT_IDX_cdis_11_keys_0 KANA_RO
+#define TEST_DT_IDX_cdis_11_keys_1 KANA_NONE
+#define TEST_DT_IDX_cdis_11_keys_2 KANA_NONE
 #define TEST_DT_HAS_cdis_11_hold_behavior 1
 #define TEST_DT_PROP_cdis_11_hold_behavior dev_kp
 #define TEST_DT_HAS_cdis_11_hold_param    1
@@ -413,15 +425,15 @@ extern const struct device __test_dev_zmk_behavior_chord_input_passthrough_word_
 
 /* 12: cdis_ht_qt_pi (HA, LGUI, balanced, qt=150, prior_idle=120) */
 #define TEST_DT_DEVNAME_cdis_12 "cdis_ht_qt_pi"
-#define TEST_DT_LEN_cdis_12_kana 3
-#define TEST_DT_HASIDX_cdis_12_kana_0 1
-#define TEST_DT_HASIDX_cdis_12_kana_1 1
-#define TEST_DT_HASIDX_cdis_12_kana_2 1
-#define TEST_DT_HASIDX_cdis_12_kana_3 0
-#define TEST_DT_HASIDX_cdis_12_kana_4 0
-#define TEST_DT_IDX_cdis_12_kana_0 KANA_HA
-#define TEST_DT_IDX_cdis_12_kana_1 KANA_BA
-#define TEST_DT_IDX_cdis_12_kana_2 KANA_PA
+#define TEST_DT_LEN_cdis_12_keys 3
+#define TEST_DT_HASIDX_cdis_12_keys_0 1
+#define TEST_DT_HASIDX_cdis_12_keys_1 1
+#define TEST_DT_HASIDX_cdis_12_keys_2 1
+#define TEST_DT_HASIDX_cdis_12_keys_3 0
+#define TEST_DT_HASIDX_cdis_12_keys_4 0
+#define TEST_DT_IDX_cdis_12_keys_0 KANA_HA
+#define TEST_DT_IDX_cdis_12_keys_1 KANA_BA
+#define TEST_DT_IDX_cdis_12_keys_2 KANA_PA
 #define TEST_DT_HAS_cdis_12_hold_behavior 1
 #define TEST_DT_PROP_cdis_12_hold_behavior dev_kp
 #define TEST_DT_HAS_cdis_12_hold_param    1
@@ -591,36 +603,124 @@ extern const struct device __test_dev_zmk_behavior_chord_input_passthrough_word_
 #define TEST_DT_NODE_zmk_behavior_chord_input_kana_0 kana_0
 #define TEST_DT_DEVNAME_kana_0 "cdis_kana"
 
-/* ── zmk,chord-input-char-combo (3 instances: 2-key, direct 3-key, binding) */
-#define TEST_DT_NUM_zmk_chord_input_char_combo 3
-#define TEST_DT_FOREACH_zmk_chord_input_char_combo(fn) fn(0) fn(1) fn(2)
-#define TEST_DT_NODE_zmk_chord_input_char_combo_0 combo_0
-#define TEST_DT_NODE_zmk_chord_input_char_combo_1 combo_1
-#define TEST_DT_NODE_zmk_chord_input_char_combo_2 combo_2
+/* ── zmk,chord-input-combo-set (2 sets: cset_0 for layer 2, cset_1 isolated) */
+#define TEST_DT_NUM_zmk_chord_input_combo_set 2
+#define TEST_DT_FOREACH_zmk_chord_input_combo_set(fn) fn(0) fn(1)
+#define TEST_DT_NODE_zmk_chord_input_combo_set_0 cset_0
+#define TEST_DT_NODE_zmk_chord_input_combo_set_1 cset_1
 
-#define TEST_DT_PROP_combo_0_kana_a       KANA_NO
-#define TEST_DT_PROP_combo_0_kana_b       KANA_MO
-#define TEST_DT_HAS_combo_0_kana_c        0
+#define TEST_DT_COMPAT_cset_0_zmk_chord_input_combo_set 1
+#define TEST_DT_COMPAT_cset_1_zmk_chord_input_combo_set 1
+
+#define TEST_DT_CHILDREN_cset_0(fn) fn(combo_0) fn(combo_1) fn(combo_2)
+#define TEST_DT_CHILDREN_cset_1(fn) fn(combo_3)
+
+#define TEST_DT_PARENT_combo_0 cset_0
+#define TEST_DT_LEN_combo_0_keys          2
+#define TEST_DT_HASIDX_combo_0_keys_0     1
+#define TEST_DT_HASIDX_combo_0_keys_1     1
+#define TEST_DT_HASIDX_combo_0_keys_2     0
+#define TEST_DT_IDX_combo_0_keys_0        KANA_NO
+#define TEST_DT_IDX_combo_0_keys_1        KANA_MO
 #define TEST_DT_HAS_combo_0_result        1
 #define TEST_DT_PROP_combo_0_result       KANA_ME
 #define TEST_DT_HAS_combo_0_bindings      0
 #define TEST_DT_HAS_combo_0_match_mode    0
 
-#define TEST_DT_PROP_combo_1_kana_a       KANA_TE
-#define TEST_DT_PROP_combo_1_kana_b       KANA_HANDAKUTEN_R
-#define TEST_DT_HAS_combo_1_kana_c        1
-#define TEST_DT_PROP_combo_1_kana_c       KANA_I
+#define TEST_DT_PARENT_combo_1 cset_0
+#define TEST_DT_LEN_combo_1_keys          3
+#define TEST_DT_HASIDX_combo_1_keys_0     1
+#define TEST_DT_HASIDX_combo_1_keys_1     1
+#define TEST_DT_HASIDX_combo_1_keys_2     1
+#define TEST_DT_IDX_combo_1_keys_0        KANA_TE
+#define TEST_DT_IDX_combo_1_keys_1        KANA_HANDAKUTEN_R
+#define TEST_DT_IDX_combo_1_keys_2        KANA_I
 #define TEST_DT_HAS_combo_1_result        1
 #define TEST_DT_PROP_combo_1_result       KANA_TI2
 #define TEST_DT_HAS_combo_1_bindings      0
 #define TEST_DT_HAS_combo_1_match_mode    0
 
-#define TEST_DT_PROP_combo_2_kana_a       KANA_NU
-#define TEST_DT_PROP_combo_2_kana_b       KANA_NE
-#define TEST_DT_HAS_combo_2_kana_c        0
+#define TEST_DT_PARENT_combo_2 cset_0
+#define TEST_DT_LEN_combo_2_keys          2
+#define TEST_DT_HASIDX_combo_2_keys_0     1
+#define TEST_DT_HASIDX_combo_2_keys_1     1
+#define TEST_DT_HASIDX_combo_2_keys_2     0
+#define TEST_DT_IDX_combo_2_keys_0        KANA_NU
+#define TEST_DT_IDX_combo_2_keys_1        KANA_NE
 #define TEST_DT_HAS_combo_2_result        0
 #define TEST_DT_HAS_combo_2_bindings      1
 #define TEST_DT_LEN_combo_2_bindings      1
 #define TEST_DT_BINDING_combo_2_0         { .behavior_dev = "cdis_src", .param1 = 0, .param2 = 0 }
 #define TEST_DT_HAS_combo_2_match_mode    1
 #define TEST_DT_PROP_combo_2_match_mode   1 /* unshifted-only */
+
+/* cset_1: separate combo set (KANA_HE + KANA_HO -> KANA_PO) not enabled on layer 2 or 3 */
+#define TEST_DT_PARENT_combo_3 cset_1
+#define TEST_DT_LEN_combo_3_keys          2
+#define TEST_DT_HASIDX_combo_3_keys_0     1
+#define TEST_DT_HASIDX_combo_3_keys_1     1
+#define TEST_DT_HASIDX_combo_3_keys_2     0
+#define TEST_DT_IDX_combo_3_keys_0        KANA_HE
+#define TEST_DT_IDX_combo_3_keys_1        KANA_HO
+#define TEST_DT_HAS_combo_3_result        1
+#define TEST_DT_PROP_combo_3_result       KANA_PO
+#define TEST_DT_HAS_combo_3_bindings      0
+#define TEST_DT_HAS_combo_3_match_mode    0
+
+/* ── zmk,chord-input-layout (2 layouts: layer 2 continuous+cset_0, layer 3 oneshot+no combos) */
+#define TEST_DT_NUM_zmk_chord_input_layout 2
+#define TEST_DT_FOREACH_zmk_chord_input_layout(fn) fn(0) fn(1)
+#define TEST_DT_NODE_zmk_chord_input_layout_0 lay_0
+#define TEST_DT_NODE_zmk_chord_input_layout_1 lay_1
+
+/* lay_0: layer 2 (CHORDIS_TEST_LAYER), continuous, combo-sets = <&cset_0> */
+#define TEST_DT_HAS_lay_0_layers                             1
+#define TEST_DT_LEN_lay_0_layers                             1
+#define TEST_DT_FOREACH_ELEM_lay_0_layers(node, prop, fn)    fn(node, prop, 0)
+#define TEST_DT_IDX_lay_0_layers_0                           2
+#define TEST_DT_HAS_lay_0_combo_sets                         1
+#define TEST_DT_FOREACH_ELEM_lay_0_combo_sets(node, prop, fn) fn(node, prop, 0)
+#define TEST_DT_IDX_lay_0_combo_sets_0                       cset_0
+#define TEST_DT_HAS_lay_0_timeout_ms                         0
+#define TEST_DT_HAS_lay_0_combo_timeout_ms                   0
+#define TEST_DT_HAS_lay_0_combo_max_gap_ms                   0
+#define TEST_DT_HAS_lay_0_combo_sequential_ratio_threshold   0
+#define TEST_DT_HAS_lay_0_combo_sequential_min_overlap_ms    0
+#define TEST_DT_HAS_lay_0_default_combo_match_mode           0
+#define TEST_DT_HAS_lay_0_sequential_ratio_threshold         0
+#define TEST_DT_HAS_lay_0_sequential_min_overlap_ms          0
+#define TEST_DT_HAS_lay_0_thumb_shift_mode                   1
+#define TEST_DT_PROP_lay_0_thumb_shift_mode                  0 /* continuous */
+#define TEST_DT_HAS_lay_0_thumb_watchdog_ms                  0
+#define TEST_DT_HAS_lay_0_default_hold_tap_flavor            0
+#define TEST_DT_HAS_lay_0_default_hold_trigger_on_release    0
+#define TEST_DT_HAS_lay_0_default_tapping_term_ms            0
+#define TEST_DT_HAS_lay_0_default_quick_tap_ms               0
+#define TEST_DT_HAS_lay_0_default_require_prior_idle_ms      0
+#define TEST_DT_HAS_lay_0_hold_after_partner_release_ms      0
+
+/* lay_1: layer 3 (CHORDIS_TEST_LAYER_ALT), oneshot, no combo-sets, timeout=60, tt=140 */
+#define TEST_DT_HAS_lay_1_layers                             1
+#define TEST_DT_LEN_lay_1_layers                             1
+#define TEST_DT_FOREACH_ELEM_lay_1_layers(node, prop, fn)    fn(node, prop, 0)
+#define TEST_DT_IDX_lay_1_layers_0                           3
+#define TEST_DT_HAS_lay_1_combo_sets                         0
+#define TEST_DT_HAS_lay_1_timeout_ms                         1
+#define TEST_DT_PROP_lay_1_timeout_ms                        60
+#define TEST_DT_HAS_lay_1_combo_timeout_ms                   0
+#define TEST_DT_HAS_lay_1_combo_max_gap_ms                   0
+#define TEST_DT_HAS_lay_1_combo_sequential_ratio_threshold   0
+#define TEST_DT_HAS_lay_1_combo_sequential_min_overlap_ms    0
+#define TEST_DT_HAS_lay_1_default_combo_match_mode           0
+#define TEST_DT_HAS_lay_1_sequential_ratio_threshold         0
+#define TEST_DT_HAS_lay_1_sequential_min_overlap_ms          0
+#define TEST_DT_HAS_lay_1_thumb_shift_mode                   1
+#define TEST_DT_PROP_lay_1_thumb_shift_mode                  1 /* oneshot */
+#define TEST_DT_HAS_lay_1_thumb_watchdog_ms                  0
+#define TEST_DT_HAS_lay_1_default_hold_tap_flavor            0
+#define TEST_DT_HAS_lay_1_default_hold_trigger_on_release    0
+#define TEST_DT_HAS_lay_1_default_tapping_term_ms            1
+#define TEST_DT_PROP_lay_1_default_tapping_term_ms           140
+#define TEST_DT_HAS_lay_1_default_quick_tap_ms               0
+#define TEST_DT_HAS_lay_1_default_require_prior_idle_ms      0
+#define TEST_DT_HAS_lay_1_hold_after_partner_release_ms      0

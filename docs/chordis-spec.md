@@ -94,14 +94,11 @@ bindingを持つChordisシフトキーを、文脈に応じて親指キーと呼
 
 ### 2.8 文字コンボ
 
-2つまたは3つの文字キーの面に割り当てられた値を、登録済みcombo tableによって
-1つの結果へ変換する操作をいう。2キーcomboを2段連鎖させた3キー入力をchain combo、
-`kana-c`を指定して2キー中間出力を持たずに3キー同時押しだけで成立する登録を
-直接3キーcomboと呼ぶ。
+2つまたは3つの文字キーの面に割り当てられた値を、現在アクティブな配列（`zmk,chord-input-layout`）が参照する登録済みcombo set（`zmk,chord-input-combo-set`）によって1つの結果へ変換する操作をいう。2キーcomboを2段連鎖させた3キー入力をchain combo、`keys`へ3要素を指定して2キー中間出力を持たずに3キー同時押しだけで成立する登録を直接3キーcomboと呼ぶ。
 
 ### 2.9 combo candidate
 
-いずれかの面がcombo tableの入力として登録されている文字キーをいう。
+現在アクティブな配列のcombo setにおいて、いずれかの面が有効なcomboの入力として登録されている文字キーをいう。アクティブな配列がcombo setを参照していない場合、どの文字キーもcombo candidateとはみなさない。
 
 ### 2.10 hold-tap文字キー
 
@@ -126,6 +123,23 @@ bindingを持つChordisシフトキーを、文脈に応じて親指キーと呼
 ZMKが返す現在のdefault layerをいう。Chordisのパススルーは、途中のactive layer
 ではなくdefault layerの同一positionを直接参照する。
 
+### 2.14 配列設定（`zmk,chord-input-layout`）とコンボセット（`zmk,chord-input-combo-set`）
+
+同一キーボード上に複数種類の同時打鍵配列レイヤー（例: NICOLAレイヤーと薙刀式レイヤー）を共存させるため、Chordisは入力設定を次の2階層へ分離する。
+
+- **グローバル設定（`zmk,chord-input-config`、最大1件）**: OS・キーボード共通の機能（`auto-off-keys`、`auto-off-ime-keycode`、`passthrough-behaviors`）および全配列共通の既定値を保持する。
+- **配列設定（`zmk,chord-input-layout`、最大8件）**: 対象レイヤー番号配列（`layers`、必須）ごとに、有効化するコンボセット群（`combo-sets`、任意・省略時はコンボ無効）と、親指シフト方式・同時打鍵タイミング・コンボ設定・hold-tap既定値の上書きを保持する。配列設定で省略された項目はグローバル設定を継承し、さらに省略された場合は組み込み既定値を使用する。
+
+文字コンボはすべて`zmk,chord-input-combo-set`（最大32件）の子ノードとして定義する。複数の配列設定が同一の`zmk,chord-input-combo-set`を共有して参照できる。
+
+実行時のアクティブ配列設定は次の規則で切り替える。
+
+1. `&cdis_src`、`&cdis_layer`または外部ホスト同期によりソースレイヤーが切り替わったとき、遷移先レイヤーが`layers`に含まれる配列設定へ即座に切り替える。
+2. ZMK標準の`&to`・`&tog`・`&mo`等によりレイヤーが変化した場合も含め、文字キーまたは親指キーの押下時に`event.layer`に対応する配列設定が現在のアクティブ配列設定と異なる場合は、旧配列設定の規則で未確定入力をflushしてから新しい配列設定へ切り替える。
+3. どの配列設定の`layers`にも含まれないレイヤー上でChordisキーが押下された場合は、グローバル設定の既定値およびコンボ無効（`combo-sets`なし）へフォールバックする。
+
+`layers`の省略・空配列・範囲外、複数配列設定間での同一レイヤー番号の重複、配列設定上限（8件）超過およびコンボセット上限（32件）超過はいずれもビルドエラーとする。
+
 ## 3. キーの配列
 
 ### 3.1 配列の一般則
@@ -133,47 +147,41 @@ ZMKが返す現在のdefault layerをいう。Chordisのパススルーは、途
 Chordisコアは文字キーと親指キーの物理位置を固定しない。behaviorが配置された
 positionによってキーの役割を決める。
 
-- `&cdis_*`: 文字キー
-- `&cdis_thumb_*`: 親指または追加シフトキー
+- `&cdis_nc_*` / `&cdis_ng_*` 等: 文字キー
+- `&cdis_nc_thumb_*` / `&cdis_ng_thumb_*` 等: 親指または追加シフトキー
 - `&cdis_src <source_id>`: 入力ソース（layer および OS 入力ソース）切替
 - `&cdis_layer <mode>`: Chordis ソースレイヤー有効／無効（通常配列モード）切替
 - `&cdis_pt_word`: 一時的ASCII passthrough
 - `&cdis_pt_hold`: 押下中のみのdefault layer passthrough（IME非切替）
 - その他のbinding: Chordis文法に直接参加しないキー
 
-Chord Input layerは最下位のnon-default layer、すなわちdefault layerの直上へ
-配置する。Number、Symbol、Function、Scrollなど一時レイヤーはChord Input layer
-より上へ配置する。
+Chord Input layerはdefault layerより上かつNumber、Symbol、Function、Scrollなどの一時レイヤーより下へ配置する。複数のChord Input layer（例: NICOLAレイヤーと薙刀式レイヤー）を共存させる場合は、`zmk,chord-input-layout`の`layers`で各レイヤーを対応する配列設定へ割り当てる。
 
 ### 3.2 NICOLAプリセット
 
-`cdis-nicola.dtsi`はNICOLA規格書の配列、左右領域、単独面、左親指面および右親指面
-を提供する。2018年11月の正誤表を反映する。
+`cdis-nicola.dtsi`はNICOLA規格書の配列、左右領域、単独面、左親指面、右親指面および配列設定`cdis_layout_nicola`（`thumb-shift-mode = "oneshot"`、コンボ無効）を提供する。2018年11月の正誤表を反映する。
 
 - B01単独はピリオド
 - B10単独は中点
 - D12は論理配置として単独が濁点（`KANA_DAKUTEN`）、シフトが半濁点（`KANA_HANDAKUTEN`）を持つ。ただし、ローマ字出力バックエンドでは直前のかなへ単独の濁点／半濁点を後付け合成する汎用ASCII綴りが存在しないため、現行実装ではD12単独／シフトともに無出力とする
 
-NICOLAプリセットの`shift 0`は左親指、`shift 1`は右親指とする。shift 2および
-shift 3は使用しない。
+NICOLAプリセットの`shift 0`は左親指（`&cdis_nc_thumb_l`）、`shift 1`は右親指（`&cdis_nc_thumb_r`）とする。shift 2およびshift 3は使用しない。
 
 プリセットが提供する論理配置は次のとおりである。
 
 ```text
-上段左: &cdis_kuten  &cdis_ka  &cdis_ta  &cdis_ko  &cdis_sa
-上段右: &cdis_ra  &cdis_ti  &cdis_ku  &cdis_tu  &cdis_comma  &cdis_touten  &cdis_dakuten
-中段左: &cdis_u  &cdis_si  &cdis_te  &cdis_ke  &cdis_se
-中段右: &cdis_ha  &cdis_to  &cdis_ki  &cdis_i  &cdis_nn
-下段左: &cdis_period  &cdis_hi  &cdis_su  &cdis_hu  &cdis_he
-下段右: &cdis_me  &cdis_so  &cdis_ne  &cdis_ho  &cdis_nakaguro
-親指:   &cdis_thumb_l SPACE  /  &cdis_thumb_r SPACE
+上段左: &cdis_nc_kuten  &cdis_nc_ka  &cdis_nc_ta  &cdis_nc_ko  &cdis_nc_sa
+上段右: &cdis_nc_ra  &cdis_nc_ti  &cdis_nc_ku  &cdis_nc_tu  &cdis_nc_comma  &cdis_nc_touten  &cdis_nc_dakuten
+中段左: &cdis_nc_u  &cdis_nc_si  &cdis_nc_te  &cdis_nc_ke  &cdis_nc_se
+中段右: &cdis_nc_ha  &cdis_nc_to  &cdis_nc_ki  &cdis_nc_i  &cdis_nc_nn
+下段左: &cdis_nc_period  &cdis_nc_hi  &cdis_nc_su  &cdis_nc_hu  &cdis_nc_he
+下段右: &cdis_nc_me  &cdis_nc_so  &cdis_nc_ne  &cdis_nc_ho  &cdis_nc_nakaguro
+親指:   &cdis_nc_thumb_l SPACE  /  &cdis_nc_thumb_r SPACE
 ```
 
 ### 3.3 薙刀式プリセット
 
-`cdis-naginata.dtsi`は薙刀式（v18 トップ版）の文字配置、center shift、拗音、濁音、
-半濁音、小書き、外来音、特殊2キーコンボ（`V+M`→`RET`、`F+G`→`&cdis_src 0`、`H+J`→`&cdis_src 1`）
-および非かなkeycode面を提供する。
+`cdis-naginata.dtsi`は薙刀式（v18 トップ版）の文字配置、center shift（`&cdis_ng_thumb_l` / `&cdis_ng_thumb_r`ともに`shift 0`）、配列設定`cdis_layout_naginata`（`thumb-shift-mode = "continuous"`）、拗音・濁音・半濁音・小書き・外来音・特殊2キーコンボ（`V+M`→`RET`、`F+G`→`&cdis_src 0`、`H+J`→`&cdis_src 1`）の各`zmk,chord-input-combo-set`および非かなkeycode面を提供する。
 
 プリセットが提供する論理配置は次のとおりである。
 
@@ -184,7 +192,7 @@ shift 3は使用しない。
 中段右: &cdis_ng_ku  &cdis_ng_daku_r  &cdis_ng_i  &cdis_ng_u  &cdis_ng_chou
 下段左: &cdis_ng_ho  &cdis_ng_hi  &cdis_ng_ha  &cdis_ng_hdaku_l  &cdis_ng_so
 下段右: &cdis_ng_ta  &cdis_ng_hdaku_r  &cdis_ng_nn  &cdis_ng_ra  &cdis_ng_re
-親指:   &cdis_thumb_l SPACE  /  &cdis_thumb_r SPACE
+親指:   &cdis_ng_thumb_l SPACE  /  &cdis_ng_thumb_r SPACE
 ```
 
 ### 3.4 カスタム配列
@@ -207,12 +215,12 @@ shift 3は使用しない。
 
 ### 4.1 単独面
 
-文字キーがシフト、文字コンボまたはholdへ解決されなかった場合、`kana[0]`を出力
+文字キーがシフト、文字コンボまたはholdへ解決されなかった場合、`keys[0]`を出力
 する。
 
 ### 4.2 シフト面
 
-論理シフト`n`と文字キーが組になった場合、`kana[n + 1]`を出力する。
+論理シフト`n`と文字キーが組になった場合、`keys[n + 1]`を出力する。
 
 対応面が`KANA_NONE`なら何も出力しない。別のシフト面へfallbackしない。
 
@@ -246,9 +254,7 @@ ChordisはOSのIMEがこれらをかなへ変換することを前提とする�
 
 ### 4.5 文字コンボによる選択
 
-登録された`kana-a`と`kana-b`の組（または`kana-c`を含む3つ組）は、押下順に関係なく
-成立時に出力を実行する。出力先には次のいずれか一方を排他的に指定する（両方未指定
-または両方指定はビルドエラーとする）。
+文字コンボは`zmk,chord-input-combo-set`の子ノードとして登録し、`keys`に2要素または3要素のかなID／マーカーID／`CDIS_KEY()`配列を指定する（要素数2未満または3超過はビルドエラーとする）。現在アクティブな配列（`zmk,chord-input-layout`）の`combo-sets`に含まれるコンボだけが照合対象となり、押下順に関係なく成立時に出力を実行する。出力先には次のいずれか一方を排他的に指定する（両方未指定または両方指定はビルドエラーとする）。
 
 - `result`: かなIDまたは`CDIS_KEY()`でエンコードした生のZMK keycode
 - `bindings`: 単一のZMK behavior binding（例: `<&cdis_src 0>`）。成立時はengine lock
@@ -257,12 +263,12 @@ ChordisはOSのIMEがこれらをかなへ変換することを前提とする�
   はならない
 
 どのかな面とシフト状態を探索対象とするかは、コンボごとの`match-mode`
-（省略時は`cdis_config`の`default-combo-match-mode`を継承、既定値`"any-face"`）
+（省略時はアクティブ配列の`default-combo-match-mode`、さらに省略時は`cdis_config`の`default-combo-match-mode`を継承、既定値`"any-face"`）
 で制御する。
 
 - `"any-face"`（既定）: 非シフト時は両キーの全5面を対象とし、シフト時は下の優先順位1〜4で探索する
-- `"unshifted-only"`: 非シフト時のみ、両キーの単独面（`kana[0]`）同士でのみ成立する（シフト中は不成立）
-- `"active-face-only"`: 非シフト時は両キーの単独面（`kana[0]`）同士のみ、シフト時は両キーの現在シフト面（優先順位1）同士のみで成立する
+- `"unshifted-only"`: 非シフト時のみ、両キーの単独面（`keys[0]`）同士でのみ成立する（シフト中は不成立）
+- `"active-face-only"`: 非シフト時は両キーの単独面（`keys[0]`）同士のみ、シフト時は両キーの現在シフト面（優先順位1）同士のみで成立する
 - `"shifted-only"`: シフト中のみ優先順位1〜4で成立する（非シフト時は不成立）
 
 シフト中の優先順位は次のとおりとする。
@@ -281,13 +287,13 @@ ChordisはOSのIMEがこれらをかなへ変換することを前提とする�
 
 3キー入力では、非シフトの`CHAR_WAIT`において次の順に探索する。
 
-1. 登録済み直接3キーcombo（`kana-a`、`kana-b`、`kana-c`の3つ組と3キーの全6順列を照合）
+1. 登録済み直接3キーcombo（`keys`の3つ組と3キーの全6順列を照合）
 2. 2段chain comboの全組合せ
    - combo(1, 2)の結果と3
    - combo(1, 3)の結果と2
    - combo(2, 3)の結果と1
 
-直接3キーcomboは任意の2キー部分集合だけでは出力を持たない（2キーcombo探索には参加しない）。直接comboがなくても、3キー目で直接3キーcomboまたはchain comboが成立し得る2キーは`combo_pending`として保留する。直接3キーcomboの`match-mode`は2キーcomboと同様とし、`"any-face"`では全5面、`"unshifted-only"`および`"active-face-only"`では単独面（`kana[0]`）のみを照合し、`"shifted-only"`は非シフト3キー探索の対象外とする。
+直接3キーcomboは任意の2キー部分集合だけでは出力を持たない（2キーcombo探索には参加しない）。直接comboがなくても、3キー目で直接3キーcomboまたはchain comboが成立し得る2キーは`combo_pending`として保留する。直接3キーcomboの`match-mode`は2キーcomboと同様とし、`"any-face"`では全5面、`"unshifted-only"`および`"active-face-only"`では単独面（`keys[0]`）のみを照合し、`"shifted-only"`は非シフト3キー探索の対象外とする。
 
 `(t1, t2)` が `combo_pending` の状態で 3 キー目 `t3` が到着し、3 キーコンボ（直接3キーおよびchain combo）が不成立だった場合、`(t1, t2)` の直接2キーコンボ（`direct12`）と、`(t2, t3)` の直接2キーコンボ（`t2` が解放待ちでなくコンボ窓内であれば `direct23`）の両方を確認し、次で解決する。
 
@@ -455,8 +461,8 @@ comboを成立させる。`oneshot`ではcombo成立時点で親指sを消費済
 
 ### 5.5 親指先行中の文字入力
 
-親指先行中の動作は、`cdis_config`の`thumb-shift-mode`によって切り替える。
-プリセット既定値はNICOLAプリセットが`"oneshot"`、薙刀式プリセットが`"continuous"`、
+親指先行中の動作は、アクティブ配列（`zmk,chord-input-layout`、省略時は`cdis_config`を継承）の`thumb-shift-mode`によって切り替える。
+プリセット既定値はNICOLAプリセット（`cdis_layout_nicola`）が`"oneshot"`、薙刀式プリセット（`cdis_layout_naginata`）が`"continuous"`、
 DTSスキーマ省略時の既定値は`"continuous"`である。
 
 #### 5.5.1 `"oneshot"`（NICOLA準拠モード）
@@ -596,7 +602,7 @@ Chordis hold-tapは最大1つとし、その間に到着する他キーの`posit
 せずそのまま下流へ通過させる（他キーのrelease判定にも含めない）。
 
 tap/holdの基本判定は`flavor`で指定する。per-keyの`"inherit"`（既定）は
-`&cdis_config`の`default-hold-tap-flavor`（既定`"balanced"`）を継承する。
+アクティブ配列（`zmk,chord-input-layout`）の`default-hold-tap-flavor`、さらに省略時は`&cdis_config`の`default-hold-tap-flavor`（既定`"balanced"`）を継承する。
 
 - **`"balanced"`（既定）**:
   - hold-tap自身のrelease → `TAP`
@@ -608,7 +614,7 @@ tap/holdの基本判定は`flavor`で指定する。per-keyの`"inherit"`（既�
   - `tapping-term-ms`満了 → `HOLD`（タイマー確定。ただし5.9.4・5.9.5・5.9.6の制約を適用する）
   - 捕捉した他キーのpress／release → 未確定のまま継続
 
-`tapping-term-ms`はper-keyの0でglobal値（既定200 ms）を継承する。
+`tapping-term-ms`はper-keyの0でアクティブ配列またはglobal値（既定200 ms）を継承する。
 
 決着時の処理は次のとおりとする。
 
@@ -689,7 +695,7 @@ ZMK標準のpositional hold-tapと同じ意味論でhold許可を判定する。
      - 含まれない場合: `TAP`へ強制する
 
 DTSのboolean仕様上、実効`hold-trigger-on-release`は
-`per-keyのhold-trigger-on-release || &cdis_configのdefault-hold-trigger-on-release`
+`per-keyのhold-trigger-on-release || アクティブ配列のdefault-hold-trigger-on-release || &cdis_configのdefault-hold-trigger-on-release`
 とする。
 
 #### 5.9.6 Chordisコンボ・親指競合の猶予（`hold-after-partner-release-ms`）
@@ -895,7 +901,7 @@ ChordisはZMK behavior callbackから共有singleton engineを操作する。
 
 | Chordis上の種類 | 同時打鍵 | repeat | 主な例 |
 |---|---:|---:|---|
-| 親指／シフトキー | あり | なし | `&cdis_thumb_l`, `&cdis_thumb_r` |
+| 親指／シフトキー | あり | なし | `&cdis_nc_thumb_l`, `&cdis_ng_thumb_l` 等 |
 | 通常文字キー | 親指とあり | なし | NICOLA文字 |
 | combo candidate | 親指・文字とあり | なし | 薙刀式の文字 |
 | hold-tap文字キー | 親指・文字・hold判定 | hold先に依存 | home-row modifier |
@@ -1003,14 +1009,14 @@ watchdogをcancelする。
 
 ### 6.4 設定の継承
 
-hold-tap timingおよびflavorは次の順に解決する。
+配列単位で上書き可能な設定項目（`thumb-shift-mode`、`timeout-ms`、`sequential-ratio-threshold`、`sequential-min-overlap-ms`、`thumb-watchdog-ms`、`combo-timeout-ms`、`combo-max-gap-ms`、`combo-sequential-ratio-threshold`、`combo-sequential-min-overlap-ms`、`default-combo-match-mode` および hold-tap 既定値群）は次の順に解決する。
 
-1. per-keyの明示値（数値の非0値、`flavor`の`"inherit"`以外）
-2. `&cdis_config`のglobal値
-3. engine fallback
+1. per-keyの明示値（hold-tap項目のみ: 数値の非0値、`flavor`の`"inherit"`以外）
+2. アクティブ配列（`zmk,chord-input-layout`）の明示値
+3. `&cdis_config`のglobal値
+4. engine fallback
 
-`hold-trigger-on-release`はDTS booleanの制約上、`per-key || global`（どちらかが
-`true`なら有効）として解決する。
+`hold-trigger-on-release`はDTS booleanの制約上、`per-key || layout || global`（いずれかが`true`なら有効）として解決する。
 
 fallbackは次のとおりである。
 
@@ -1276,13 +1282,15 @@ ZMK behaviorに従う。
 未確定hold-tapを安全側（`TAP`）へ強制決着させて捕捉済みイベントをすべて再送出し、
 新しいイベントを下流へ通過させる。
 
-### 14.2 combo上限
+### 14.2 comboおよびlayout上限
 
 combo tableは`CONFIG_ZMK_CHORDIS_MAX_CHAR_COMBOS`件を上限とする。既定値は160、設定範囲
 は1〜512であり、DTから生成された不変テーブルとしてFlash（RODATA）上へ1件あたり20 bytes
 を配置する（RAMへは複製しない）。`bindings`を指定したbehavior実行型コンボは
 `CONFIG_ZMK_CHORDIS_MAX_COMBO_BINDINGS`件（既定値16、設定範囲1〜64）を上限とする。
-有効combo nodeがいずれかの上限を超える場合はbuildを失敗させ、末尾を黙って切り捨てない。
+コンボセット（`zmk,chord-input-combo-set`）は最大32件、配列設定（`zmk,chord-input-layout`）
+は最大8件を上限とする。いずれかの上限超過、コンボの`keys`長異常（2〜3以外）、配列設定の
+`layers`未指定・空・範囲外・重複はbuildを失敗させ、末尾を黙って切り捨てない。
 
 ### 14.3 release欠落
 

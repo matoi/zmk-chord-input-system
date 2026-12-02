@@ -30,6 +30,10 @@ layout rules” and “7. Layer and IME” in the [Chordis Input Specification](
 #define LAYER_BASE 0
 #define LAYER_NAGINATA 1
 
+&cdis_layout_naginata {
+    layers = <LAYER_NAGINATA>;
+};
+
 / {
     cdis_src_abc: cdis_src_abc {
         compatible = "zmk,chord-input-source";
@@ -88,6 +92,10 @@ for the layout diagram and full combo tables.
 #define LAYER_BASE 0
 #define LAYER_NICOLA 1
 
+&cdis_layout_nicola {
+    layers = <LAYER_NICOLA>;
+};
+
 / {
     cdis_src_abc: cdis_src_abc {
         compatible = "zmk,chord-input-source";
@@ -128,7 +136,7 @@ for the layout diagram and full combo tables.
 ```
 
 The `CDIS_NICOLA_*` macros expand to the standard layout's left/right blocks
-and thumb bindings. Rearrange the individual `&cdis_*` bindings when the
+and thumb bindings. Rearrange the individual `&cdis_nc_*` bindings when the
 keyboard lacks positions or uses a different split matrix. Deliberate
 differences from the original NICOLA standard are recorded in the
 [Chordis Input Specification](chordis-spec.md).
@@ -138,7 +146,7 @@ differences from the original NICOLA standard are recorded in the
 ### Add a character hold action
 
 ```dts
-&cdis_si {
+&cdis_nc_si {
     hold-behavior = <&kp>;
     hold-param = <LSHFT>;
     tapping-term-ms = <220>;

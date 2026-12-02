@@ -1072,7 +1072,7 @@ static void test_keycode_press_listener_prior_idle(void) {
 
 /* ── 12. chordis_char_combo DT registration (2-key and 3-key) ── */
 static void test_dt_char_combo_2key_and_3key(void) {
-    TEST_BEGIN("chordis_char_combo DT: registers 2-key and kana-c 3-key combos");
+    TEST_BEGIN("chordis_char_combo DT: registers 2-key and 3-key combo-set entries");
 
     uint32_t k_no[CHORDIS_KANA_SLOTS] = { KANA_NO, KANA_NONE, KANA_NONE, KANA_NONE, KANA_NONE };
     uint32_t k_mo[CHORDIS_KANA_SLOTS] = { KANA_MO, KANA_NONE, KANA_NONE, KANA_NONE, KANA_NONE };
@@ -2081,6 +2081,111 @@ static void test_cdis_layer_and_dt_profiles(void) {
     TEST_END();
 }
 
+/* ── 13. DT combo-set & multi-layout coexistence (layer 2 vs layer 3) ── */
+static void test_dt_multi_layout_and_deferred_thumb_switch(void) {
+    TEST_BEGIN("DT multi-layout: layer 2 continuous+cset_0 vs layer 3 oneshot+no-combos + deferred thumb");
+
+    uint32_t k_no[CHORDIS_KANA_SLOTS] = { KANA_NO, KANA_MI, KANA_MU, KANA_NONE, KANA_NONE };
+    uint32_t k_mo[CHORDIS_KANA_SLOTS] = { KANA_MO, KANA_NONE, KANA_NONE, KANA_NONE, KANA_NONE };
+    uint32_t k_he[CHORDIS_KANA_SLOTS] = { KANA_HE, KANA_NONE, KANA_NONE, KANA_NONE, KANA_NONE };
+    uint32_t k_ho[CHORDIS_KANA_SLOTS] = { KANA_HO, KANA_NONE, KANA_NONE, KANA_NONE, KANA_NONE };
+
+    /* 1. Activate layer 2 via &cdis_src 1 (DT lay_0: continuous + cset_0). */
+    CHECK(invoke_behavior("cdis_src", 1, 40, 0, 0, true) == ZMK_BEHAVIOR_OPAQUE,
+          "cdis_src 1 activates layer 2");
+    CHECK(chordis_engine_get_active_layer() == CHORDIS_TEST_LAYER,
+          "active layer is 2");
+    mock_event_count = 0;
+
+    /* cset_0 (NO + MO -> ME) fires on layer 2. */
+    struct zmk_behavior_binding_event p1 = { .layer = CHORDIS_TEST_LAYER, .position = 10, .timestamp = 10 };
+    struct zmk_behavior_binding_event p2 = { .layer = CHORDIS_TEST_LAYER, .position = 11, .timestamp = 20 };
+    struct zmk_behavior_binding_event r2 = { .layer = CHORDIS_TEST_LAYER, .position = 11, .timestamp = 35 };
+    struct zmk_behavior_binding_event r1 = { .layer = CHORDIS_TEST_LAYER, .position = 10, .timestamp = 45 };
+    chordis_on_char_pressed(k_no, p1, NULL);
+    chordis_on_char_pressed(k_mo, p2, NULL);
+    chordis_on_char_released(r2);
+    chordis_on_char_released(r1);
+    expect_romaji_at(0, "me");
+
+    /* cset_1 (HE + HO -> PO) is NOT enabled on layer 2 -> emits he + ho. */
+    mock_event_count = 0;
+    struct zmk_behavior_binding_event q1 = { .layer = CHORDIS_TEST_LAYER, .position = 12, .timestamp = 100 };
+    struct zmk_behavior_binding_event q2 = { .layer = CHORDIS_TEST_LAYER, .position = 13, .timestamp = 110 };
+    struct zmk_behavior_binding_event qr2 = { .layer = CHORDIS_TEST_LAYER, .position = 13, .timestamp = 125 };
+    struct zmk_behavior_binding_event qr1 = { .layer = CHORDIS_TEST_LAYER, .position = 12, .timestamp = 135 };
+    chordis_on_char_pressed(k_he, q1, NULL);
+    chordis_on_char_pressed(k_ho, q2, NULL);
+    chordis_on_char_released(qr2);
+    chordis_on_char_released(qr1);
+    mock_advance_time(250);
+    CHECK(mock_event_count == 8, "cset_1 disabled on layer 2 -> heho, got %d", mock_event_count);
+    expect_romaji_at(0, "heho");
+
+    /* 2. Switch to layer 3 via &cdis_src 3 (DT lay_1: oneshot, no combos, timeout=60, tt=140). */
+    mock_event_count = 0;
+    CHECK(invoke_behavior("cdis_src", 3, 40, 0, 300, true) == ZMK_BEHAVIOR_OPAQUE,
+          "cdis_src 3 activates layer 3");
+    CHECK(chordis_engine_get_active_layer() == CHORDIS_TEST_LAYER_ALT,
+          "active layer is 3");
+    mock_event_count = 0;
+
+    /* On layer 3, cset_0 (NO + MO) does NOT fire; NO is a plain char and accepts
+     * postfix thumb after release within 60ms timeout. */
+    struct zmk_behavior_binding_event l3_p = { .layer = CHORDIS_TEST_LAYER_ALT, .position = 10, .timestamp = 350 };
+    struct zmk_behavior_binding_event l3_r = { .layer = CHORDIS_TEST_LAYER_ALT, .position = 10, .timestamp = 365 };
+    chordis_on_char_pressed(k_no, l3_p, NULL);
+    chordis_on_char_released(l3_r);
+    CHECK(mock_event_count == 0, "layer 3 NO not a combo candidate; waits for postfix");
+    CHECK(invoke_behavior("cdis_thumb_l", SPACE, 30, CHORDIS_TEST_LAYER_ALT, 390, true) ==
+          ZMK_BEHAVIOR_OPAQUE, "layer 3 postfix thumb press");
+    CHECK(invoke_behavior("cdis_thumb_l", SPACE, 30, CHORDIS_TEST_LAYER_ALT, 410, false) ==
+          ZMK_BEHAVIOR_OPAQUE, "layer 3 postfix thumb release");
+    expect_romaji_at(0, "mi");
+
+    /* Layer 3 timeout-ms=60 expires at +60ms (unlike global 100ms). */
+    mock_event_count = 0;
+    struct zmk_behavior_binding_event t_p = { .layer = CHORDIS_TEST_LAYER_ALT, .position = 10, .timestamp = 500 };
+    struct zmk_behavior_binding_event t_r = { .layer = CHORDIS_TEST_LAYER_ALT, .position = 10, .timestamp = 510 };
+    chordis_on_char_pressed(k_no, t_p, NULL);
+    chordis_on_char_released(t_r);
+    mock_advance_time(565);
+    CHECK(mock_event_count == 4, "layer 3 timeout=60 committed 'no' by +65ms");
+    expect_romaji_at(0, "no");
+
+    /* 3. Deferred layer 2 -> layer 3 switch completed synchronously on thumb press:
+     * behavior_cdis_thumb.c must handle destination chord thumb inline (layer 3 side=right). */
+    mock_event_count = 0;
+    mock_active_layers_mask = 1u | (1u << CHORDIS_TEST_LAYER);
+    chordis_set_active_layer(CHORDIS_TEST_LAYER);
+    mock_set_layer_keymap_binding(CHORDIS_TEST_LAYER, 30, "cdis_thumb_l", SPACE);
+    mock_set_layer_keymap_binding(CHORDIS_TEST_LAYER_ALT, 30, "cdis_thumb_r", SPACE);
+    mock_explicit_mods = MOD_LCTL;
+    CHECK(chordis_engine_sync_switch_layer(CHORDIS_TEST_LAYER_ALT, 700) == 0,
+          "host-sync defers layer 2 -> 3 while LCTRL held");
+    CHECK(chordis_engine_is_pending_off(), "deferred layer 2 -> 3 is armed");
+
+    mock_explicit_mods = 0;
+    /* Stale layer 2 binding cdis_thumb_l invoked at pos=30 completes transition to layer 3
+     * and runs layer 3's cdis_thumb_r (side=right) inline! */
+    CHECK(invoke_behavior("cdis_thumb_l", SPACE, 30, CHORDIS_TEST_LAYER, 720, true) ==
+          ZMK_BEHAVIOR_OPAQUE, "thumb press completes deferred 2->3 inline");
+    CHECK(chordis_engine_get_active_layer() == CHORDIS_TEST_LAYER_ALT,
+          "active layer transitioned to 3 on thumb press");
+    struct zmk_behavior_binding_event cp = { .layer = CHORDIS_TEST_LAYER_ALT, .position = 10, .timestamp = 735 };
+    struct zmk_behavior_binding_event cr = { .layer = CHORDIS_TEST_LAYER_ALT, .position = 10, .timestamp = 750 };
+    chordis_on_char_pressed(k_no, cp, NULL);
+    chordis_on_char_released(cr);
+    /* Layer 3's thumb at pos 30 is cdis_thumb_r (shift1 -> KANA_MU = "mu")! */
+    CHECK(mock_event_count == 4, "inline layer 3 right-thumb shifted NO -> mu, got %d",
+          mock_event_count);
+    expect_romaji_at(0, "mu");
+    CHECK(invoke_behavior("cdis_thumb_l", SPACE, 30, CHORDIS_TEST_LAYER, 765, false) ==
+          ZMK_BEHAVIOR_OPAQUE, "thumb release after inline deferred switch");
+
+    TEST_END();
+}
+
 int main(void) {
     test_cdis_char_normal_and_ht();
     test_cdis_char_passthrough_and_errors();
@@ -2097,6 +2202,7 @@ int main(void) {
     test_auto_off_keycode_listener();
     test_keycode_press_listener_prior_idle();
     test_dt_char_combo_2key_and_3key();
+    test_dt_multi_layout_and_deferred_thumb_switch();
 
     /* E2E Hold-Tap Redesign tests (full position_state_changed capture/replay) */
     test_e2e_ht_flavors_balanced_and_tap_preferred();

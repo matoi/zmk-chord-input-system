@@ -15,7 +15,7 @@ Chordis の薙刀式プリセット（`dts/behaviors/cdis-naginata.dtsi` およ�
 ### 操作の要点
 
 - **単打**: 文字キー単体で左下のかな・機能キーを出力します（`Q` 単独は無出力、`T`=`←`、`Y`=`→`、`U`=`BS`）。
-- **センターシフト**: 左右どちらの親指（`Space`）と同時押ししても右上のシフト面を出力します（`&cdis_thumb_l`・`&cdis_thumb_r` はどちらも `shift 0`）。親指のみを押して離すと `Space` を出力します。
+- **センターシフト**: 左右どちらの親指（`Space`）と同時押ししても右上のシフト面を出力します（`&cdis_ng_thumb_l`・`&cdis_ng_thumb_r` はどちらも `shift 0`）。親指のみを押して離すと `Space` を出力します。
 - **同時押しコンボは Space 不要**: 濁音・半濁音・拗音・小書き・外来音は、対象のかながシフト面に配置されていても（例: `せ`・`さ`・`ち`・`ふ`・`やゆよ`・`えおわ`）、**Space を押さずに文字キー同士の同時押しだけ**で成立します（既定 `match-mode = "any-face"`）。
 - **濁音・半濁音は異手同時押し（クロスハンド）**: 左手のかなは右手の `J`（濁音）／`M`（半濁音）と、右手のかなは左手の `F`（濁音）／`V`（半濁音）と同時押しします。
 
@@ -53,7 +53,7 @@ Chordis の薙刀式プリセット（`dts/behaviors/cdis-naginata.dtsi` およ�
 | | `,` | `&cdis_ng_nn` | ん | む | |
 | | `.` | `&cdis_ng_ra` | ら | わ | |
 | | `/` | `&cdis_ng_re` | れ | れ | 単打・シフト同音 |
-| 親指 (`LH` / `RH`) | `Space` | `&cdis_thumb_l` / `r` | `Space` | センターシフト | 左右とも `shift 0` |
+| 親指 (`LH` / `RH`) | `Space` | `&cdis_ng_thumb_l` / `r` | `Space` | センターシフト | 左右とも `shift 0` |
 
 ---
 
@@ -154,5 +154,5 @@ Chordis の薙刀式プリセット（`dts/behaviors/cdis-naginata.dtsi` およ�
   &cdis_combo_ng_eisu { status = "disabled"; };
   &cdis_combo_ng_kana { status = "disabled"; };
   ```
-- **編集モードについて**: 薙刀式オリジナルの編集モード（記号入力・行編集マクロ等）は OS や IME ごとの差異が大きいため、本プリセット本体には含めていません。必要に応じて ZMK の通常レイヤーや `zmk,chord-input-char-combo` で独自に追加してください。
+- **編集モードについて**: 薙刀式オリジナルの編集モード（記号入力・行編集マクロ等）は OS や IME ごとの差異が大きいため、本プリセット本体には含めていません。必要に応じて ZMK の通常レイヤーや `zmk,chord-input-combo-set` で独自に追加してください。
 - **同時押し判定の調整**: `combo-timeout-ms`・`combo-sequential-ratio-threshold`・`timeout-ms` などのチューニング方法は [リファレンス](reference.md) を参照してください。

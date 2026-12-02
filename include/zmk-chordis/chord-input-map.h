@@ -27,21 +27,21 @@
     cdis_##name: cdis_##name { \
         compatible = "zmk,behavior-chord-input"; \
         #binding-cells = <0>; \
-        kana = <unshifted shift0 shift1>; \
+        keys = <unshifted shift0 shift1>; \
     };
 
 #define CHORD_INPUT_BEHAVIOR4(name, unshifted, shift0, shift1, shift2) \
     cdis_##name: cdis_##name { \
         compatible = "zmk,behavior-chord-input"; \
         #binding-cells = <0>; \
-        kana = <unshifted shift0 shift1 shift2>; \
+        keys = <unshifted shift0 shift1 shift2>; \
     };
 
 #define CHORD_INPUT_BEHAVIOR5(name, unshifted, shift0, shift1, shift2, shift3) \
     cdis_##name: cdis_##name { \
         compatible = "zmk,behavior-chord-input"; \
         #binding-cells = <0>; \
-        kana = <unshifted shift0 shift1 shift2 shift3>; \
+        keys = <unshifted shift0 shift1 shift2 shift3>; \
     };
 
 /*
@@ -74,7 +74,7 @@
     cdis_##name: cdis_##name { \
         compatible = "zmk,behavior-chord-input"; \
         #binding-cells = <0>; \
-        kana = <unshifted shift0 shift1>; \
+        keys = <unshifted shift0 shift1>; \
         hold-behavior = <hold_bhv>; \
         hold-param = <hold_param>; \
     };
@@ -83,7 +83,7 @@
     cdis_##name: cdis_##name { \
         compatible = "zmk,behavior-chord-input"; \
         #binding-cells = <0>; \
-        kana = <unshifted shift0 shift1 shift2>; \
+        keys = <unshifted shift0 shift1 shift2>; \
         hold-behavior = <hold_bhv>; \
         hold-param = <hold_param>; \
     };
@@ -92,7 +92,7 @@
     cdis_##name: cdis_##name { \
         compatible = "zmk,behavior-chord-input"; \
         #binding-cells = <0>; \
-        kana = <unshifted shift0 shift1 shift2 shift3>; \
+        keys = <unshifted shift0 shift1 shift2 shift3>; \
         hold-behavior = <hold_bhv>; \
         hold-param = <hold_param>; \
     };
@@ -101,7 +101,7 @@
     cdis_##name: cdis_##name { \
         compatible = "zmk,behavior-chord-input"; \
         #binding-cells = <0>; \
-        kana = <unshifted shift0 shift1>; \
+        keys = <unshifted shift0 shift1>; \
         hold-behavior = <hold_bhv>; \
         hold-param = <hold_param>; \
         tapping-term-ms = <tt>; \
@@ -112,7 +112,7 @@
     cdis_##name: cdis_##name { \
         compatible = "zmk,behavior-chord-input"; \
         #binding-cells = <0>; \
-        kana = <unshifted shift0 shift1 shift2>; \
+        keys = <unshifted shift0 shift1 shift2>; \
         hold-behavior = <hold_bhv>; \
         hold-param = <hold_param>; \
         tapping-term-ms = <tt>; \
@@ -123,7 +123,7 @@
     cdis_##name: cdis_##name { \
         compatible = "zmk,behavior-chord-input"; \
         #binding-cells = <0>; \
-        kana = <unshifted shift0 shift1 shift2 shift3>; \
+        keys = <unshifted shift0 shift1 shift2 shift3>; \
         hold-behavior = <hold_bhv>; \
         hold-param = <hold_param>; \
         tapping-term-ms = <tt>; \

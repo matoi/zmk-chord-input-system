@@ -1,0 +1,78 @@
+/*
+ * Copyright (c) 2026 The ZMK Contributors
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * zmk-chord-input-system: Shared global configuration and common behaviors.
+ * Included automatically by layout presets (cdis-nicola.dtsi, cdis-naginata.dtsi)
+ * with an include guard so multiple presets can coexist without node collisions.
+ */
+
+#ifndef CDIS_COMMON_DTSI
+#define CDIS_COMMON_DTSI
+
+#include <dt-bindings/zmk/keys.h>
+#include <zmk-chordis/keys.h>
+#include <zmk-chordis/chord-input-map.h>
+#include <zmk-chordis/helpers.h>
+
+/ {
+    cdis_config: cdis_config {
+        compatible = "zmk,chord-input-config";
+        timeout-ms = <100>;
+        combo-timeout-ms = <300>;
+        sequential-ratio-threshold = <2>;
+        sequential-min-overlap-ms = <20>;
+        thumb-watchdog-ms = <5000>;
+        /*
+         * Auto-off: deactivate Chordis when specific mod+key combos are pressed.
+         * Each entry is a (modifier_mask, keycode) pair.
+         * Uncomment and adjust for your workflow (e.g. Emacs C-x, C-s, M-x):
+         *
+         * auto-off-keys = <(MOD_LCTL|MOD_RCTL) X
+         *                  (MOD_LCTL|MOD_RCTL) S
+         *                  (MOD_LALT|MOD_RALT) X>;
+         */
+    };
+
+    behaviors {
+        /* === Kana output behavior (for thumb tap etc.) === */
+        cdis_kana: cdis_kana {
+            compatible = "zmk,behavior-chord-input-kana";
+            #binding-cells = <1>;
+        };
+
+        /* === Passthrough word (temporary ASCII mode) === */
+        cdis_pt_word: cdis_pt_word {
+            compatible = "zmk,behavior-chord-input-passthrough-word";
+            #binding-cells = <0>;
+            continue-list = <UNDERSCORE BACKSPACE DELETE MINUS>;
+        };
+
+        /* === Passthrough hold (default layer while held, no IME switch) === */
+        cdis_pt_hold: cdis_pt_hold {
+            compatible = "zmk,behavior-chord-input-passthrough-hold";
+            #binding-cells = <0>;
+        };
+
+        /* === Unified input source switch (&cdis_src <source_id>) === */
+        cdis_src: cdis_src {
+            compatible = "zmk,behavior-chord-input-source";
+            #binding-cells = <1>;
+        };
+
+        /* === Standalone source layer enable/disable (&cdis_layer <mode>) === */
+        cdis_layer: cdis_layer {
+            compatible = "zmk,behavior-chord-input-layer";
+            #binding-cells = <1>;
+        };
+    };
+};
+
+/* Passthrough word (temporary ASCII mode) */
+#define CDIS_PT_WORD  &cdis_pt_word
+
+/* Passthrough hold (default layer while held, no IME switch) */
+#define CDIS_PT_HOLD  &cdis_pt_hold
+
+#endif /* CDIS_COMMON_DTSI */

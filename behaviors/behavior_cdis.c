@@ -235,11 +235,11 @@ static const struct behavior_driver_api behavior_cdis_driver_api = {
 };
 
 /*
- * Pad the DT kana array to CHORDIS_KANA_SLOTS with KANA_NONE.
+ * Pad the DT keys array to CHORDIS_KANA_SLOTS with KANA_NONE.
  * DT may provide 3 elements (legacy NICOLA) or up to 5 (with extra shifts).
  */
-#define _NC_KANA_PAD_1(n, i) \
-    COND_CODE_1(DT_INST_PROP_HAS_IDX(n, kana, i), (DT_INST_PROP_BY_IDX(n, kana, i)), (KANA_NONE))
+#define _NC_KEYS_PAD_1(n, i) \
+    COND_CODE_1(DT_INST_PROP_HAS_IDX(n, keys, i), (DT_INST_PROP_BY_IDX(n, keys, i)), (KANA_NONE))
 
 /* Hold-tap config helpers — guarded by COND_CODE_1 so unused arms don't
  * reference missing DT properties (which would be a build error). */
@@ -262,8 +262,8 @@ static const struct behavior_driver_api behavior_cdis_driver_api = {
                  #prop " must be in the range 0-60000")
 
 #define NC_INST(n)                                                                                 \
-    BUILD_ASSERT(DT_INST_PROP_LEN(n, kana) >= 3 && DT_INST_PROP_LEN(n, kana) <= 5,                \
-                 "chord-input kana must contain between 3 and 5 entries");                        \
+    BUILD_ASSERT(DT_INST_PROP_LEN(n, keys) >= 3 && DT_INST_PROP_LEN(n, keys) <= 5,                \
+                 "chord-input keys must contain between 3 and 5 entries");                        \
     BUILD_ASSERT(!DT_INST_NODE_HAS_PROP(n, hold_behavior) ||                                      \
                      DT_INST_NODE_HAS_PROP(n, hold_param),                                         \
                  "hold-param is required when hold-behavior is set");                             \
@@ -272,9 +272,9 @@ static const struct behavior_driver_api behavior_cdis_driver_api = {
     _NC_ASSERT_TIMING_RANGE(n, require_prior_idle_ms);                                             \
     _NC_ASSERT_TIMING_RANGE(n, hold_after_partner_release_ms);                                     \
     static const struct behavior_cdis_config behavior_cdis_config_##n = {                       \
-        .kana = { _NC_KANA_PAD_1(n, 0), _NC_KANA_PAD_1(n, 1), _NC_KANA_PAD_1(n, 2),             \
-                  _NC_KANA_PAD_1(n, 3), _NC_KANA_PAD_1(n, 4) },                                   \
-        .kana_count = DT_INST_PROP_LEN(n, kana),                                                   \
+        .kana = { _NC_KEYS_PAD_1(n, 0), _NC_KEYS_PAD_1(n, 1), _NC_KEYS_PAD_1(n, 2),             \
+                  _NC_KEYS_PAD_1(n, 3), _NC_KEYS_PAD_1(n, 4) },                                   \
+        .kana_count = DT_INST_PROP_LEN(n, keys),                                                   \
         .has_hold   = DT_INST_NODE_HAS_PROP(n, hold_behavior),                                     \
         .hold = {                                                                                  \
             .binding = { .behavior_dev = _NC_HOLD_DEV(n),                                          \

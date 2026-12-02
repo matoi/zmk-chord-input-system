@@ -81,7 +81,20 @@ void chordis_register_behavior_api(const void *api,
                                    enum chordis_binding_kind kind,
                                    chordis_behavior_kana_fn_t get_kana_fn);
 
-/* ── Configuration (read from DT cdis_config node) ──────────── */
+/* ── Combo match mode ─────────────────────────────────────── */
+
+enum chordis_combo_match_mode {
+    CHORDIS_COMBO_MATCH_INHERIT = 0,          /* inherit layout/global default */
+    CHORDIS_COMBO_MATCH_ANY_FACE = 1,         /* all 5 faces (default) */
+    CHORDIS_COMBO_MATCH_UNSHIFTED_ONLY = 2,   /* unshifted keys[0]+keys[0] only */
+    CHORDIS_COMBO_MATCH_ACTIVE_FACE_ONLY = 3, /* keys[0]+keys[0] or shifted+shifted */
+    CHORDIS_COMBO_MATCH_SHIFTED_ONLY = 4,     /* shifted only (priority 1..4) */
+};
+
+/* ── Configuration (global cdis_config and per-layout cdis_layout) ─ */
+
+#define CHORDIS_MAX_COMBO_SETS 32
+#define CHORDIS_MAX_LAYOUTS    8
 
 struct chordis_timing_config {
     uint32_t timeout_ms;
@@ -93,14 +106,21 @@ struct chordis_timing_config {
     uint32_t sequential_min_overlap_ms;
     enum chordis_thumb_shift_mode thumb_shift_mode;
     uint32_t thumb_watchdog_ms;
-    /* Hold-tap globals. Per-key chordis_hold_config fields with value 0 /
-     * INHERIT inherit these (see tracker_apply_hold). */
+    enum chordis_combo_match_mode default_combo_match_mode;
+    /* Hold-tap defaults. Per-key chordis_hold_config fields with value 0 /
+     * INHERIT inherit these (per-key -> layout -> global -> built-in). */
     enum chordis_ht_flavor default_ht_flavor;
     bool     default_hold_trigger_on_release;
     uint32_t default_tapping_term_ms;
     uint32_t default_quick_tap_ms;
     uint32_t default_require_prior_idle_ms;
     uint32_t hold_after_partner_release_ms;
+};
+
+struct chordis_layout_config {
+    uint32_t layer_mask;     /* bit L = ZMK layer L (1..31) */
+    uint32_t combo_set_mask; /* bit S = combo set S (0..31); 0 disables combos */
+    struct chordis_timing_config timing;
 };
 
 /* ── Hold-tap config (per char key, optional) ─────────────── */
@@ -300,14 +320,6 @@ void chordis_notify_local_src_pressed(uint8_t source_id, int64_t timestamp);
 void chordis_register_local_layer_change_cb(chordis_local_layer_change_cb_t cb);
 void chordis_notify_local_layer_change(bool suppress_layer, int64_t timestamp);
 
-enum chordis_combo_match_mode {
-    CHORDIS_COMBO_MATCH_INHERIT = 0,          /* inherit cdis_config default */
-    CHORDIS_COMBO_MATCH_ANY_FACE = 1,         /* all 5 faces (default, legacy) */
-    CHORDIS_COMBO_MATCH_UNSHIFTED_ONLY = 2,   /* unshifted kana[0]+kana[0] only */
-    CHORDIS_COMBO_MATCH_ACTIVE_FACE_ONLY = 3, /* kana[0]+kana[0] or shifted+shifted */
-    CHORDIS_COMBO_MATCH_SHIFTED_ONLY = 4,     /* shifted only (priority 1..4) */
-};
-
 #ifdef CHORDIS_HOST_TEST
 /**
  * Arm a deferred AUTO_OFF on the given layer for host unit tests.
@@ -343,6 +355,19 @@ void chordis_engine_set_default_combo_match_mode_for_test(
  */
 void chordis_engine_set_thumb_shift_mode_for_test(
     enum chordis_thumb_shift_mode mode);
+
+/**
+ * Configure per-layout configs for host unit tests (NULL/0 clears layouts and
+ * restores single-layout global + set 0 mode).
+ */
+void chordis_engine_set_layouts_for_test(const struct chordis_layout_config *layouts,
+                                         size_t layout_count);
+
+/**
+ * Return the built-in / current global timing defaults as a starting template
+ * for constructing chordis_layout_config in host tests.
+ */
+struct chordis_timing_config chordis_engine_get_global_timing_for_test(void);
 
 /**
  * Reset per-test release/quick-tap history and timing overrides.
@@ -389,6 +414,7 @@ struct chordis_char_combo_entry {
     uint32_t kana_c; /* KANA_NONE for 2-key combo; non-zero for direct 3-key combo */
     uint32_t result; /* kana ID, raw keycode, or CHORDIS_COMBO_BINDING_BASE + binding_idx */
     uint8_t  match_mode; /* enum chordis_combo_match_mode */
+    uint8_t  set_id;     /* combo set index 0..CHORDIS_MAX_COMBO_SETS-1 */
 };
 
 /**
@@ -399,7 +425,32 @@ void chordis_set_static_char_combos(
     const struct chordis_char_combo_entry *combos, size_t combo_count,
     const struct zmk_behavior_binding *bindings, size_t binding_count);
 
+/**
+ * Point the engine directly at immutable DT-generated per-layout configs
+ * stored in Flash (RODATA).
+ */
+void chordis_set_static_layouts(const struct chordis_layout_config *layouts,
+                                size_t layout_count);
+
 #ifdef CHORDIS_HOST_TEST
+/**
+ * Register a 2-key or direct 3-key character combo into a specific combo set
+ * (0..CHORDIS_MAX_COMBO_SETS-1) for host unit tests.
+ */
+void chordis_register_char_combo3_in_set(uint8_t set_id,
+                                         uint32_t kana_a, uint32_t kana_b,
+                                         uint32_t kana_c, uint32_t result,
+                                         enum chordis_combo_match_mode match_mode);
+
+/**
+ * Register a 2-key or direct 3-key binding combo into a specific combo set
+ * for host unit tests.
+ */
+void chordis_register_char_combo3_binding_in_set(
+    uint8_t set_id,
+    uint32_t kana_a, uint32_t kana_b, uint32_t kana_c,
+    const struct zmk_behavior_binding *binding,
+    enum chordis_combo_match_mode match_mode);
 /**
  * Register a 2-key character combo with explicit match mode (host tests).
  */

@@ -6,7 +6,7 @@
  * Key ID definitions for zmk-chord-input-system.
  *
  * Each entry is assigned a unique integer ID used in DTS properties
- * (kana = <KANA_KA KANA_GA KANA_NONE>) and as indices into the romaji
+ * (keys = <KANA_KA KANA_GA KANA_NONE>) and as indices into the romaji
  * lookup table in chordis_engine.c.
  *
  * Romaji convention: nihon-shiki (si, ti, tu, hu) with x-prefix for

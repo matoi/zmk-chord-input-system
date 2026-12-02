@@ -13,15 +13,20 @@
  * handled entirely through the combo system, not grid shifts. This allows
  * F/J/V/M to have full multi-face kana output (including center shift).
  *
- * Character combos are included automatically:
- *   - char-combos-youon.dtsi: yōon (き+や→きゃ etc.)
- *   - char-combos-dakuten.dtsi: dakuten/handakuten (し+J→じ etc.)
- *   - char-combos-kogaki.dtsi: small kana (Q+あ→ぁ etc.)
- *   - char-combos-gairaion.dtsi: 3-key gairaion (て+M+い→てぃ, ;+F+あ→ゔぁ, F+L+;→ゔ etc.)
- *   - Special 2-key combos (below): V+M→RET, F+G→&cdis_src 0, H+J→&cdis_src 1
+ * Character combo sets included and wired to `cdis_layout_naginata`:
+ *   - cdis_combos_youon:    yōon (き+や→きゃ etc.)
+ *   - cdis_combos_dakuten:  dakuten/handakuten (し+J→じ etc.)
+ *   - cdis_combos_kogaki:   small kana (Q+あ→ぁ etc.)
+ *   - cdis_combos_gairaion: 3-key gairaion (て+M+い→てぃ, ;+F+あ→ゔぁ, F+L+;→ゔ etc.)
+ *   - cdis_combos_naginata_special: V+M→RET, F+G→&cdis_src 0, H+J→&cdis_src 1
  *
  * Usage:
  *   #include <behaviors/cdis-naginata.dtsi>
+ *   #define LY_NAGINATA 1
+ *
+ *   &cdis_layout_naginata {
+ *       layers = <LY_NAGINATA>;
+ *   };
  *
  *   naginata_layer {
  *       bindings = <
@@ -36,24 +41,57 @@
  *   - T/Y are navigation keys (←/→) via CDIS_KEY, participating in passthrough.
  */
 
-#include <dt-bindings/zmk/keys.h>
-#include <zmk-chordis/keys.h>
-#include <zmk-chordis/chord-input-map.h>
+#include <behaviors/cdis-common.dtsi>
 #include <behaviors/char-combos-youon.dtsi>
 #include <behaviors/char-combos-dakuten.dtsi>
 #include <behaviors/char-combos-kogaki.dtsi>
 #include <behaviors/char-combos-gairaion.dtsi>
-#include <zmk-chordis/helpers.h>
 
 / {
-    cdis_config: cdis_config {
-        compatible = "zmk,chord-input-config";
-        timeout-ms = <100>;
-        combo-timeout-ms = <300>;
-        sequential-ratio-threshold = <2>;
-        sequential-min-overlap-ms = <20>;
+    /* === Naginata special 2-key combos (unshifted-only) ===
+     * Individual combos may be disabled in a user overlay via:
+     *   &cdis_combo_ng_eisu { status = "disabled"; };
+     */
+    cdis_combos_naginata_special: cdis_combos_naginata_special {
+        compatible = "zmk,chord-input-combo-set";
+
+        /* V(こ) + M(な) → Enter */
+        cdis_combo_ng_enter: cdis_combo_ng_enter {
+            keys = <KANA_KO KANA_NA>;
+            result = <CDIS_KEY(RET)>;
+            match-mode = "unshifted-only";
+        };
+
+        /* F(か) + G(っ) → 英数 OFF (&cdis_src 0) */
+        cdis_combo_ng_eisu: cdis_combo_ng_eisu {
+            keys = <KANA_KA KANA_SMALL_TU>;
+            bindings = <&cdis_src 0>;
+            match-mode = "unshifted-only";
+        };
+
+        /* H(く) + J(あ) → かな ON 再同期 (&cdis_src 1).
+         * Note: H+J+V (クァ) and H+J+F (グァ) take priority via direct 3-key combos. */
+        cdis_combo_ng_kana: cdis_combo_ng_kana {
+            keys = <KANA_KU KANA_A>;
+            bindings = <&cdis_src 1>;
+            match-mode = "unshifted-only";
+        };
+    };
+
+    cdis_layout_naginata: cdis_layout_naginata {
+        compatible = "zmk,chord-input-layout";
         thumb-shift-mode = "continuous";
-        thumb-watchdog-ms = <5000>;
+        combo-sets = <
+            &cdis_combos_youon
+            &cdis_combos_dakuten
+            &cdis_combos_kogaki
+            &cdis_combos_gairaion
+            &cdis_combos_naginata_special
+        >;
+        /*
+         * Assign the ZMK layer index(es) in your keymap:
+         *   &cdis_layout_naginata { layers = <LY_NAGINATA>; };
+         */
     };
 
     behaviors {
@@ -63,7 +101,7 @@
          *
          * Dakuten/handakuten faces are no longer defined per-key.
          * Voicing is handled by combo markers (KANA_DAKUTEN_{L,R}/KANA_HANDAKUTEN_{L,R})
-         * on the F/J/V/M keys + the combo tables in char-combos-*.dtsi.
+         * on the F/J/V/M keys + the combo sets above.
          */
 
         /* === Top row === */
@@ -102,76 +140,19 @@
         /* . */ CHORD_INPUT_BEHAVIOR5(ng_ra,   KANA_RA,       KANA_WA,       KANA_NONE, KANA_NONE, KANA_NONE)
         /* / */ CHORD_INPUT_BEHAVIOR5(ng_re,   KANA_RE,       KANA_RE,       KANA_NONE, KANA_NONE, KANA_NONE)
 
-        /* === Center shift (Space, both thumbs) === */
-        cdis_thumb_l: cdis_thumb_l {
+        /* === Naginata center shift thumbs (both = SHIFT_0) === */
+        cdis_ng_thumb_l: cdis_ng_thumb_l {
             compatible = "zmk,behavior-chord-input-thumb";
             #binding-cells = <1>;
             side = "left";
             bindings = <&kp>;
         };
-        cdis_thumb_r: cdis_thumb_r {
+        cdis_ng_thumb_r: cdis_ng_thumb_r {
             compatible = "zmk,behavior-chord-input-thumb";
             #binding-cells = <1>;
             side = "left";  /* both thumbs = SHIFT_0 (center shift) */
             bindings = <&kp>;
         };
-
-        /* === Passthrough word (temporary ASCII mode) === */
-        cdis_pt_word: cdis_pt_word {
-            compatible = "zmk,behavior-chord-input-passthrough-word";
-            #binding-cells = <0>;
-            continue-list = <UNDERSCORE BACKSPACE DELETE MINUS>;
-        };
-
-        /* === Passthrough hold (default layer while held, no IME switch) === */
-        cdis_pt_hold: cdis_pt_hold {
-            compatible = "zmk,behavior-chord-input-passthrough-hold";
-            #binding-cells = <0>;
-        };
-
-        /* === Unified input source switch (&cdis_src <source_id>) === */
-        cdis_src: cdis_src {
-            compatible = "zmk,behavior-chord-input-source";
-            #binding-cells = <1>;
-        };
-
-        /* === Standalone source layer enable/disable (&cdis_layer <mode>) === */
-        cdis_layer: cdis_layer {
-            compatible = "zmk,behavior-chord-input-layer";
-            #binding-cells = <1>;
-        };
-    };
-
-    /* === Naginata special 2-key combos (unshifted-only) ===
-     * Individual combos may be disabled in a user overlay via:
-     *   &cdis_combo_ng_eisu { status = "disabled"; };
-     */
-    /* V(こ) + M(な) → Enter */
-    cdis_combo_ng_enter: cdis_combo_ng_enter {
-        compatible = "zmk,chord-input-char-combo";
-        kana-a = <KANA_KO>;
-        kana-b = <KANA_NA>;
-        result = <CDIS_KEY(RET)>;
-        match-mode = "unshifted-only";
-    };
-
-    /* F(か) + G(っ) → 英数 OFF (&cdis_src 0) */
-    cdis_combo_ng_eisu: cdis_combo_ng_eisu {
-        compatible = "zmk,chord-input-char-combo";
-        kana-a = <KANA_KA>;
-        kana-b = <KANA_SMALL_TU>;
-        bindings = <&cdis_src 0>;
-        match-mode = "unshifted-only";
-    };
-
-    /* H(く) + J(あ) → かな ON 再同期 (&cdis_src 1).
-     * Note: H+J+V (クァ) and H+J+F (グァ) take priority via direct 3-key combos. */
-    cdis_combo_ng_kana: cdis_combo_ng_kana {
-        compatible = "zmk,chord-input-char-combo";
-        kana-a = <KANA_KU>;
-        kana-b = <KANA_A>;
-        bindings = <&cdis_src 1>;
-        match-mode = "unshifted-only";
     };
 };
 
@@ -190,11 +171,5 @@
 #define CDIS_NAGINATA_RB  &cdis_ng_ta  &cdis_ng_hdaku_r  &cdis_ng_nn  &cdis_ng_ra  &cdis_ng_re
 
 /* Thumbs */
-#define CDIS_NAGINATA_LH  &cdis_thumb_l SPACE
-#define CDIS_NAGINATA_RH  &cdis_thumb_r SPACE
-
-/* Passthrough word (temporary ASCII mode) */
-#define CDIS_PT_WORD  &cdis_pt_word
-
-/* Passthrough hold (default layer while held, no IME switch) */
-#define CDIS_PT_HOLD  &cdis_pt_hold
+#define CDIS_NAGINATA_LH  &cdis_ng_thumb_l SPACE
+#define CDIS_NAGINATA_RH  &cdis_ng_thumb_r SPACE

@@ -1,18 +1,20 @@
 # Copyright (c) 2026 The ZMK Contributors
 # SPDX-License-Identifier: MIT
 
-description: NICOLA Character Key Behavior
+description: Chordis Character Key Behavior
 
 compatible: "zmk,behavior-chord-input"
 
 include: zero_param.yaml
 
 properties:
-  kana:
+  keys:
     type: array
     required: true
     description: |
-      Array of kana codes: <unshifted shift0 shift1 [shift2] [shift3]>.
+      Array of key codes: <unshifted shift0 shift1 [shift2] [shift3]>.
+      Each entry may be a KANA_* ID, combo marker ID, KANA_NONE, or raw
+      ZMK keycode via CDIS_KEY().
       Minimum 3 elements (NICOLA compat), maximum 5 (with extra shifts).
       Unused trailing shifts default to KANA_NONE.
   hold-behavior:

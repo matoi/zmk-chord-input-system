@@ -1,7 +1,11 @@
 # Copyright (c) 2026 The ZMK Contributors
 # SPDX-License-Identifier: MIT
 
-description: NICOLA Global Configuration
+description: |
+  Chordis Global Configuration.
+  Holds keyboard-wide features (auto-off-keys, auto-off-ime-keycode,
+  passthrough-behaviors) and global defaults inherited by all
+  zmk,chord-input-layout nodes unless overridden per layout.
 
 compatible: "zmk,chord-input-config"
 
@@ -56,8 +60,9 @@ properties:
       - "active-face-only"
       - "shifted-only"
     description: |
-      Default match-mode inherited by zmk,chord-input-char-combo nodes that do
-      not specify match-mode explicitly. Defaults to "any-face".
+      Default match-mode inherited by zmk,chord-input-combo-set child combo
+      nodes (via the active layout) that do not specify match-mode explicitly.
+      Defaults to "any-face".
   sequential-ratio-threshold:
     type: int
     default: 2

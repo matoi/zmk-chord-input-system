@@ -56,9 +56,9 @@ K_MUTEX_DEFINE(chordis_engine_mutex);
 #define ENGINE_LOCK() k_mutex_lock(&chordis_engine_mutex, K_FOREVER)
 #define ENGINE_UNLOCK() k_mutex_unlock(&chordis_engine_mutex)
 
-/* ── Timing configuration (read from DT once) ────────────── */
+/* ── Timing & per-layout configuration ────────────────────── */
 
-static struct chordis_timing_config timing = {
+static struct chordis_timing_config global_timing = {
     .timeout_ms = 100,
     .combo_timeout_ms = 300,
     .combo_max_gap_ms = 0,
@@ -68,6 +68,7 @@ static struct chordis_timing_config timing = {
     .sequential_min_overlap_ms = 20,
     .thumb_shift_mode = CHORDIS_THUMB_SHIFT_CONTINUOUS,
     .thumb_watchdog_ms = 5000,
+    .default_combo_match_mode = CHORDIS_COMBO_MATCH_ANY_FACE,
     .default_ht_flavor = CHORDIS_HT_FLAVOR_BALANCED,
     .default_hold_trigger_on_release = false,
     .default_tapping_term_ms = 200,
@@ -75,6 +76,73 @@ static struct chordis_timing_config timing = {
     .default_require_prior_idle_ms = 0,
     .hold_after_partner_release_ms = 30,
 };
+
+static const struct chordis_layout_config *layout_table;
+static size_t layout_count;
+#ifdef CHORDIS_HOST_TEST
+static const struct chordis_layout_config *static_layout_table;
+static size_t static_layout_count;
+static struct chordis_layout_config test_layouts[CHORDIS_MAX_LAYOUTS];
+#endif
+static int active_layout_idx = -1;
+#ifdef CHORDIS_HOST_TEST
+static uint32_t active_combo_set_mask = (1u << 0);
+#else
+static uint32_t active_combo_set_mask = 0u;
+#endif
+static bool combo_index_dirty;
+
+static inline const struct chordis_timing_config *active_timing_locked(void) {
+    if (active_layout_idx >= 0 && (size_t)active_layout_idx < layout_count &&
+        layout_table != NULL) {
+        return &layout_table[active_layout_idx].timing;
+    }
+    return &global_timing;
+}
+
+static int find_layout_for_layer_locked(int layer) {
+    if (layer <= 0 || layer >= 32 || layout_table == NULL || layout_count == 0) {
+        return -1;
+    }
+    uint32_t bit = 1u << (unsigned)layer;
+    for (size_t i = 0; i < layout_count; i++) {
+        if ((layout_table[i].layer_mask & bit) != 0u) {
+            return (int)i;
+        }
+    }
+    return -1;
+}
+
+static inline const struct chordis_timing_config *
+timing_for_layer_locked(zmk_keymap_layer_id_t layer) {
+    if (layer > 0 && layout_count > 0 && layout_table != NULL) {
+        int idx = find_layout_for_layer_locked((int)layer);
+        if (idx >= 0) {
+            return &layout_table[idx].timing;
+        }
+        return &global_timing;
+    }
+    return active_timing_locked();
+}
+
+static void apply_layout_for_layer_locked(int layer) {
+    int new_idx = find_layout_for_layer_locked(layer);
+    uint32_t new_mask;
+    if (new_idx >= 0) {
+        new_mask = layout_table[new_idx].combo_set_mask;
+    } else {
+#ifdef CHORDIS_HOST_TEST
+        new_mask = (layout_count == 0) ? (1u << 0) : 0u;
+#else
+        new_mask = 0u;
+#endif
+    }
+    if (new_idx != active_layout_idx || new_mask != active_combo_set_mask) {
+        active_layout_idx = new_idx;
+        active_combo_set_mask = new_mask;
+        combo_index_dirty = true;
+    }
+}
 
 /* ── ZMK-compatible last_tapped (press-timestamp based) ──── */
 
@@ -166,17 +234,22 @@ static bool is_transparent_behavior(const char *behavior_dev) {
 static enum chordis_binding_kind
 resolve_effective_binding_kind_locked(uint32_t position,
                                       const uint32_t **kana_out,
-                                      bool *has_binding_out) {
+                                      bool *has_binding_out,
+                                      zmk_keymap_layer_id_t *layer_out) {
     if (kana_out != NULL) {
         *kana_out = NULL;
     }
     if (has_binding_out != NULL) {
         *has_binding_out = false;
     }
+    if (layer_out != NULL) {
+        *layer_out = 0;
+    }
 
     zmk_keymap_layer_id_t default_layer = zmk_keymap_layer_default();
     int highest_idx = (int)zmk_keymap_highest_layer_active();
     const struct zmk_behavior_binding *effective = NULL;
+    zmk_keymap_layer_id_t effective_layer = 0;
 
     for (int idx = highest_idx; idx >= 0; idx--) {
         zmk_keymap_layer_id_t layer_id =
@@ -190,6 +263,7 @@ resolve_effective_binding_kind_locked(uint32_t position,
         if (b != NULL && b->behavior_dev != NULL &&
             !is_transparent_behavior(b->behavior_dev)) {
             effective = b;
+            effective_layer = layer_id;
             break;
         }
         if (layer_id == default_layer) {
@@ -202,6 +276,9 @@ resolve_effective_binding_kind_locked(uint32_t position,
     }
     if (has_binding_out != NULL) {
         *has_binding_out = true;
+    }
+    if (layer_out != NULL) {
+        *layer_out = effective_layer;
     }
 
     const struct device *dev = zmk_behavior_get_binding(effective->behavior_dev);
@@ -274,16 +351,19 @@ static void schedule_pending_off_locked(int64_t timestamp) {
 void chordis_set_active_layer(int layer) {
     ENGINE_LOCK();
     chordis_active_layer = layer;
+    apply_layout_for_layer_locked(layer);
     clear_pending_off_locked();
-    LOG_DBG("nicola active layer set to %d", layer);
+    LOG_DBG("chordis active layer set to %d (layout=%d mask=0x%08x)",
+            layer, active_layout_idx, active_combo_set_mask);
     ENGINE_UNLOCK();
 }
 
 void chordis_clear_active_layer(void) {
     ENGINE_LOCK();
     chordis_active_layer = -1;
+    apply_layout_for_layer_locked(-1);
     clear_pending_off_locked();
-    LOG_DBG("nicola active layer cleared");
+    LOG_DBG("chordis active layer cleared");
     ENGINE_UNLOCK();
 }
 
@@ -700,7 +780,7 @@ static struct {
  */
 
 static bool is_oneshot_thumb_mode(void) {
-    return timing.thumb_shift_mode == CHORDIS_THUMB_SHIFT_ONESHOT;
+    return active_timing_locked()->thumb_shift_mode == CHORDIS_THUMB_SHIFT_ONESHOT;
 }
 
 static bool thumb_mark_pressed(enum chordis_thumb_side side,
@@ -1419,7 +1499,7 @@ static bool tracker_accepts_postfix_thumb(
     }
 
     int64_t elapsed = thumb_timestamp - candidate->pressed_ts;
-    return elapsed >= 0 && elapsed < (int64_t)timing.timeout_ms;
+    return elapsed >= 0 && elapsed < (int64_t)active_timing_locked()->timeout_ms;
 }
 
 /** Return the newest unresolved tracker which can accept this postfix thumb. */
@@ -1551,6 +1631,8 @@ static bool combo_pending_contains(const struct key_tracker *tracker) {
 
 /* ── Character combo table (Flash const in firmware; dynamic in host tests) ─ */
 
+_Static_assert(sizeof(struct chordis_char_combo_entry) == 20,
+               "chordis_char_combo_entry must remain 20 bytes in Flash");
 _Static_assert(KANA_COUNT < CHORDIS_COMBO_BINDING_BASE,
                "KANA_COUNT overlaps CHORDIS_COMBO_BINDING_BASE");
 _Static_assert(CHORDIS_COMBO_BINDING_BASE + CONFIG_ZMK_CHORDIS_MAX_COMBO_BINDINGS <=
@@ -1561,13 +1643,16 @@ static const struct chordis_char_combo_entry *combo_table;
 static int combo_count = 0;
 static const struct zmk_behavior_binding *combo_bindings;
 static uint32_t combo_binding_count = 0;
-static enum chordis_combo_match_mode default_combo_match_mode =
-    CHORDIS_COMBO_MATCH_ANY_FACE;
 
 #ifdef CHORDIS_HOST_TEST
 static struct chordis_char_combo_entry dyn_combo_table[CONFIG_ZMK_CHORDIS_MAX_CHAR_COMBOS];
 static struct zmk_behavior_binding dyn_combo_bindings[CONFIG_ZMK_CHORDIS_MAX_COMBO_BINDINGS];
 #endif
+
+static inline bool combo_entry_active_locked(const struct chordis_char_combo_entry *e) {
+    return e->set_id < CHORDIS_MAX_COMBO_SETS &&
+           ((active_combo_set_mask & (1u << e->set_id)) != 0u);
+}
 
 static inline bool is_combo_binding_result(uint32_t result) {
     return result >= CHORDIS_COMBO_BINDING_BASE &&
@@ -1591,7 +1676,7 @@ static inline bool is_combo_binding_result(uint32_t result) {
 static inline enum chordis_combo_match_mode
 effective_combo_match_mode(uint8_t mode) {
     if (mode == CHORDIS_COMBO_MATCH_INHERIT) {
-        return default_combo_match_mode;
+        return active_timing_locked()->default_combo_match_mode;
     }
     return (enum chordis_combo_match_mode)mode;
 }
@@ -1611,7 +1696,6 @@ static uint32_t chain_stage2_any_bm[CHORDIS_KANA_BM_WORDS];
 static uint32_t chain_stage1_combo_bm[CHORDIS_COMBO_BM_WORDS];
 static uint32_t direct_triple_combo_bm[CHORDIS_COMBO_BM_WORDS];
 static bool combo_has_ext_id;
-static bool combo_index_dirty;
 
 static inline void kana_bm_set(uint32_t *bm, uint32_t id) {
     if (id < KANA_COUNT) {
@@ -1625,10 +1709,13 @@ static inline bool kana_bm_test(const uint32_t *bm, uint32_t id) {
 
 static bool is_combo_candidate_linear(uint32_t kana_id, uint8_t mode_mask,
                                       bool include_triples) {
-    if (kana_id == KANA_NONE) {
+    if (kana_id == KANA_NONE || active_combo_set_mask == 0u) {
         return false;
     }
     for (int i = 0; i < combo_count; i++) {
+        if (!combo_entry_active_locked(&combo_table[i])) {
+            continue;
+        }
         bool is_triple = combo_table[i].kana_c != KANA_NONE;
         if (is_triple && !include_triples) {
             continue;
@@ -1660,9 +1747,17 @@ static void ensure_combo_index_locked(void) {
     memset(direct_triple_combo_bm, 0, sizeof(direct_triple_combo_bm));
     combo_has_ext_id = false;
 
+    if (active_combo_set_mask == 0u || combo_count == 0 || combo_table == NULL) {
+        combo_index_dirty = false;
+        return;
+    }
+
     /* Pass 1: index 2-key combos first so pass 2 chain detection only links
      * 2-key combos (not direct 3-key combos). */
     for (int i = 0; i < combo_count; i++) {
+        if (!combo_entry_active_locked(&combo_table[i])) {
+            continue;
+        }
         uint32_t ca = combo_table[i].kana_a;
         uint32_t cb = combo_table[i].kana_b;
         uint32_t cc = combo_table[i].kana_c;
@@ -1697,6 +1792,9 @@ static void ensure_combo_index_locked(void) {
 
     /* Pass 2: index 2-stage chain combos (2-key + 2-key). */
     for (int c = 0; c < combo_count; c++) {
+        if (!combo_entry_active_locked(&combo_table[c])) {
+            continue;
+        }
         if (combo_table[c].kana_c != KANA_NONE) {
             continue;
         }
@@ -1716,6 +1814,9 @@ static void ensure_combo_index_locked(void) {
         }
         chain_stage1_combo_bm[c >> 5] |= UINT32_C(1) << (c & 31);
         for (int d = 0; d < combo_count; d++) {
+            if (!combo_entry_active_locked(&combo_table[d])) {
+                continue;
+            }
             if (combo_table[d].kana_c != KANA_NONE) {
                 continue;
             }
@@ -1741,6 +1842,9 @@ static void ensure_combo_index_locked(void) {
 
     /* Pass 3: index direct 3-key combos (unshifted CHAR_WAIT only). */
     for (int i = 0; i < combo_count; i++) {
+        if (!combo_entry_active_locked(&combo_table[i])) {
+            continue;
+        }
         if (combo_table[i].kana_c == KANA_NONE) {
             continue;
         }
@@ -1787,6 +1891,24 @@ void chordis_set_static_char_combos(
     ENGINE_UNLOCK();
 }
 
+void chordis_set_static_layouts(const struct chordis_layout_config *layouts,
+                                size_t count) {
+    ENGINE_LOCK();
+    if (count > (size_t)CHORDIS_MAX_LAYOUTS) {
+        LOG_ERR("static layout count %u exceeds max %d",
+                (unsigned)count, CHORDIS_MAX_LAYOUTS);
+        count = (size_t)CHORDIS_MAX_LAYOUTS;
+    }
+    layout_table = layouts;
+    layout_count = count;
+#ifdef CHORDIS_HOST_TEST
+    static_layout_table = layouts;
+    static_layout_count = count;
+#endif
+    apply_layout_for_layer_locked(chordis_active_layer);
+    ENGINE_UNLOCK();
+}
+
 #ifdef CHORDIS_HOST_TEST
 static void ensure_dyn_combo_storage_locked(void) {
     if (combo_table != dyn_combo_table) {
@@ -1805,9 +1927,14 @@ static void ensure_dyn_combo_storage_locked(void) {
     }
 }
 
-void chordis_register_char_combo3_with_mode(uint32_t kana_a, uint32_t kana_b,
-                                            uint32_t kana_c, uint32_t result,
-                                            enum chordis_combo_match_mode match_mode) {
+void chordis_register_char_combo3_in_set(uint8_t set_id,
+                                         uint32_t kana_a, uint32_t kana_b,
+                                         uint32_t kana_c, uint32_t result,
+                                         enum chordis_combo_match_mode match_mode) {
+    if (set_id >= CHORDIS_MAX_COMBO_SETS) {
+        LOG_ERR("combo set_id %u exceeds max %d", set_id, CHORDIS_MAX_COMBO_SETS);
+        return;
+    }
     ENGINE_LOCK();
     ensure_dyn_combo_storage_locked();
     if (combo_count >= CONFIG_ZMK_CHORDIS_MAX_CHAR_COMBOS) {
@@ -1820,37 +1947,49 @@ void chordis_register_char_combo3_with_mode(uint32_t kana_a, uint32_t kana_b,
     dyn_combo_table[combo_count].kana_c = kana_c;
     dyn_combo_table[combo_count].result = result;
     dyn_combo_table[combo_count].match_mode = (uint8_t)match_mode;
+    dyn_combo_table[combo_count].set_id = set_id;
     combo_count++;
     combo_index_dirty = true;
-    LOG_DBG("registered char combo: %d + %d (+ %d) → %d mode=%d (total=%d)",
-            kana_a, kana_b, kana_c, result, match_mode, combo_count);
+    LOG_DBG("registered char combo: set=%u %d + %d (+ %d) → %d mode=%d (total=%d)",
+            set_id, kana_a, kana_b, kana_c, result, match_mode, combo_count);
     ENGINE_UNLOCK();
+}
+
+void chordis_register_char_combo3_with_mode(uint32_t kana_a, uint32_t kana_b,
+                                            uint32_t kana_c, uint32_t result,
+                                            enum chordis_combo_match_mode match_mode) {
+    chordis_register_char_combo3_in_set(0, kana_a, kana_b, kana_c, result, match_mode);
 }
 
 void chordis_register_char_combo3(uint32_t kana_a, uint32_t kana_b,
                                   uint32_t kana_c, uint32_t result) {
-    chordis_register_char_combo3_with_mode(kana_a, kana_b, kana_c, result,
-                                           CHORDIS_COMBO_MATCH_INHERIT);
+    chordis_register_char_combo3_in_set(0, kana_a, kana_b, kana_c, result,
+                                        CHORDIS_COMBO_MATCH_INHERIT);
 }
 
 void chordis_register_char_combo_with_mode(uint32_t kana_a, uint32_t kana_b,
                                            uint32_t result,
                                            enum chordis_combo_match_mode match_mode) {
-    chordis_register_char_combo3_with_mode(kana_a, kana_b, KANA_NONE, result,
-                                           match_mode);
+    chordis_register_char_combo3_in_set(0, kana_a, kana_b, KANA_NONE, result,
+                                        match_mode);
 }
 
 void chordis_register_char_combo(uint32_t kana_a, uint32_t kana_b, uint32_t result) {
-    chordis_register_char_combo3_with_mode(kana_a, kana_b, KANA_NONE, result,
-                                           CHORDIS_COMBO_MATCH_INHERIT);
+    chordis_register_char_combo3_in_set(0, kana_a, kana_b, KANA_NONE, result,
+                                        CHORDIS_COMBO_MATCH_INHERIT);
 }
 
-void chordis_register_char_combo3_binding_with_mode(
+void chordis_register_char_combo3_binding_in_set(
+    uint8_t set_id,
     uint32_t kana_a, uint32_t kana_b, uint32_t kana_c,
     const struct zmk_behavior_binding *binding,
     enum chordis_combo_match_mode match_mode) {
     if (binding == NULL || binding->behavior_dev == NULL) {
         LOG_ERR("char combo binding is NULL");
+        return;
+    }
+    if (set_id >= CHORDIS_MAX_COMBO_SETS) {
+        LOG_ERR("combo set_id %u exceeds max %d", set_id, CHORDIS_MAX_COMBO_SETS);
         return;
     }
     ENGINE_LOCK();
@@ -1874,12 +2013,21 @@ void chordis_register_char_combo3_binding_with_mode(
     dyn_combo_table[combo_count].kana_c = kana_c;
     dyn_combo_table[combo_count].result = handle;
     dyn_combo_table[combo_count].match_mode = (uint8_t)match_mode;
+    dyn_combo_table[combo_count].set_id = set_id;
     combo_count++;
     combo_index_dirty = true;
-    LOG_DBG("registered char combo binding: %d + %d (+ %d) -> %s(%u) mode=%d (total=%d)",
-            kana_a, kana_b, kana_c, binding->behavior_dev, binding->param1,
+    LOG_DBG("registered char combo binding: set=%u %d + %d (+ %d) -> %s(%u) mode=%d (total=%d)",
+            set_id, kana_a, kana_b, kana_c, binding->behavior_dev, binding->param1,
             match_mode, combo_count);
     ENGINE_UNLOCK();
+}
+
+void chordis_register_char_combo3_binding_with_mode(
+    uint32_t kana_a, uint32_t kana_b, uint32_t kana_c,
+    const struct zmk_behavior_binding *binding,
+    enum chordis_combo_match_mode match_mode) {
+    chordis_register_char_combo3_binding_in_set(0, kana_a, kana_b, kana_c,
+                                                binding, match_mode);
 }
 
 void chordis_register_char_combo_binding_with_mode(
@@ -1900,7 +2048,7 @@ void chordis_register_char_combo_binding(
 #endif /* CHORDIS_HOST_TEST */
 
 static bool is_combo_candidate(uint32_t kana_id) {
-    if (kana_id == KANA_NONE || combo_count == 0) {
+    if (kana_id == KANA_NONE || combo_count == 0 || active_combo_set_mask == 0u) {
         return false;
     }
     ensure_combo_index_locked();
@@ -1933,6 +2081,9 @@ static uint32_t lookup_char_combo_modes(uint32_t kana_a, uint32_t kana_b,
         return KANA_NONE;
     }
     for (int i = 0; i < combo_count; i++) {
+        if (!combo_entry_active_locked(&combo_table[i])) {
+            continue;
+        }
         if (combo_table[i].kana_c != KANA_NONE) {
             continue;
         }
@@ -1949,7 +2100,7 @@ static uint32_t lookup_char_combo_modes(uint32_t kana_a, uint32_t kana_b,
 }
 
 static bool is_unshifted_combo_candidate(const uint32_t kana[CHORDIS_KANA_SLOTS]) {
-    if (combo_count == 0) {
+    if (combo_count == 0 || active_combo_set_mask == 0u) {
         return false;
     }
     ensure_combo_index_locked();
@@ -1968,7 +2119,7 @@ static bool is_unshifted_combo_candidate(const uint32_t kana[CHORDIS_KANA_SLOTS]
 
 static bool is_shifted_combo_candidate(const uint32_t kana[CHORDIS_KANA_SLOTS],
                                        enum chordis_thumb_side side) {
-    if (combo_count == 0) {
+    if (combo_count == 0 || active_combo_set_mask == 0u) {
         return false;
     }
     ensure_combo_index_locked();
@@ -2055,7 +2206,7 @@ static uint8_t triple_key_operand_mask(const uint32_t key[CHORDIS_KANA_SLOTS],
 static uint32_t lookup_direct_triple(const uint32_t k1[CHORDIS_KANA_SLOTS],
                                      const uint32_t k2[CHORDIS_KANA_SLOTS],
                                      const uint32_t k3[CHORDIS_KANA_SLOTS]) {
-    if (combo_count == 0) {
+    if (combo_count == 0 || active_combo_set_mask == 0u) {
         return KANA_NONE;
     }
     ensure_combo_index_locked();
@@ -2104,7 +2255,7 @@ static uint32_t lookup_direct_triple(const uint32_t k1[CHORDIS_KANA_SLOTS],
 
 static bool has_potential_chain(const uint32_t a[CHORDIS_KANA_SLOTS],
                                 const uint32_t b[CHORDIS_KANA_SLOTS]) {
-    if (combo_count == 0) {
+    if (combo_count == 0 || active_combo_set_mask == 0u) {
         return false;
     }
     ensure_combo_index_locked();
@@ -2210,14 +2361,16 @@ static uint32_t lookup_any_combo(const uint32_t kana_a[CHORDIS_KANA_SLOTS],
 }
 
 static bool combo_gap_within_limit(int64_t earlier_ts, int64_t later_ts) {
-    if (timing.combo_max_gap_ms == 0) {
+    uint32_t max_gap = active_timing_locked()->combo_max_gap_ms;
+    if (max_gap == 0) {
         return true;
     }
-    return (later_ts - earlier_ts) <= (int64_t)timing.combo_max_gap_ms;
+    return (later_ts - earlier_ts) <= (int64_t)max_gap;
 }
 
 static bool is_combo_crossing_rollover(int64_t t1_pressed, int64_t t2_pressed,
                                        int64_t t1_released) {
+    const struct chordis_timing_config *cfg = active_timing_locked();
     int64_t t1_gap = t2_pressed - t1_pressed;
     int64_t t2_overlap = t1_released - t2_pressed;
     if (t1_gap < 0) {
@@ -2226,12 +2379,12 @@ static bool is_combo_crossing_rollover(int64_t t1_pressed, int64_t t2_pressed,
     if (t2_overlap < 0) {
         t2_overlap = 0;
     }
-    if (timing.combo_sequential_min_overlap_ms > 0 &&
-        t2_overlap < (int64_t)timing.combo_sequential_min_overlap_ms) {
+    if (cfg->combo_sequential_min_overlap_ms > 0 &&
+        t2_overlap < (int64_t)cfg->combo_sequential_min_overlap_ms) {
         return true;
     }
-    if (timing.combo_sequential_ratio_threshold > 0 &&
-        t1_gap > t2_overlap * (int64_t)timing.combo_sequential_ratio_threshold) {
+    if (cfg->combo_sequential_ratio_threshold > 0 &&
+        t1_gap > t2_overlap * (int64_t)cfg->combo_sequential_ratio_threshold) {
         return true;
     }
     return false;
@@ -2631,55 +2784,55 @@ static void chordis_engine_init_locked(void) {
         return;
     }
 
-    /* Read timing from DT if the config node exists */
+    /* Read global timing defaults from DT if the config node exists */
 #if DT_HAS_COMPAT_STATUS_OKAY(zmk_chord_input_config)
-    timing.timeout_ms =
+    global_timing.timeout_ms =
         DT_PROP(DT_INST(0, zmk_chord_input_config), timeout_ms);
-    timing.combo_timeout_ms =
+    global_timing.combo_timeout_ms =
         DT_PROP(DT_INST(0, zmk_chord_input_config), combo_timeout_ms);
-    timing.combo_max_gap_ms =
+    global_timing.combo_max_gap_ms =
         DT_PROP_OR(DT_INST(0, zmk_chord_input_config), combo_max_gap_ms, 0);
-    timing.combo_sequential_ratio_threshold =
+    global_timing.combo_sequential_ratio_threshold =
         DT_PROP_OR(DT_INST(0, zmk_chord_input_config),
                    combo_sequential_ratio_threshold, 1);
-    timing.combo_sequential_min_overlap_ms =
+    global_timing.combo_sequential_min_overlap_ms =
         DT_PROP_OR(DT_INST(0, zmk_chord_input_config),
                    combo_sequential_min_overlap_ms, 20);
-    timing.sequential_ratio_threshold =
+    global_timing.sequential_ratio_threshold =
         DT_PROP(DT_INST(0, zmk_chord_input_config), sequential_ratio_threshold);
-    timing.sequential_min_overlap_ms =
+    global_timing.sequential_min_overlap_ms =
         DT_PROP(DT_INST(0, zmk_chord_input_config), sequential_min_overlap_ms);
-    timing.thumb_shift_mode = COND_CODE_1(
+    global_timing.thumb_shift_mode = COND_CODE_1(
         DT_NODE_HAS_PROP(DT_INST(0, zmk_chord_input_config), thumb_shift_mode),
         ((enum chordis_thumb_shift_mode)DT_ENUM_IDX(
             DT_INST(0, zmk_chord_input_config), thumb_shift_mode)),
         (CHORDIS_THUMB_SHIFT_CONTINUOUS));
-    timing.thumb_watchdog_ms =
+    global_timing.thumb_watchdog_ms =
         DT_PROP(DT_INST(0, zmk_chord_input_config), thumb_watchdog_ms);
-    timing.default_ht_flavor = COND_CODE_1(
+    global_timing.default_combo_match_mode = COND_CODE_1(
+        DT_NODE_HAS_PROP(DT_INST(0, zmk_chord_input_config), default_combo_match_mode),
+        ((enum chordis_combo_match_mode)(
+            DT_ENUM_IDX(DT_INST(0, zmk_chord_input_config), default_combo_match_mode) + 1)),
+        (CHORDIS_COMBO_MATCH_ANY_FACE));
+    global_timing.default_ht_flavor = COND_CODE_1(
         DT_NODE_HAS_PROP(DT_INST(0, zmk_chord_input_config), default_hold_tap_flavor),
         ((enum chordis_ht_flavor)(
             DT_ENUM_IDX(DT_INST(0, zmk_chord_input_config), default_hold_tap_flavor) + 1)),
         (CHORDIS_HT_FLAVOR_BALANCED));
-    timing.default_hold_trigger_on_release =
+    global_timing.default_hold_trigger_on_release =
         DT_PROP_OR(DT_INST(0, zmk_chord_input_config), default_hold_trigger_on_release, false);
-    timing.default_tapping_term_ms =
+    global_timing.default_tapping_term_ms =
         DT_PROP(DT_INST(0, zmk_chord_input_config), default_tapping_term_ms);
-    timing.default_quick_tap_ms =
+    global_timing.default_quick_tap_ms =
         DT_PROP(DT_INST(0, zmk_chord_input_config), default_quick_tap_ms);
-    timing.default_require_prior_idle_ms =
+    global_timing.default_require_prior_idle_ms =
         DT_PROP(DT_INST(0, zmk_chord_input_config), default_require_prior_idle_ms);
-    timing.hold_after_partner_release_ms =
+    global_timing.hold_after_partner_release_ms =
         DT_PROP(DT_INST(0, zmk_chord_input_config), hold_after_partner_release_ms);
     auto_off_ime_keycode_explicit =
         DT_NODE_HAS_PROP(DT_INST(0, zmk_chord_input_config), auto_off_ime_keycode);
     auto_off_ime_keycode =
         DT_PROP_OR(DT_INST(0, zmk_chord_input_config), auto_off_ime_keycode, LANG2);
-    default_combo_match_mode = COND_CODE_1(
-        DT_NODE_HAS_PROP(DT_INST(0, zmk_chord_input_config), default_combo_match_mode),
-        ((enum chordis_combo_match_mode)(
-            DT_ENUM_IDX(DT_INST(0, zmk_chord_input_config), default_combo_match_mode) + 1)),
-        (CHORDIS_COMBO_MATCH_ANY_FACE));
     combo_index_dirty = true;
 #endif
 
@@ -2693,12 +2846,12 @@ static void chordis_engine_init_locked(void) {
     LOG_DBG("chordis engine init: timeout=%d combo_timeout=%d ratio=%d "
             "min_overlap=%d thumb_watchdog=%d default_tt=%d default_qt=%d "
             "hold_after_partner_release=%d",
-            timing.timeout_ms, timing.combo_timeout_ms,
-            timing.sequential_ratio_threshold, timing.sequential_min_overlap_ms,
-            timing.thumb_watchdog_ms,
-            timing.default_tapping_term_ms,
-            timing.default_quick_tap_ms,
-            timing.hold_after_partner_release_ms);
+            global_timing.timeout_ms, global_timing.combo_timeout_ms,
+            global_timing.sequential_ratio_threshold, global_timing.sequential_min_overlap_ms,
+            global_timing.thumb_watchdog_ms,
+            global_timing.default_tapping_term_ms,
+            global_timing.default_quick_tap_ms,
+            global_timing.hold_after_partner_release_ms);
 }
 
 void chordis_engine_init(void) {
@@ -2716,26 +2869,60 @@ static int chordis_engine_sys_init(void) {
 SYS_INIT(chordis_engine_sys_init, POST_KERNEL, CONFIG_KERNEL_INIT_PRIORITY_DEFAULT);
 #endif
 
+#ifdef CHORDIS_HOST_TEST
+static void ensure_dyn_layout_storage_locked(void) {
+    if (layout_table != NULL && layout_table != test_layouts && layout_count > 0) {
+        memcpy(test_layouts, layout_table, layout_count * sizeof(test_layouts[0]));
+        layout_table = test_layouts;
+    }
+}
+#endif
+
 void chordis_engine_set_globals(uint32_t default_tapping_term_ms,
                                 uint32_t default_quick_tap_ms,
                                 uint32_t hold_after_partner_release_ms) {
     ENGINE_LOCK();
     if (default_tapping_term_ms != CHORDIS_KEEP) {
-        timing.default_tapping_term_ms = default_tapping_term_ms;
+        global_timing.default_tapping_term_ms = default_tapping_term_ms;
     }
     if (default_quick_tap_ms != CHORDIS_KEEP) {
-        timing.default_quick_tap_ms = default_quick_tap_ms;
+        global_timing.default_quick_tap_ms = default_quick_tap_ms;
     }
     if (hold_after_partner_release_ms != CHORDIS_KEEP) {
-        timing.hold_after_partner_release_ms = hold_after_partner_release_ms;
+        global_timing.hold_after_partner_release_ms = hold_after_partner_release_ms;
     }
+#ifdef CHORDIS_HOST_TEST
+    if (layout_table != NULL && layout_count > 0) {
+        ensure_dyn_layout_storage_locked();
+        for (size_t i = 0; i < layout_count; i++) {
+            if (default_tapping_term_ms != CHORDIS_KEEP) {
+                test_layouts[i].timing.default_tapping_term_ms = default_tapping_term_ms;
+            }
+            if (default_quick_tap_ms != CHORDIS_KEEP) {
+                test_layouts[i].timing.default_quick_tap_ms = default_quick_tap_ms;
+            }
+            if (hold_after_partner_release_ms != CHORDIS_KEEP) {
+                test_layouts[i].timing.hold_after_partner_release_ms = hold_after_partner_release_ms;
+            }
+        }
+    }
+#endif
     ENGINE_UNLOCK();
 }
 
 void chordis_engine_set_require_prior_idle_global(uint32_t default_require_prior_idle_ms) {
     ENGINE_LOCK();
     if (default_require_prior_idle_ms != CHORDIS_KEEP) {
-        timing.default_require_prior_idle_ms = default_require_prior_idle_ms;
+        global_timing.default_require_prior_idle_ms = default_require_prior_idle_ms;
+#ifdef CHORDIS_HOST_TEST
+        if (layout_table != NULL && layout_count > 0) {
+            ensure_dyn_layout_storage_locked();
+            for (size_t i = 0; i < layout_count; i++) {
+                test_layouts[i].timing.default_require_prior_idle_ms =
+                    default_require_prior_idle_ms;
+            }
+        }
+#endif
     }
     ENGINE_UNLOCK();
 }
@@ -2745,9 +2932,22 @@ void chordis_engine_set_ht_defaults(enum chordis_ht_flavor default_flavor,
     ENGINE_LOCK();
     if (default_flavor == CHORDIS_HT_FLAVOR_BALANCED ||
         default_flavor == CHORDIS_HT_FLAVOR_TAP_PREFERRED) {
-        timing.default_ht_flavor = default_flavor;
+        global_timing.default_ht_flavor = default_flavor;
     }
-    timing.default_hold_trigger_on_release = default_hold_trigger_on_release;
+    global_timing.default_hold_trigger_on_release = default_hold_trigger_on_release;
+#ifdef CHORDIS_HOST_TEST
+    if (layout_table != NULL && layout_count > 0) {
+        ensure_dyn_layout_storage_locked();
+        for (size_t i = 0; i < layout_count; i++) {
+            if (default_flavor == CHORDIS_HT_FLAVOR_BALANCED ||
+                default_flavor == CHORDIS_HT_FLAVOR_TAP_PREFERRED) {
+                test_layouts[i].timing.default_ht_flavor = default_flavor;
+            }
+            test_layouts[i].timing.default_hold_trigger_on_release =
+                default_hold_trigger_on_release;
+        }
+    }
+#endif
     ENGINE_UNLOCK();
 }
 
@@ -3078,12 +3278,17 @@ static bool ht_is_partner_combo_ambiguous_locked(
     const struct key_tracker *ht,
     enum chordis_binding_kind partner_kind,
     const uint32_t *partner_kana,
+    zmk_keymap_layer_id_t partner_layer,
     int64_t partner_ts) {
     if (ht == NULL || ht->passthrough_tap) {
         return false;
     }
+    if (partner_layer > 0 && layout_count > 0 && layout_table != NULL &&
+        find_layout_for_layer_locked((int)partner_layer) != active_layout_idx) {
+        return false;
+    }
     if (partner_kind == CHORDIS_BINDING_CHAR && partner_kana != NULL) {
-        if (combo_count == 0 || !ht->combo_eligible ||
+        if (combo_count == 0 || active_combo_set_mask == 0u || !ht->combo_eligible ||
             partner_ts >= ht->combo_deadline ||
             !combo_gap_within_limit(ht->pressed_ts, partner_ts)) {
             return false;
@@ -3093,7 +3298,7 @@ static bool ht_is_partner_combo_ambiguous_locked(
     }
     if (partner_kind == CHORDIS_BINDING_THUMB) {
         int64_t gap = partner_ts - ht->pressed_ts;
-        return gap >= 0 && gap < (int64_t)timing.timeout_ms;
+        return gap >= 0 && gap < (int64_t)active_timing_locked()->timeout_ms;
     }
     return false;
 }
@@ -3103,7 +3308,8 @@ static bool ht_forms_3key_combo_locked(const struct key_tracker *ht,
                                        int64_t k1_ts,
                                        const uint32_t k2[CHORDIS_KANA_SLOTS],
                                        int64_t k2_ts) {
-    if (ht == NULL || k1 == NULL || k2 == NULL || combo_count == 0 ||
+    if (ht == NULL || k1 == NULL || k2 == NULL ||
+        combo_count == 0 || active_combo_set_mask == 0u ||
         !ht->combo_eligible || k2_ts >= ht->combo_deadline ||
         !combo_gap_within_limit(k1_ts, k2_ts)) {
         return false;
@@ -3190,17 +3396,24 @@ static int chordis_position_listener(const zmk_event_t *eh) {
         enum ht_decision_status decision = HT_STATUS_UNDECIDED;
         if (ev->state) {
             const uint32_t *partner_kana = NULL;
+            zmk_keymap_layer_id_t partner_layer = 0;
             enum chordis_binding_kind partner_kind =
-                resolve_effective_binding_kind_locked(ev->position, &partner_kana, NULL);
+                resolve_effective_binding_kind_locked(ev->position, &partner_kana,
+                                                      NULL, &partner_layer);
 
             if (ht->first_other_pressed_pos == -1) {
                 ht->first_other_pressed_pos = (int32_t)ev->position;
                 ht->partner_is_combo_ambiguous =
                     ht_is_partner_combo_ambiguous_locked(ht, partner_kind,
-                                                         partner_kana, ev->timestamp);
+                                                         partner_kana, partner_layer,
+                                                         ev->timestamp);
             }
 
-            if (partner_kind == CHORDIS_BINDING_CHAR && partner_kana != NULL) {
+            bool partner_same_layout =
+                !(partner_layer > 0 && layout_count > 0 && layout_table != NULL &&
+                  find_layout_for_layer_locked((int)partner_layer) != active_layout_idx);
+            if (partner_kind == CHORDIS_BINDING_CHAR && partner_kana != NULL &&
+                partner_same_layout) {
                 if (ht_captured_char_count == 1 && !ht->waiting_combo_grace &&
                     !ht->passthrough_tap &&
                     ht_forms_3key_combo_locked(ht, ht_captured_char_kana[0],
@@ -3217,7 +3430,7 @@ static int chordis_position_listener(const zmk_event_t *eh) {
 
             if (decision == HT_STATUS_UNDECIDED && ht->waiting_combo_grace) {
                 bool new_is_combo = ht_is_partner_combo_ambiguous_locked(
-                    ht, partner_kind, partner_kana, ev->timestamp);
+                    ht, partner_kind, partner_kana, partner_layer, ev->timestamp);
                 if (!new_is_combo) {
                     ht->waiting_combo_grace = false;
                     ht->combo_grace_deadline = 0;
@@ -3262,7 +3475,7 @@ static int chordis_position_listener(const zmk_event_t *eh) {
             !chordis_binding_release_pending()) {
             bool has_binding = false;
             enum chordis_binding_kind kind =
-                resolve_effective_binding_kind_locked(ev->position, NULL, &has_binding);
+                resolve_effective_binding_kind_locked(ev->position, NULL, &has_binding, NULL);
             if (has_binding && kind == CHORDIS_BINDING_EXTERNAL) {
                 LOG_DBG("external key pos=%u pressed in state=%d → auto-flush",
                         ev->position, sm.state);
@@ -3285,24 +3498,26 @@ static bool tracker_apply_hold(struct key_tracker *t,
                                const struct chordis_hold_config *hold) {
     if (!t || !hold) return false;
     t->ht_configured = true;
-    /* Inherit globals when the per-key value is the sentinel 0 / INHERIT. */
+    const struct chordis_timing_config *cfg =
+        timing_for_layer_locked(t->press_event.layer);
+    /* Inherit layout/global defaults when per-key value is 0 / INHERIT. */
     enum chordis_ht_flavor flavor =
         (hold->flavor == CHORDIS_HT_FLAVOR_INHERIT)
-            ? timing.default_ht_flavor
+            ? cfg->default_ht_flavor
             : hold->flavor;
     uint32_t tapping_term_ms = hold->tapping_term_ms != 0
                                    ? hold->tapping_term_ms
-                                   : timing.default_tapping_term_ms;
+                                   : cfg->default_tapping_term_ms;
     uint32_t quick_tap_ms    = hold->quick_tap_ms != 0
                                    ? hold->quick_tap_ms
-                                   : timing.default_quick_tap_ms;
+                                   : cfg->default_quick_tap_ms;
     uint32_t require_prior_idle_ms = hold->require_prior_idle_ms != 0
                                    ? hold->require_prior_idle_ms
-                                   : timing.default_require_prior_idle_ms;
+                                   : cfg->default_require_prior_idle_ms;
     uint32_t hold_after_partner_release_ms =
         hold->hold_after_partner_release_ms != 0
             ? hold->hold_after_partner_release_ms
-            : timing.hold_after_partner_release_ms;
+            : cfg->hold_after_partner_release_ms;
 
     if (require_prior_idle_ms > 0 && last_tapped.valid &&
         (t->pressed_ts - last_tapped.timestamp) < (int64_t)require_prior_idle_ms) {
@@ -3333,7 +3548,7 @@ static bool tracker_apply_hold(struct key_tracker *t,
     t->hold_trigger_positions       = hold->hold_trigger_positions;
     t->hold_trigger_positions_count = hold->hold_trigger_positions_count;
     t->hold_trigger_on_release      =
-        hold->hold_trigger_on_release || timing.default_hold_trigger_on_release;
+        hold->hold_trigger_on_release || cfg->default_hold_trigger_on_release;
     t->hold_source              = HT_HOLD_NONE;
     t->first_other_pressed_pos  = -1;
     t->first_other_released_pos = -1;
@@ -3422,7 +3637,7 @@ static struct key_tracker *tracker_alloc_for_key(
     if (combo_count > 0 && is_unshifted_combo_candidate(kana)) {
         t->combo_eligible = true;
         t->combo_deadline =
-            event.timestamp + (int64_t)timing.combo_timeout_ms;
+            event.timestamp + (int64_t)active_timing_locked()->combo_timeout_ms;
     }
     tracker_apply_hold(t, hold);
     return t;
@@ -3513,7 +3728,7 @@ static void handle_char_with_prefix_thumb(
         if (is_combo_cand) {
             buffered->combo_eligible = true;
             buffered->combo_deadline =
-                event.timestamp + (int64_t)timing.combo_timeout_ms;
+                event.timestamp + (int64_t)active_timing_locked()->combo_timeout_ms;
         } else {
             buffered->combo_eligible = false;
         }
@@ -3526,7 +3741,7 @@ static void handle_char_with_prefix_thumb(
         int64_t deadline = is_combo_cand
                                ? buffered->combo_deadline
                                : (buffered->pressed_ts +
-                                  (int64_t)timing.timeout_ms);
+                                  (int64_t)active_timing_locked()->timeout_ms);
         start_deadline_timeout(deadline);
         sm.state = CHORDIS_THUMB_CHAR_WAIT;
         return;
@@ -3546,6 +3761,35 @@ static void handle_char_with_held_thumb(
                                   &sm.thumb_tap_binding, sm.thumb_press_event);
 }
 
+static bool ensure_layout_for_event_layer_locked(zmk_keymap_layer_id_t event_layer,
+                                                 int64_t timestamp) {
+    if (event_layer == 0 || layout_count == 0 || layout_table == NULL) {
+        return true;
+    }
+    int target_idx = find_layout_for_layer_locked((int)event_layer);
+    uint32_t target_mask =
+        (target_idx >= 0) ? layout_table[target_idx].combo_set_mask : 0u;
+    if (target_idx == active_layout_idx && target_mask == active_combo_set_mask) {
+        return true;
+    }
+    if (sm.state != CHORDIS_IDLE || undecided_ht != NULL ||
+        tracker_count_active_chars() > 0) {
+        if (chordis_engine_flush_locked(timestamp) < 0) {
+            LOG_ERR("layout switch flush failed for layer=%u; suppressing press",
+                    (unsigned)event_layer);
+            return false;
+        }
+    }
+    if (target_idx < 0) {
+        LOG_WRN("layer %u has no zmk,chord-input-layout; using global defaults (combos disabled)",
+                (unsigned)event_layer);
+    }
+    active_layout_idx = target_idx;
+    active_combo_set_mask = target_mask;
+    combo_index_dirty = true;
+    return true;
+}
+
 static void chordis_on_char_pressed_locked(const uint32_t kana[CHORDIS_KANA_SLOTS],
                                            struct zmk_behavior_binding_event event,
                                            const struct chordis_hold_config *hold) {
@@ -3559,6 +3803,9 @@ static void chordis_on_char_pressed_locked(const uint32_t kana[CHORDIS_KANA_SLOT
     if (chordis_binding_release_pending()) {
         LOG_ERR("char press suppressed after deadline resolution left a binding release pending: "
                 "pos=%d", event.position);
+        return;
+    }
+    if (!ensure_layout_for_event_layer_locked(event.layer, event.timestamp)) {
         return;
     }
     if (!char_mark_pressed(event.position, event.timestamp, hold != NULL)) {
@@ -4210,7 +4457,7 @@ combo_release_done:
                 combo_count > 0 && is_unshifted_combo_candidate(t->kana);
             bool postfix_expired =
                 t->char_timeout_expired ||
-                (event.timestamp - t->pressed_ts) >= (int64_t)timing.timeout_ms;
+                (event.timestamp - t->pressed_ts) >= (int64_t)active_timing_locked()->timeout_ms;
             if (is_combo_cand || postfix_expired) {
                 output_kana(t->kana[0], t->pressed_ts);
                 tracker_free(t);
@@ -4253,15 +4500,16 @@ combo_release_done:
     int64_t t1 = sm.buffered_thumb_ts - tch->pressed_ts;
     int64_t t2 = event.timestamp - sm.buffered_thumb_ts;
 
+    const struct chordis_timing_config *cfg = active_timing_locked();
     LOG_DBG("5.4 sequential check: t1=%lld t2=%lld thresh=%d min=%d",
-            t1, t2, timing.sequential_ratio_threshold,
-            timing.sequential_min_overlap_ms);
+            t1, t2, cfg->sequential_ratio_threshold,
+            cfg->sequential_min_overlap_ms);
 
     bool sequential = false;
-    if (t2 < timing.sequential_min_overlap_ms) {
+    if (t2 < cfg->sequential_min_overlap_ms) {
         /* Overlap too short — always sequential */
         sequential = true;
-    } else if (t1 > (int64_t)t2 * timing.sequential_ratio_threshold) {
+    } else if (t1 > (int64_t)t2 * cfg->sequential_ratio_threshold) {
         /* t1 >> t2 — sequential */
         sequential = true;
     }
@@ -4305,6 +4553,9 @@ static void chordis_on_thumb_pressed_locked(enum chordis_thumb_side side,
     if (chordis_binding_release_pending()) {
         LOG_ERR("thumb press suppressed after deadline resolution left a binding release pending: "
                 "pos=%d", event.position);
+        return;
+    }
+    if (!ensure_layout_for_event_layer_locked(event.layer, event.timestamp)) {
         return;
     }
 
@@ -4462,7 +4713,7 @@ static void chordis_on_thumb_pressed_locked(enum chordis_thumb_side side,
             tracker_resolve_as_tap(t1);
             buffered_interaction_set(t1, event.position, side, event.timestamp,
                                      tap, event);
-            start_deadline_timeout(event.timestamp + (int64_t)timing.timeout_ms);
+            start_deadline_timeout(event.timestamp + (int64_t)active_timing_locked()->timeout_ms);
             sm.state = CHORDIS_CHAR_THUMB_WAIT;
         }
         break;
@@ -4523,13 +4774,14 @@ static void chordis_on_thumb_pressed_locked(enum chordis_thumb_side side,
         }
 
         if (is_oneshot_thumb_mode()) {
+            uint32_t to_ms = active_timing_locked()->timeout_ms;
             int64_t t1_gap = t1->pressed_ts - sm.buffered_thumb_ts;
             int64_t t2_gap = event.timestamp - t1->pressed_ts;
             LOG_DBG("5.6 Process B: t1=%lld t2=%lld timeout=%u",
-                    t1_gap, t2_gap, timing.timeout_ms);
+                    t1_gap, t2_gap, to_ms);
 
-            if (t1_gap < (int64_t)timing.timeout_ms &&
-                t2_gap < (int64_t)timing.timeout_ms &&
+            if (t1_gap < (int64_t)to_ms &&
+                t2_gap < (int64_t)to_ms &&
                 t1_gap > t2_gap) {
                 /* t1 > t2: O1 is standalone tap, M1 pairs with O2 in S4. */
                 output_thumb_tap_for(&sm.buffered_thumb_tap_binding,
@@ -4541,8 +4793,7 @@ static void chordis_on_thumb_pressed_locked(enum chordis_thumb_side side,
                 thumb_promote_active(new_slot);
                 buffered_interaction_set(t1, event.position, side,
                                          event.timestamp, tap, event);
-                start_deadline_timeout(event.timestamp +
-                                       (int64_t)timing.timeout_ms);
+                start_deadline_timeout(event.timestamp + (int64_t)to_ms);
                 sm.state = CHORDIS_CHAR_THUMB_WAIT;
                 break;
             }
@@ -4634,14 +4885,15 @@ static void chordis_on_thumb_released_locked(enum chordis_thumb_side side,
         cancel_timeout();
         struct key_tracker *t1 = buffered_interaction_tracker();
         if (is_oneshot_thumb_mode() && t1 != NULL) {
+            const struct chordis_timing_config *cfg = active_timing_locked();
             int64_t t1_gap = t1->pressed_ts - sm.buffered_thumb_ts;
             int64_t t2_overlap = event.timestamp - t1->pressed_ts;
             bool sequential = false;
-            if (t1_gap < (int64_t)timing.timeout_ms) {
-                if (t2_overlap < (int64_t)timing.sequential_min_overlap_ms) {
+            if (t1_gap < (int64_t)cfg->timeout_ms) {
+                if (t2_overlap < (int64_t)cfg->sequential_min_overlap_ms) {
                     sequential = true;
                 } else if (t1_gap >
-                           t2_overlap * (int64_t)timing.sequential_ratio_threshold) {
+                           t2_overlap * (int64_t)cfg->sequential_ratio_threshold) {
                     sequential = true;
                 }
             }
@@ -4970,7 +5222,7 @@ static void start_char_timeout(void) {
                 candidate_deadline = t->combo_deadline;
             } else if (!t->char_timeout_expired) {
                 candidate_deadline =
-                    t->pressed_ts + (int64_t)timing.timeout_ms;
+                    t->pressed_ts + (int64_t)active_timing_locked()->timeout_ms;
             }
             if (candidate_deadline > 0 &&
                 (deadline == 0 || candidate_deadline < deadline)) {
@@ -5098,7 +5350,7 @@ static void timeout_handler_locked(struct k_work *work) {
                             ? t->combo_deadline
                             : (!t->char_timeout_expired
                                    ? t->pressed_ts +
-                                         (int64_t)timing.timeout_ms
+                                         (int64_t)active_timing_locked()->timeout_ms
                                    : 0);
                     if (deadline <= 0 || now < deadline) {
                         continue;
@@ -5185,10 +5437,10 @@ static void timeout_handler_locked(struct k_work *work) {
 /* ── Watchdog (THUMB_HELD recovery for BLE event drops) ──── */
 
 static void start_watchdog(void) {
-    sm.watchdog_deadline =
-        k_uptime_get() + (int64_t)timing.thumb_watchdog_ms;
-    LOG_DBG("start_watchdog %dms", timing.thumb_watchdog_ms);
-    k_work_reschedule(&sm.watchdog_work, K_MSEC(timing.thumb_watchdog_ms));
+    uint32_t wd_ms = active_timing_locked()->thumb_watchdog_ms;
+    sm.watchdog_deadline = k_uptime_get() + (int64_t)wd_ms;
+    LOG_DBG("start_watchdog %dms", wd_ms);
+    k_work_reschedule(&sm.watchdog_work, K_MSEC(wd_ms));
 }
 
 static void cancel_watchdog(void) {
@@ -5820,9 +6072,11 @@ static int try_complete_pending_off_locked(int64_t timestamp,
         if (off_layer > 0 &&
             zmk_keymap_layer_deactivate((zmk_keymap_layer_id_t)off_layer) >= 0) {
             chordis_active_layer = -1;
+            apply_layout_for_layer_locked(-1);
             if (next_layer > 0 &&
                 zmk_keymap_layer_activate((zmk_keymap_layer_id_t)next_layer) >= 0) {
                 chordis_active_layer = next_layer;
+                apply_layout_for_layer_locked(next_layer);
                 return next_layer;
             }
             return 0;
@@ -5846,6 +6100,7 @@ static int try_complete_pending_off_locked(int64_t timestamp,
             clear_pending_off_locked();
             if (zmk_keymap_layer_deactivate((zmk_keymap_layer_id_t)off_layer) >= 0) {
                 chordis_active_layer = -1;
+                apply_layout_for_layer_locked(-1);
                 chordis_host_ime_on = false;
                 chordis_set_current_source_id(0);
                 enqueue_raw_keycode_tap_locked(ime_kc, timestamp);
@@ -5956,11 +6211,13 @@ int chordis_engine_sync_switch_layer(int target_layer, int64_t timestamp) {
             return ret;
         }
         chordis_active_layer = -1;
+        apply_layout_for_layer_locked(-1);
 
         if (normalized > 0) {
             ret = zmk_keymap_layer_activate((zmk_keymap_layer_id_t)normalized);
             if (ret >= 0) {
                 chordis_active_layer = normalized;
+                apply_layout_for_layer_locked(normalized);
             }
         }
         ENGINE_UNLOCK();
@@ -5974,6 +6231,7 @@ int chordis_engine_sync_switch_layer(int target_layer, int64_t timestamp) {
     int ret = zmk_keymap_layer_activate((zmk_keymap_layer_id_t)normalized);
     if (ret >= 0) {
         chordis_active_layer = normalized;
+        apply_layout_for_layer_locked(normalized);
     }
     ENGINE_UNLOCK();
     return ret;
@@ -5991,7 +6249,13 @@ void chordis_engine_arm_auto_off_for_test(int layer, int64_t timestamp) {
 
 void chordis_engine_set_combo_timeout_for_test(uint32_t combo_timeout_ms) {
     ENGINE_LOCK();
-    timing.combo_timeout_ms = combo_timeout_ms;
+    global_timing.combo_timeout_ms = combo_timeout_ms;
+    if (layout_table != NULL && layout_count > 0) {
+        ensure_dyn_layout_storage_locked();
+        for (size_t i = 0; i < layout_count; i++) {
+            test_layouts[i].timing.combo_timeout_ms = combo_timeout_ms;
+        }
+    }
     ENGINE_UNLOCK();
 }
 
@@ -6000,9 +6264,19 @@ void chordis_engine_set_combo_rollover_for_test(
     uint32_t combo_sequential_ratio_threshold,
     uint32_t combo_sequential_min_overlap_ms) {
     ENGINE_LOCK();
-    timing.combo_max_gap_ms = combo_max_gap_ms;
-    timing.combo_sequential_ratio_threshold = combo_sequential_ratio_threshold;
-    timing.combo_sequential_min_overlap_ms = combo_sequential_min_overlap_ms;
+    global_timing.combo_max_gap_ms = combo_max_gap_ms;
+    global_timing.combo_sequential_ratio_threshold = combo_sequential_ratio_threshold;
+    global_timing.combo_sequential_min_overlap_ms = combo_sequential_min_overlap_ms;
+    if (layout_table != NULL && layout_count > 0) {
+        ensure_dyn_layout_storage_locked();
+        for (size_t i = 0; i < layout_count; i++) {
+            test_layouts[i].timing.combo_max_gap_ms = combo_max_gap_ms;
+            test_layouts[i].timing.combo_sequential_ratio_threshold =
+                combo_sequential_ratio_threshold;
+            test_layouts[i].timing.combo_sequential_min_overlap_ms =
+                combo_sequential_min_overlap_ms;
+        }
+    }
     ENGINE_UNLOCK();
 }
 
@@ -6016,7 +6290,13 @@ void chordis_engine_set_auto_off_ime_keycode_for_test(uint32_t keycode) {
 void chordis_engine_set_default_combo_match_mode_for_test(
     enum chordis_combo_match_mode mode) {
     ENGINE_LOCK();
-    default_combo_match_mode = mode;
+    global_timing.default_combo_match_mode = mode;
+    if (layout_table != NULL && layout_count > 0) {
+        ensure_dyn_layout_storage_locked();
+        for (size_t i = 0; i < layout_count; i++) {
+            test_layouts[i].timing.default_combo_match_mode = mode;
+        }
+    }
     combo_index_dirty = true;
     ENGINE_UNLOCK();
 }
@@ -6024,8 +6304,43 @@ void chordis_engine_set_default_combo_match_mode_for_test(
 void chordis_engine_set_thumb_shift_mode_for_test(
     enum chordis_thumb_shift_mode mode) {
     ENGINE_LOCK();
-    timing.thumb_shift_mode = mode;
+    global_timing.thumb_shift_mode = mode;
+    if (layout_table != NULL && layout_count > 0) {
+        ensure_dyn_layout_storage_locked();
+        for (size_t i = 0; i < layout_count; i++) {
+            test_layouts[i].timing.thumb_shift_mode = mode;
+        }
+    }
     ENGINE_UNLOCK();
+}
+
+void chordis_engine_set_layouts_for_test(const struct chordis_layout_config *layouts,
+                                         size_t count) {
+    ENGINE_LOCK();
+    if (layouts == NULL || count == 0) {
+        layout_table = NULL;
+        layout_count = 0;
+        active_layout_idx = -1;
+        active_combo_set_mask = (1u << 0);
+        combo_index_dirty = true;
+        ENGINE_UNLOCK();
+        return;
+    }
+    if (count > (size_t)CHORDIS_MAX_LAYOUTS) {
+        count = (size_t)CHORDIS_MAX_LAYOUTS;
+    }
+    memcpy(test_layouts, layouts, count * sizeof(test_layouts[0]));
+    layout_table = test_layouts;
+    layout_count = count;
+    apply_layout_for_layer_locked(chordis_active_layer);
+    ENGINE_UNLOCK();
+}
+
+struct chordis_timing_config chordis_engine_get_global_timing_for_test(void) {
+    ENGINE_LOCK();
+    struct chordis_timing_config copy = global_timing;
+    ENGINE_UNLOCK();
+    return copy;
 }
 
 void chordis_engine_reset_test_state(void) {
@@ -6035,16 +6350,29 @@ void chordis_engine_reset_test_state(void) {
     last_tapped.valid = false;
     undecided_ht = NULL;
     ht_clear_captured_locked();
-    timing.default_ht_flavor = CHORDIS_HT_FLAVOR_BALANCED;
-    timing.default_hold_trigger_on_release = false;
-    timing.thumb_shift_mode = CHORDIS_THUMB_SHIFT_CONTINUOUS;
-    timing.combo_timeout_ms = 300;
-    timing.combo_max_gap_ms = 0;
-    timing.combo_sequential_ratio_threshold = 1;
-    timing.combo_sequential_min_overlap_ms = 20;
+    global_timing.timeout_ms = 100;
+    global_timing.combo_timeout_ms = 300;
+    global_timing.combo_max_gap_ms = 0;
+    global_timing.combo_sequential_ratio_threshold = 1;
+    global_timing.combo_sequential_min_overlap_ms = 20;
+    global_timing.sequential_ratio_threshold = 2;
+    global_timing.sequential_min_overlap_ms = 20;
+    global_timing.thumb_shift_mode = CHORDIS_THUMB_SHIFT_CONTINUOUS;
+    global_timing.thumb_watchdog_ms = 5000;
+    global_timing.default_combo_match_mode = CHORDIS_COMBO_MATCH_ANY_FACE;
+    global_timing.default_ht_flavor = CHORDIS_HT_FLAVOR_BALANCED;
+    global_timing.default_hold_trigger_on_release = false;
+    global_timing.default_tapping_term_ms = 200;
+    global_timing.default_quick_tap_ms = 0;
+    global_timing.default_require_prior_idle_ms = 0;
+    global_timing.hold_after_partner_release_ms = 30;
     auto_off_ime_keycode = LANG2;
     auto_off_ime_keycode_explicit = false;
-    default_combo_match_mode = CHORDIS_COMBO_MATCH_ANY_FACE;
+    layout_table = static_layout_table;
+    layout_count = static_layout_count;
+    active_layout_idx = -1;
+    active_combo_set_mask = (layout_count == 0) ? (1u << 0) : 0u;
+    apply_layout_for_layer_locked(chordis_active_layer);
     combo_index_dirty = true;
     ENGINE_UNLOCK();
 }

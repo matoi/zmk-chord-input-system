@@ -98,7 +98,7 @@ if grep -En '\b(k_malloc|k_calloc|k_aligned_alloc|malloc|calloc|realloc|alloca)\
 fi
 
 combo_count=$(awk '
-    /compatible = "zmk,chord-input-char-combo"/ { count++ }
+    /cdis_combo_[^:[:space:]]+:/ { count++ }
     END { print count + 0 }
 ' "$repo_root"/dts/behaviors/char-combos-*.dtsi "$repo_root"/dts/behaviors/cdis-naginata.dtsi)
 if [ "$combo_count" -ne 123 ]; then

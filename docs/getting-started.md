@@ -30,6 +30,10 @@ English version: [getting-started.en.md](getting-started.en.md)
 #define LAYER_BASE 0
 #define LAYER_NAGINATA 1
 
+&cdis_layout_naginata {
+    layers = <LAYER_NAGINATA>;
+};
+
 / {
     cdis_src_abc: cdis_src_abc {
         compatible = "zmk,chord-input-source";
@@ -87,6 +91,10 @@ backspace も含まれる。配列図と全コンボの一覧は
 #define LAYER_BASE 0
 #define LAYER_NICOLA 1
 
+&cdis_layout_nicola {
+    layers = <LAYER_NICOLA>;
+};
+
 / {
     cdis_src_abc: cdis_src_abc {
         compatible = "zmk,chord-input-source";
@@ -127,7 +135,7 @@ backspace も含まれる。配列図と全コンボの一覧は
 ```
 
 `CDIS_NICOLA_*` は標準配列の左右ブロックと親指 binding を展開する。物理キーが
-足りない場合や split の行列に合わない場合は、`&cdis_*` を keymap 上で再配置する。
+足りない場合や split の行列に合わない場合は、`&cdis_nc_*` を keymap 上で再配置する。
 プリセットの判定規則が NICOLA 原規格と異なる箇所は
 [Chordis 入力仕様](chordis-spec.md)に明記している。
 
@@ -136,7 +144,7 @@ backspace も含まれる。配列図と全コンボの一覧は
 ### 文字キーへ hold を追加
 
 ```dts
-&cdis_si {
+&cdis_nc_si {
     hold-behavior = <&kp>;
     hold-param = <LSHFT>;
     tapping-term-ms = <220>;

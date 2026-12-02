@@ -1,0 +1,62 @@
+# Copyright (c) 2026 The ZMK Contributors
+# SPDX-License-Identifier: MIT
+
+description: |
+  Named set of Chordis character combos (2-key or direct 3-key).
+  Layouts opt into combo sets via `combo-sets = <&...>;` on their
+  `zmk,chord-input-layout` node. Multiple layouts may share the same combo set.
+
+  Example:
+    cdis_combos_youon: cdis_combos_youon {
+        compatible = "zmk,chord-input-combo-set";
+        cdis_combo_kya: cdis_combo_kya {
+            keys = <KANA_KI KANA_YA>;
+            result = <KANA_KYA>;
+        };
+    };
+
+compatible: "zmk,chord-input-combo-set"
+
+child-binding:
+  description: "Chordis character combo entry (2-key or direct 3-key)"
+
+  properties:
+    keys:
+      type: array
+      required: true
+      description: |
+        Array of 2 or 3 key IDs (KANA_*, combo marker IDs, or CDIS_KEY() raw
+        keycodes) that form this combo. Order-independent. A 3-element array
+        defines a direct 3-key combo (no 2-key intermediate output).
+    result:
+      type: int
+      required: false
+      description: |
+        Output kana ID (or CDIS_KEY encoded keycode) when matched.
+        Mutually exclusive with bindings; exactly one of result or bindings
+        must be set.
+    bindings:
+      type: phandle-array
+      required: false
+      description: |
+        Single ZMK behavior binding to tap (press then release) when matched,
+        e.g. bindings = <&cdis_src 0>;.
+        Mutually exclusive with result; exactly one of result or bindings
+        must be set.
+    match-mode:
+      type: string
+      required: false
+      enum:
+        - "any-face"
+        - "unshifted-only"
+        - "active-face-only"
+        - "shifted-only"
+      description: |
+        Controls which key faces and shift states may match this combo.
+        Omit to inherit default-combo-match-mode from the active layout
+        (or cdis_config, built-in fallback "any-face").
+        - "any-face": all 5 faces in both unshifted and shifted contexts
+        - "unshifted-only": keys[0] + keys[0] only when unshifted; never shifted
+        - "active-face-only": keys[0] + keys[0] when unshifted, active shift face
+          + active shift face when shifted
+        - "shifted-only": matches only while shifted (never unshifted)

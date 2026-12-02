@@ -41,6 +41,8 @@ struct behavior_cdis_thumb_config {
     const char *tap_behavior_dev;
 };
 
+static const struct behavior_driver_api behavior_cdis_thumb_driver_api;
+
 static int cdis_thumb_binding_pressed(struct zmk_behavior_binding *binding,
                                         struct zmk_behavior_binding_event event) {
     uint32_t pos = event.position;
@@ -65,10 +67,24 @@ static int cdis_thumb_binding_pressed(struct zmk_behavior_binding *binding,
                 : zmk_keymap_layer_default();
         const struct zmk_behavior_binding *base =
             zmk_keymap_get_layer_binding_at_idx(target_layer, pos);
-        if (base == NULL || base->behavior_dev == NULL ||
-            strcmp(base->behavior_dev, binding->behavior_dev) == 0) {
-            LOG_ERR("thumb passthrough: missing or recursive layer %d binding at pos=%d",
+        if (base == NULL || base->behavior_dev == NULL) {
+            LOG_ERR("thumb passthrough: missing layer %d binding at pos=%d",
                     target_layer, pos);
+            thumb_pt_state[pos] = THUMB_PT_SUPPRESSED;
+            return ZMK_BEHAVIOR_OPAQUE;
+        }
+        /* If a deferred transition switched to another Chordis layer whose
+         * binding at this position is also a chord-input thumb behavior, handle
+         * it inline to avoid recursive thumb_pt_state corruption. */
+        if (target_layer != zmk_keymap_layer_default()) {
+            const struct device *target_dev = zmk_behavior_get_binding(base->behavior_dev);
+            if (target_dev != NULL && target_dev->api == &behavior_cdis_thumb_driver_api) {
+                binding = (struct zmk_behavior_binding *)base;
+                event.layer = target_layer;
+                goto handle_chord_thumb;
+            }
+        } else if (strcmp(base->behavior_dev, binding->behavior_dev) == 0) {
+            LOG_ERR("thumb passthrough: recursive default-layer binding at pos=%d", pos);
             thumb_pt_state[pos] = THUMB_PT_SUPPRESSED;
             return ZMK_BEHAVIOR_OPAQUE;
         }
@@ -92,6 +108,8 @@ static int cdis_thumb_binding_pressed(struct zmk_behavior_binding *binding,
         thumb_pt_state[pos] = THUMB_PT_BASE;
         return ZMK_BEHAVIOR_OPAQUE;
     }
+
+handle_chord_thumb:
     thumb_pt_state[pos] = THUMB_PT_NONE;
 
     const struct device *dev = zmk_behavior_get_binding(binding->behavior_dev);

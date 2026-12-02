@@ -11,11 +11,20 @@ English version: [reference.en.md](reference.en.md)
 ```dts
 #include <behaviors/cdis-naginata.dtsi>
 #include <behaviors/cdis-nicola.dtsi>
+
+&cdis_layout_naginata { layers = <LAYER_NAGINATA>; };
+&cdis_layout_nicola   { layers = <LAYER_NICOLA>; };
 ```
 
-薙刀式プリセットは文字 behavior、親指 behavior、拗音・濁音・半濁音・小書き・
-外来音の文字コンボを含む。NICOLA プリセットは標準配列の文字 behavior と左右の
-親指 behavior を含む。
+両プリセットは共通の `cdis-common.dtsi`（include guard 付き）を読み込むため、
+同じ keymap で同時に `#include` して複数配列レイヤーを共存させられる。
+
+薙刀式プリセットは文字 behavior（`&cdis_ng_*`）、センターシフト親指 behavior
+（`&cdis_ng_thumb_l` / `&cdis_ng_thumb_r`）、配列設定 `cdis_layout_naginata`、および
+拗音・濁音・半濁音・小書き・外来音・特殊 2 キーコンボの各 `zmk,chord-input-combo-set`
+を含む。NICOLA プリセットは標準配列の文字 behavior（`&cdis_nc_*`）、左右の親指 behavior
+（`&cdis_nc_thumb_l` / `&cdis_nc_thumb_r`）、および配列設定 `cdis_layout_nicola`
+（`thumb-shift-mode = "oneshot"`、コンボ無効）を含む。
 
 各プリセットの layout macro と最小 keymap は
 [Getting Started](getting-started.md)を参照すること。
@@ -28,11 +37,11 @@ English version: [reference.en.md](reference.en.md)
 | --- | --- | --- |
 | `&cdis_src` | 指定した入力ソース（layer と OS 切替キー）へ切り替える | `source-id` |
 | `&cdis_layer` | 現在接続先のソースレイヤー有効／無効（通常配列モード）を切り替える | `CDIS_LAYER_TOGGLE` / `ENABLE` / `DISABLE` |
-| `&cdis_thumb_l` | 左親指シフト | tap binding の parameter |
-| `&cdis_thumb_r` | 右親指シフト | tap binding の parameter |
-| `&cdis_pt_word` | 一時的な ASCII passthrough（薙刀式 preset が定義） | なし |
-| `&cdis_pt_hold` | 押下中のみの default layer passthrough（IME 非切替、両 preset が定義） | なし |
-| `&cdis_*` | プリセットまたは macro で定義した文字 | なし |
+| `&cdis_nc_thumb_l` / `r` | NICOLA 左／右親指シフト（`shift 0` / `shift 1`） | tap binding の parameter |
+| `&cdis_ng_thumb_l` / `r` | 薙刀式 センターシフト親指（左右とも `shift 0`） | tap binding の parameter |
+| `&cdis_pt_word` | 一時的な ASCII passthrough（`cdis-common.dtsi` が定義） | なし |
+| `&cdis_pt_hold` | 押下中のみの default layer passthrough（IME 非切替、`cdis-common.dtsi` が定義） | なし |
+| `&cdis_nc_*` / `&cdis_ng_*` | プリセットまたは macro で定義した文字 | なし |
 
 chord-input layer の配置条件と各 behavior の正確な動作は
 [Chordis 入力仕様](chordis-spec.md)に定める。
@@ -49,10 +58,11 @@ chord-input layer の配置条件と各 behavior の正確な動作は
 | `zmk,behavior-chord-input-passthrough` | 0 | 外部 binding wrapper |
 | `zmk,behavior-chord-input-passthrough-hold` | 0 | 押下中のみの default layer passthrough |
 | `zmk,behavior-chord-input-passthrough-word` | 0 | 一時的 ASCII mode |
-| `zmk,chord-input-config` | なし | global config |
+| `zmk,chord-input-config` | なし | global config（共通機能および既定値） |
+| `zmk,chord-input-layout` | なし | 配列／レイヤー単位の設定（`layers` / `combo-sets` / タイミング・hold-tap 上書き） |
+| `zmk,chord-input-combo-set` | なし | 名前付き文字コンボ集合（`child-binding` で各コンボを定義） |
 | `zmk,chord-input-profile` | なし | 接続先別プロファイル（`endpoints` / `suppress-layer-default`＋子ソース群） |
 | `zmk,chord-input-source` | なし | 入力ソース定義（`source-id` / `layer` / `keycode`） |
-| `zmk,chord-input-char-combo` | なし | 文字コンボ定義 |
 
 ## 文字 Behavior
 
@@ -63,28 +73,29 @@ chord-input layer の配置条件と各 behavior の正確な動作は
 ```dts
 nicola_layer {
     bindings = <
-        &cdis_kuten &cdis_ka &cdis_ta &cdis_ko &cdis_sa
-        &cdis_u     &cdis_si &cdis_te &cdis_ke &cdis_se
-        &cdis_period &cdis_hi &cdis_su &cdis_hu &cdis_he
-        &cdis_thumb_l SPACE   &cdis_thumb_r SPACE
+        &cdis_nc_kuten  &cdis_nc_ka &cdis_nc_ta &cdis_nc_ko &cdis_nc_sa
+        &cdis_nc_u      &cdis_nc_si &cdis_nc_te &cdis_nc_ke &cdis_nc_se
+        &cdis_nc_period &cdis_nc_hi &cdis_nc_su &cdis_nc_hu &cdis_nc_he
+        &cdis_nc_thumb_l SPACE   &cdis_nc_thumb_r SPACE
     >;
 };
 ```
 
-### かな面の上書き
+### 文字面の上書き
 
-プリセット include 後に既存 node の `kana` を上書きできる。
+プリセット include 後に既存 node の `keys` を上書きできる。
 
 ```dts
 #include <behaviors/cdis-nicola.dtsi>
 
-&cdis_ka {
-    kana = <KANA_KA KANA_E KANA_GI>;
+&cdis_nc_ka {
+    keys = <KANA_KA KANA_E KANA_GI>;
 };
 ```
 
-`kana` は `<unshifted shift0 shift1 [shift2] [shift3]>` の 3–5 要素。
-かな定数は `<zmk-chordis/keys.h>` に定義される。
+`keys` は `<unshifted shift0 shift1 [shift2] [shift3]>` の 3–5 要素で、かな ID・コンボ用
+マーカー ID・`KANA_NONE`・`CDIS_KEY()` 生 keycode を指定できる。
+定数は `<zmk-chordis/keys.h>` に定義される。
 
 ### 新規定義
 
@@ -117,31 +128,38 @@ CHORD_INPUT_BEHAVIOR5(
 ## 親指 Behavior
 
 プリセットの親指 behavior は tap 時に `&kp` を呼び、keymap の parameter を渡す。
+プリセット間の衝突を避けるため、NICOLA は `&cdis_nc_thumb_l` / `&cdis_nc_thumb_r`、
+薙刀式は `&cdis_ng_thumb_l` / `&cdis_ng_thumb_r` として独立定義されている。
 
 ```dts
-&cdis_thumb_l SPACE
-&cdis_thumb_r SPACE
+/* NICOLA */
+&cdis_nc_thumb_l SPACE
+&cdis_nc_thumb_r SPACE
+
+/* 薙刀式 */
+&cdis_ng_thumb_l SPACE
+&cdis_ng_thumb_r SPACE
 ```
 
-tap behavior は node の `bindings` で置き換えられる。
+tap behavior は node の `bindings` で個別に置き換えられる。
 
 ```dts
-&cdis_thumb_r {
+&cdis_nc_thumb_r {
     bindings = <&mkp>;
 };
 ```
 
 親指 node の `side` は `"left"`、`"right"`、`"shift2"`、`"shift3"` のいずれか。
 `bindings` は単独 tap で invoke する behavior を指定する。なお、薙刀式プリセットでは
-左右どちらの親指もセンターシフト（`shift 0`）として機能させるため、`&cdis_thumb_l`・
-`&cdis_thumb_r` ともに `side = "left"` に設定されている。
+左右どちらの親指もセンターシフト（`shift 0`）として機能させるため、`&cdis_ng_thumb_l`・
+`&cdis_ng_thumb_r` ともに `side = "left"` に設定されている。
 
 ## Built-In Hold-Tap
 
 既存文字へ hold を追加する例:
 
 ```dts
-&cdis_si {
+&cdis_nc_si {
     hold-behavior = <&kp>;
     hold-param = <LSHFT>;
     tapping-term-ms = <220>;
@@ -165,13 +183,13 @@ CHORD_INPUT_BEHAVIOR_HT(si_lshft, KANA_SI, KANA_A, KANA_ZI, &kp, LSHFT)
 | --- | ---: | --- |
 | `hold-behavior` | なし | hold 時に invoke する behavior |
 | `hold-param` | なし | hold behavior へ渡す parameter |
-| `flavor` | `"inherit"` | `"inherit"` / `"balanced"` / `"tap-preferred"`。`"inherit"` は global の `default-hold-tap-flavor`（既定 `"balanced"`）を継承 |
-| `tapping-term-ms` | `0` | per-key 値。`0` は global 値を継承 |
-| `quick-tap-ms` | `0` | per-key 値（press 時刻基準・直前同一 position）。`0` は global 値を継承、`1` で個別無効化 |
-| `require-prior-idle-ms` | `0` | per-key 値（press 時刻基準）。`0` は global 値を継承、`1` で個別無効化 |
-| `hold-after-partner-release-ms` | `0` | コンボ／親指競合相手の解放後猶予（ms）。`0` は global 値を継承、`1` で実質最小化 |
+| `flavor` | `"inherit"` | `"inherit"` / `"balanced"` / `"tap-preferred"`。`"inherit"` はアクティブ配列または global の `default-hold-tap-flavor`（既定 `"balanced"`）を継承 |
+| `tapping-term-ms` | `0` | per-key 値。`0` は配列／global 値を継承 |
+| `quick-tap-ms` | `0` | per-key 値（press 時刻基準・直前同一 position）。`0` は配列／global 値を継承、`1` で個別無効化 |
+| `require-prior-idle-ms` | `0` | per-key 値（press 時刻基準）。`0` は配列／global 値を継承、`1` で個別無効化 |
+| `hold-after-partner-release-ms` | `0` | コンボ／親指競合相手の解放後猶予（ms）。`0` は配列／global 値を継承、`1` で実質最小化 |
 | `hold-trigger-key-positions` | 空 | ZMK 標準互換の positional hold-tap 許可 position 一覧 |
-| `hold-trigger-on-release` | `false` | positional 判定を他キー解放時まで遅らせる（実効値は `per-key \|\| default-hold-trigger-on-release`） |
+| `hold-trigger-on-release` | `false` | positional 判定を他キー解放時まで遅らせる（実効値は `per-key \|\| layout \|\| global`） |
 
 各値の判定への作用、継承規則、境界条件は
 [Chordis 入力仕様](chordis-spec.md)を参照すること。
@@ -313,49 +331,92 @@ Chord Input layer から `&caps_word` や `&shift_word` を起動・トグルす
 - `combo-sequential-min-overlap-ms` / `combo-sequential-ratio-threshold`: 交差解放（`key1 ON → key2 ON → key1 OFF`）時に `overlap < min-overlap` または `押下差 > overlap × ratio` ならロールオーバー（逐次打鍵）として `key1` を単独確定し `key2` を残す。既定の `ratio = 1` は薙刀式相当（`overlap >= 押下差` で同時打鍵）、`0` で各判定を無効化。入れ子解放（`key2` を先に離す）は常にコンボ成立。
 property 間の意味的な関係は [Chordis 入力仕様](chordis-spec.md)を参照すること。
 
-## 文字コンボ
+## 配列設定（`zmk,chord-input-layout`）とコンボセット（`zmk,chord-input-combo-set`）
 
-独自の 2 文字または 3 文字コンボは Devicetree node で登録する。順序を入れ替えた
-node は不要。`kana-c` を指定すると、2 キー部分集合では出力せず 3 キー同時押し
-だけで成立する直接 3 キーコンボになる。出力先には `result`（かな ID または
-`CDIS_KEY()`）または `bindings`（単一の ZMK behavior binding。成立時に tap 実行）
+### 配列設定（`zmk,chord-input-layout`）
+
+複数の同時打鍵配列レイヤー（例: NICOLA と薙刀式）を同一キーマップ上で共存させるため、
+各レイヤーの入力規則と有効なコンボ集合を `zmk,chord-input-layout` ノード（最大 8 件）で
+定義する。
+
+```dts
+#include <behaviors/cdis-nicola.dtsi>
+#include <behaviors/cdis-naginata.dtsi>
+
+&cdis_layout_nicola {
+    layers = <LAYER_NICOLA>;
+    timeout-ms = <90>;
+    /* NICOLA に拗音コンボだけ共有したい場合は以下を追加 */
+    /* combo-sets = <&cdis_combos_youon>; */
+};
+
+&cdis_layout_naginata {
+    layers = <LAYER_NAGINATA>;
+    combo-max-gap-ms = <80>;
+};
+```
+
+| property | 必須 / 既定 | 用途 |
+| --- | --- | --- |
+| `layers` | **必須** | この配列設定を適用する ZMK レイヤー番号配列（`> 0`、レイヤー数未満、複数 layout 間の重複はビルドエラー） |
+| `combo-sets` | 任意（省略時はコンボ無効） | この配列で有効化する `zmk,chord-input-combo-set` ノード群（phandles）。複数 layout で同一セットを共有可能 |
+| 上記グローバル表の全タイミング／親指シフト／コンボ／hold-tap 項目 | 任意（省略時は `cdis_config` を継承） | 配列固有の上書き値。`default-hold-trigger-on-release` は `per-key \|\| layout \|\| global` の OR 合成 |
+
+### 文字コンボ（`zmk,chord-input-combo-set`）
+
+文字コンボはすべて `zmk,chord-input-combo-set` ノード（最大 32 件）の子ノードとして登録する
+（ZMK 標準 `zmk,combos` と同じ `child-binding` 形式）。順序を入れ替えた定義は不要。
+`keys` に 2 要素を指定すると 2 キーコンボ、3 要素を指定すると 2 キー中間出力を持たない
+直接 3 キーコンボになる（要素数は 2 または 3 のみ許可）。出力先には `result`（かな ID
+または `CDIS_KEY()`）または `bindings`（単一の ZMK behavior binding。成立時に tap 実行）
 のいずれか一方を指定する。
 
 ```dts
 / {
-    cdis_combo_syo: cdis_combo_syo {
-        compatible = "zmk,chord-input-char-combo";
-        kana-a = <KANA_SI>;
-        kana-b = <KANA_YO>;
-        result = <KANA_SYO>;
-        /* 省略時は cdis_config の default-combo-match-mode ("any-face") を継承 */
-        match-mode = "any-face";
-    };
+    my_custom_combos: my_custom_combos {
+        compatible = "zmk,chord-input-combo-set";
 
-    cdis_combo_ti2: cdis_combo_ti2 {
-        compatible = "zmk,chord-input-char-combo";
-        kana-a = <KANA_TE>;
-        kana-b = <KANA_HANDAKUTEN_R>;
-        kana-c = <KANA_I>;
-        result = <KANA_TI2>;
-    };
+        my_combo_syo: my_combo_syo {
+            keys = <KANA_SI KANA_YO>;
+            result = <KANA_SYO>;
+            /* 省略時はアクティブ配列（または cdis_config）の default-combo-match-mode を継承 */
+            match-mode = "any-face";
+        };
 
-    cdis_combo_eisu: cdis_combo_eisu {
-        compatible = "zmk,chord-input-char-combo";
-        kana-a = <KANA_KA>;
-        kana-b = <KANA_SMALL_TU>;
-        bindings = <&cdis_src 0>;
-        match-mode = "unshifted-only";
+        my_combo_ti2: my_combo_ti2 {
+            keys = <KANA_TE KANA_HANDAKUTEN_R KANA_I>;
+            result = <KANA_TI2>;
+        };
+
+        my_combo_eisu: my_combo_eisu {
+            keys = <KANA_KA KANA_SMALL_TU>;
+            bindings = <&cdis_src 0>;
+            match-mode = "unshifted-only";
+        };
     };
+};
+
+&cdis_layout_naginata {
+    layers = <LAYER_NAGINATA>;
+    combo-sets = <
+        &cdis_combos_youon
+        &cdis_combos_dakuten
+        &cdis_combos_kogaki
+        &cdis_combos_gairaion
+        &cdis_combos_naginata_special
+        &my_custom_combos
+    >;
 };
 ```
 
 `match-mode` には `"any-face"`（全 5 面）、`"unshifted-only"`（非シフト時の
-`kana[0]` 同士のみ）、`"active-face-only"`（非シフト時は `kana[0]` 同士、シフト時は
+`keys[0]` 同士のみ）、`"active-face-only"`（非シフト時は `keys[0]` 同士、シフト時は
 現在シフト面同士のみ）、`"shifted-only"`（シフト中のみ）を指定できる。
 
 プリセットの特定コンボを無効化したい場合は、include 後に `status = "disabled";` を
-設定する（例: `&cdis_combo_ng_eisu { status = "disabled"; };`）。
+設定する（例: `&cdis_combo_ng_eisu { status = "disabled"; };`）。プリセットの既存セットへ
+コンボを 1 件追加したい場合は `&cdis_combos_naginata_special { my_combo { ... }; };` のように
+再オープンできる。
 
 ## Kconfig
 

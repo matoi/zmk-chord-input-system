@@ -1,0 +1,131 @@
+# Copyright (c) 2026 The ZMK Contributors
+# SPDX-License-Identifier: MIT
+
+description: |
+  Per-layout Chordis input configuration bound to one or more ZMK layers.
+  Allows multiple chord-input layouts (e.g. NICOLA and Naginata) with distinct
+  thumb-shift modes, timing parameters, and combo sets to coexist in the same
+  keymap.
+
+  Omitted timing, thumb-shift, combo, and hold-tap default properties inherit
+  from the global `zmk,chord-input-config` node (and then built-in defaults).
+  Omitted `combo-sets` disables character combos for this layout.
+
+compatible: "zmk,chord-input-layout"
+
+properties:
+  layers:
+    type: array
+    required: true
+    description: |
+      ZMK layer indices that use this layout configuration (each must be > 0
+      and < ZMK_KEYMAP_LAYERS_LEN). A layer index may belong to at most one
+      enabled zmk,chord-input-layout node.
+  combo-sets:
+    type: phandles
+    required: false
+    description: |
+      List of `zmk,chord-input-combo-set` nodes enabled on this layout.
+      Omit to disable character combos for this layout.
+  timeout-ms:
+    type: int
+    required: false
+    description: |
+      Override global `timeout-ms` for this layout (valid range: 1-300).
+  combo-timeout-ms:
+    type: int
+    required: false
+    description: |
+      Override global `combo-timeout-ms` for this layout (valid range: 1-1000).
+  combo-max-gap-ms:
+    type: int
+    required: false
+    description: |
+      Override global `combo-max-gap-ms` for this layout (valid range: 0-1000).
+  combo-sequential-ratio-threshold:
+    type: int
+    required: false
+    description: |
+      Override global `combo-sequential-ratio-threshold` for this layout
+      (valid range: 0-5).
+  combo-sequential-min-overlap-ms:
+    type: int
+    required: false
+    description: |
+      Override global `combo-sequential-min-overlap-ms` for this layout
+      (valid range: 0-500).
+  default-combo-match-mode:
+    type: string
+    required: false
+    enum:
+      - "any-face"
+      - "unshifted-only"
+      - "active-face-only"
+      - "shifted-only"
+    description: |
+      Override global `default-combo-match-mode` for this layout.
+  sequential-ratio-threshold:
+    type: int
+    required: false
+    description: |
+      Override global `sequential-ratio-threshold` for this layout
+      (valid range: 1-5).
+  sequential-min-overlap-ms:
+    type: int
+    required: false
+    description: |
+      Override global `sequential-min-overlap-ms` for this layout
+      (valid range: 0-500).
+  thumb-shift-mode:
+    type: string
+    required: false
+    enum:
+      - "continuous"
+      - "oneshot"
+    description: |
+      Override global `thumb-shift-mode` for this layout
+      ("continuous" or "oneshot").
+  thumb-watchdog-ms:
+    type: int
+    required: false
+    description: |
+      Override global `thumb-watchdog-ms` for this layout
+      (valid range: 1000-60000).
+  default-hold-tap-flavor:
+    type: string
+    required: false
+    enum:
+      - "balanced"
+      - "tap-preferred"
+    description: |
+      Override global `default-hold-tap-flavor` for this layout.
+  default-hold-trigger-on-release:
+    type: boolean
+    description: |
+      Enable hold-trigger-on-release for all hold-tap character keys on this
+      layout. Effective per-key value is
+      per-key || layout || global `default-hold-trigger-on-release`.
+  default-tapping-term-ms:
+    type: int
+    required: false
+    description: |
+      Override global `default-tapping-term-ms` for this layout
+      (valid range: 1-60000).
+  default-quick-tap-ms:
+    type: int
+    required: false
+    description: |
+      Override global `default-quick-tap-ms` for this layout
+      (valid range: 0-60000).
+  default-require-prior-idle-ms:
+    type: int
+    required: false
+    description: |
+      Override global `default-require-prior-idle-ms` for this layout
+      (valid range: 0-60000).
+  hold-after-partner-release-ms:
+    type: int
+    required: false
+    description: |
+      Override global `hold-after-partner-release-ms` for this layout
+      (valid range: 0-60000).

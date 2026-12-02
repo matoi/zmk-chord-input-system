@@ -11,11 +11,23 @@ Japanese version: [reference.md](reference.md)
 ```dts
 #include <behaviors/cdis-naginata.dtsi>
 #include <behaviors/cdis-nicola.dtsi>
+
+&cdis_layout_naginata { layers = <LAYER_NAGINATA>; };
+&cdis_layout_nicola   { layers = <LAYER_NICOLA>; };
 ```
 
-The Naginata preset includes character and thumb behaviors plus yōon, dakuten,
-handakuten, small-kana, and gairaion combos. The NICOLA preset includes the
-standard layout's character behaviors and two thumb behaviors.
+Both presets include the shared, include-guarded `cdis-common.dtsi`, so they
+can be included together in the same keymap to run multiple chord-input layouts
+on separate layers without node collisions.
+
+The Naginata preset includes character behaviors (`&cdis_ng_*`), center-shift
+thumb behaviors (`&cdis_ng_thumb_l` / `&cdis_ng_thumb_r`), the
+`cdis_layout_naginata` layout node, and `zmk,chord-input-combo-set` nodes for
+yōon, dakuten, handakuten, small-kana, gairaion, and special 2-key combos. The
+NICOLA preset includes the standard layout's character behaviors (`&cdis_nc_*`),
+left/right thumb behaviors (`&cdis_nc_thumb_l` / `&cdis_nc_thumb_r`), and the
+`cdis_layout_nicola` layout node (`thumb-shift-mode = "oneshot"`, combos
+disabled).
 
 See [Getting Started](getting-started.en.md) for layout macros and minimal
 keymaps, and the [Naginata Preset Cheatsheet](naginata-cheatsheet.md)
@@ -27,11 +39,11 @@ keymaps, and the [Naginata Preset Cheatsheet](naginata-cheatsheet.md)
 | --- | --- | --- |
 | `&cdis_src` | switch to the specified input source (layer + OS keycode) | `source-id` |
 | `&cdis_layer` | toggle / enable / disable source layer activation for the active endpoint | `CDIS_LAYER_TOGGLE` / `ENABLE` / `DISABLE` |
-| `&cdis_thumb_l` | left thumb shift | tap-binding parameter |
-| `&cdis_thumb_r` | right thumb shift | tap-binding parameter |
-| `&cdis_pt_word` | temporary ASCII passthrough (defined by Naginata preset) | none |
-| `&cdis_pt_hold` | default-layer passthrough while held (no IME switch, defined by both presets) | none |
-| `&cdis_*` | preset or user-defined character | none |
+| `&cdis_nc_thumb_l` / `r` | NICOLA left / right thumb shift (`shift 0` / `shift 1`) | tap-binding parameter |
+| `&cdis_ng_thumb_l` / `r` | Naginata center-shift thumbs (both `shift 0`) | tap-binding parameter |
+| `&cdis_pt_word` | temporary ASCII passthrough (defined by `cdis-common.dtsi`) | none |
+| `&cdis_pt_hold` | default-layer passthrough while held (no IME switch, defined by `cdis-common.dtsi`) | none |
+| `&cdis_nc_*` / `&cdis_ng_*` | preset or user-defined character | none |
 
 The layer-placement constraint and exact behavior are normative in the
 [Chordis Input Specification](chordis-spec.md).
@@ -48,10 +60,11 @@ Public Devicetree compatibles:
 | `zmk,behavior-chord-input-passthrough` | 0 | external-binding wrapper |
 | `zmk,behavior-chord-input-passthrough-hold` | 0 | default-layer passthrough while held |
 | `zmk,behavior-chord-input-passthrough-word` | 0 | temporary ASCII mode |
-| `zmk,chord-input-config` | none | global configuration |
+| `zmk,chord-input-config` | none | global configuration (shared features & defaults) |
+| `zmk,chord-input-layout` | none | per-layout configuration (`layers` / `combo-sets` / timing & hold-tap overrides) |
+| `zmk,chord-input-combo-set` | none | named character-combo set (`child-binding` entries) |
 | `zmk,chord-input-profile` | none | per-endpoint profile (`endpoints` / `suppress-layer-default` + child sources) |
 | `zmk,chord-input-source` | none | input source definition (`source-id` / `layer` / `keycode`) |
-| `zmk,chord-input-char-combo` | none | character-combo definition |
 
 ## Character Behaviors
 
@@ -63,10 +76,10 @@ the keymap:
 ```dts
 nicola_layer {
     bindings = <
-        &cdis_kuten &cdis_ka &cdis_ta &cdis_ko &cdis_sa
-        &cdis_u     &cdis_si &cdis_te &cdis_ke &cdis_se
-        &cdis_period &cdis_hi &cdis_su &cdis_hu &cdis_he
-        &cdis_thumb_l SPACE   &cdis_thumb_r SPACE
+        &cdis_nc_kuten  &cdis_nc_ka &cdis_nc_ta &cdis_nc_ko &cdis_nc_sa
+        &cdis_nc_u      &cdis_nc_si &cdis_nc_te &cdis_nc_ke &cdis_nc_se
+        &cdis_nc_period &cdis_nc_hi &cdis_nc_su &cdis_nc_hu &cdis_nc_he
+        &cdis_nc_thumb_l SPACE   &cdis_nc_thumb_r SPACE
     >;
 };
 ```
@@ -78,13 +91,14 @@ An existing node can be overridden after including a preset:
 ```dts
 #include <behaviors/cdis-nicola.dtsi>
 
-&cdis_ka {
-    kana = <KANA_KA KANA_E KANA_GI>;
+&cdis_nc_ka {
+    keys = <KANA_KA KANA_E KANA_GI>;
 };
 ```
 
-`kana` takes 3–5 values in the form
-`<unshifted shift0 shift1 [shift2] [shift3]>`. Kana constants are declared by
+`keys` takes 3–5 values in the form
+`<unshifted shift0 shift1 [shift2] [shift3]>` (kana IDs, combo markers,
+`KANA_NONE`, or raw ZMK keycodes via `CDIS_KEY()`). Constants are declared by
 `<zmk-chordis/keys.h>`.
 
 ### Defining characters
@@ -118,32 +132,37 @@ CHORD_INPUT_BEHAVIOR5(
 ## Thumb Behaviors
 
 Preset thumb behaviors invoke `&kp` when tapped and take its parameter from the
-keymap:
+keymap. Each preset defines its own thumb nodes so presets never collide:
 
 ```dts
-&cdis_thumb_l SPACE
-&cdis_thumb_r SPACE
+/* NICOLA */
+&cdis_nc_thumb_l SPACE
+&cdis_nc_thumb_r SPACE
+
+/* Naginata */
+&cdis_ng_thumb_l SPACE
+&cdis_ng_thumb_r SPACE
 ```
 
 Override `bindings` to select another tap behavior:
 
 ```dts
-&cdis_thumb_r {
+&cdis_nc_thumb_r {
     bindings = <&mkp>;
 };
 ```
 
 The thumb node's `side` is `"left"`, `"right"`, `"shift2"`, or `"shift3"`.
 `bindings` selects the behavior invoked for a standalone tap. In the Naginata
-preset, both `&cdis_thumb_l` and `&cdis_thumb_r` use `side = "left"` (`shift 0`)
-so either thumb acts as the center shift.
+preset, both `&cdis_ng_thumb_l` and `&cdis_ng_thumb_r` use `side = "left"`
+(`shift 0`) so either thumb acts as the center shift.
 
 ## Built-In Hold-Tap
 
 Add a hold action to an existing character:
 
 ```dts
-&cdis_si {
+&cdis_nc_si {
     hold-behavior = <&kp>;
     hold-param = <LSHFT>;
     tapping-term-ms = <220>;
@@ -168,13 +187,13 @@ Character-node hold-tap properties:
 | --- | ---: | --- |
 | `hold-behavior` | absent | behavior invoked on hold |
 | `hold-param` | absent | parameter passed to the hold behavior |
-| `flavor` | `"inherit"` | `"inherit"` / `"balanced"` / `"tap-preferred"`; `"inherit"` uses `default-hold-tap-flavor` (default `"balanced"`) |
-| `tapping-term-ms` | `0` | per-key value; `0` inherits global |
-| `quick-tap-ms` | `0` | per-key value (press-timestamp based, same prior position); `0` inherits global, `1` disables per key |
-| `require-prior-idle-ms` | `0` | per-key value (press-timestamp based); `0` inherits global, `1` disables per key |
-| `hold-after-partner-release-ms` | `0` | grace period after combo/thumb conflict partner release (ms); `0` inherits global, `1` minimizes |
+| `flavor` | `"inherit"` | `"inherit"` / `"balanced"` / `"tap-preferred"`; `"inherit"` uses active layout or global `default-hold-tap-flavor` (default `"balanced"`) |
+| `tapping-term-ms` | `0` | per-key value; `0` inherits layout/global |
+| `quick-tap-ms` | `0` | per-key value (press-timestamp based, same prior position); `0` inherits layout/global, `1` disables per key |
+| `require-prior-idle-ms` | `0` | per-key value (press-timestamp based); `0` inherits layout/global, `1` disables per key |
+| `hold-after-partner-release-ms` | `0` | grace period after combo/thumb conflict partner release (ms); `0` inherits layout/global, `1` minimizes |
 | `hold-trigger-key-positions` | empty | ZMK-compatible positional hold-tap trigger positions |
-| `hold-trigger-on-release` | `false` | defer positional check until partner release (effective value is `per-key \|\| default-hold-trigger-on-release`) |
+| `hold-trigger-on-release` | `false` | defer positional check until partner release (effective value is `per-key \|\| layout \|\| global`) |
 
 The decision rules, inheritance, and boundary cases are defined in the
 [Chordis Input Specification](chordis-spec.md).
@@ -324,50 +343,94 @@ Character-combo rollover controls:
 Semantic relationships among these properties are defined in the
 [Chordis Input Specification](chordis-spec.md).
 
-## Character Combos
+## Per-Layout Config (`zmk,chord-input-layout`) & Combo Sets (`zmk,chord-input-combo-set`)
 
-Register a custom 2-key or direct 3-key combo with a Devicetree node. Additional
-nodes with reordered operands are unnecessary. Adding `kana-c` defines a direct
-3-key combo that matches only when all three keys overlap and produces no output
-for any 2-key subset. Specify either `result` (a kana ID or `CDIS_KEY()` raw
-keycode) or `bindings` (a single ZMK behavior binding invoked as a tap on match).
+### Per-Layout Configuration (`zmk,chord-input-layout`)
+
+To coexist multiple chord-input layout layers (e.g., NICOLA and Naginata) in
+one keymap, define up to 8 `zmk,chord-input-layout` nodes assigning each ZMK
+layer to its own timing rules, thumb-shift mode, hold-tap defaults, and combo
+sets:
+
+```dts
+#include <behaviors/cdis-nicola.dtsi>
+#include <behaviors/cdis-naginata.dtsi>
+
+&cdis_layout_nicola {
+    layers = <LAYER_NICOLA>;
+    timeout-ms = <90>;
+    /* Optionally share a preset combo set on NICOLA as well: */
+    /* combo-sets = <&cdis_combos_youon>; */
+};
+
+&cdis_layout_naginata {
+    layers = <LAYER_NAGINATA>;
+    combo-max-gap-ms = <80>;
+};
+```
+
+| property | required / default | purpose |
+| --- | --- | --- |
+| `layers` | **required** | array of ZMK layer indices (`> 0`, within keymap layer count; duplicates across layouts fail the build) |
+| `combo-sets` | optional (none = combos disabled) | phandle list of `zmk,chord-input-combo-set` nodes enabled on this layout; sets may be shared across layouts |
+| All timing / thumb-shift / combo / hold-tap properties from `cdis_config` | optional (inherits `cdis_config`) | per-layout overrides (`default-hold-trigger-on-release` ORs `per-key \|\| layout \|\| global`) |
+
+### Character Combos (`zmk,chord-input-combo-set`)
+
+All character combos are declared as children of `zmk,chord-input-combo-set`
+nodes (up to 32 sets), using ZMK's `child-binding` style. Reordered duplicates
+are unnecessary. `keys` accepts 2 entries for a 2-key combo or 3 entries for a
+direct 3-key combo (no 2-key intermediate output; lengths other than 2–3 fail
+the build). Specify exactly one of `result` (kana ID or `CDIS_KEY()` raw
+keycode) or `bindings` (a single ZMK behavior binding tapped on match).
 
 ```dts
 / {
-    cdis_combo_syo: cdis_combo_syo {
-        compatible = "zmk,chord-input-char-combo";
-        kana-a = <KANA_SI>;
-        kana-b = <KANA_YO>;
-        result = <KANA_SYO>;
-        /* Omit to inherit default-combo-match-mode ("any-face") from cdis_config */
-        match-mode = "any-face";
-    };
+    my_custom_combos: my_custom_combos {
+        compatible = "zmk,chord-input-combo-set";
 
-    cdis_combo_ti2: cdis_combo_ti2 {
-        compatible = "zmk,chord-input-char-combo";
-        kana-a = <KANA_TE>;
-        kana-b = <KANA_HANDAKUTEN_R>;
-        kana-c = <KANA_I>;
-        result = <KANA_TI2>;
-    };
+        my_combo_syo: my_combo_syo {
+            keys = <KANA_SI KANA_YO>;
+            result = <KANA_SYO>;
+            /* Omit to inherit default-combo-match-mode from layout / cdis_config */
+            match-mode = "any-face";
+        };
 
-    cdis_combo_eisu: cdis_combo_eisu {
-        compatible = "zmk,chord-input-char-combo";
-        kana-a = <KANA_KA>;
-        kana-b = <KANA_SMALL_TU>;
-        bindings = <&cdis_src 0>;
-        match-mode = "unshifted-only";
+        my_combo_ti2: my_combo_ti2 {
+            keys = <KANA_TE KANA_HANDAKUTEN_R KANA_I>;
+            result = <KANA_TI2>;
+        };
+
+        my_combo_eisu: my_combo_eisu {
+            keys = <KANA_KA KANA_SMALL_TU>;
+            bindings = <&cdis_src 0>;
+            match-mode = "unshifted-only";
+        };
     };
+};
+
+&cdis_layout_naginata {
+    layers = <LAYER_NAGINATA>;
+    combo-sets = <
+        &cdis_combos_youon
+        &cdis_combos_dakuten
+        &cdis_combos_kogaki
+        &cdis_combos_gairaion
+        &cdis_combos_naginata_special
+        &my_custom_combos
+    >;
 };
 ```
 
 `match-mode` accepts `"any-face"` (all 5 faces), `"unshifted-only"` (unshifted
-`kana[0]` + `kana[0]` only), `"active-face-only"` (`kana[0]` + `kana[0]` when
+`keys[0]` + `keys[0]` only), `"active-face-only"` (`keys[0]` + `keys[0]` when
 unshifted; active shift face + active shift face when shifted), or
 `"shifted-only"` (shifted contexts only).
 
 To disable an individual preset combo in an overlay, set `status = "disabled";`
 after including the preset (for example, `&cdis_combo_ng_eisu { status = "disabled"; };`).
+To add a combo directly to an existing preset set, reopen its node (e.g.,
+`&cdis_combos_naginata_special { my_combo { ... }; };`).
 
 ## Kconfig
 

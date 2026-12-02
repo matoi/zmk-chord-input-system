@@ -34,6 +34,7 @@ ADAPTER_SRCS := \
   $(ROOT)/behaviors/behavior_cdis_passthrough.c \
   $(ROOT)/behaviors/behavior_cdis_passthrough_hold.c \
   $(ROOT)/behaviors/behavior_cdis_passthrough_word.c \
+  $(ROOT)/behaviors/chordis_char_combo.c \
   $(ROOT)/behaviors/chordis_engine.c \
   $(ROOT)/behaviors/chordis_host_sync.c \
   $(ROOT)/behaviors/chordis_passthrough_state.c \
