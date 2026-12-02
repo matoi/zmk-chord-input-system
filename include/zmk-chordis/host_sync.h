@@ -47,14 +47,30 @@
 #define CHORDIS_SYNC_CMD_BYE         0x03
 #define CHORDIS_SYNC_CMD_SET_PROFILE 0x04
 #define CHORDIS_SYNC_CMD_GET_PROFILE 0x05
+#define CHORDIS_SYNC_CMD_TRACE_CTL   0x06
 
 /* Host -> Keyboard SOURCE request flags (byte 5) */
 #define CHORDIS_SYNC_REQ_FLAG_SUPPRESS_LAYER (1u << 0)
+
+/* Host -> Keyboard TRACE_CTL flags (byte 4) and category mask (byte 5) */
+#define CHORDIS_SYNC_TRACE_CTL_ENABLE    (1u << 0)
+#define CHORDIS_SYNC_TRACE_CTL_ANONYMIZE (1u << 1)
+#define CHORDIS_SYNC_TRACE_CTL_VALID_MASK \
+    (CHORDIS_SYNC_TRACE_CTL_ENABLE | CHORDIS_SYNC_TRACE_CTL_ANONYMIZE)
+
+#define CHORDIS_SYNC_TRACE_CAT_COMBO (1u << 0)
+#define CHORDIS_SYNC_TRACE_CAT_THUMB (1u << 1)
+#define CHORDIS_SYNC_TRACE_CAT_HT    (1u << 2)
+#define CHORDIS_SYNC_TRACE_CAT_ALL \
+    (CHORDIS_SYNC_TRACE_CAT_COMBO | CHORDIS_SYNC_TRACE_CAT_THUMB | CHORDIS_SYNC_TRACE_CAT_HT)
+
+#define CHORDIS_SYNC_TRACE_DEFAULT_LEASE_SEC 60u
 
 /* Keyboard -> Host report types (byte 3) */
 #define CHORDIS_SYNC_RSP_ACK     0x01
 #define CHORDIS_SYNC_RSP_EVT     0x02
 #define CHORDIS_SYNC_RSP_PROFILE 0x03
+#define CHORDIS_SYNC_RSP_TRACE   0x04
 #define CHORDIS_SYNC_RSP_ERR     0xFF
 
 /* ACK / EVT shared flags (byte 5) */
@@ -70,6 +86,8 @@
 /* ACK / EVT extended flags (byte 10) */
 #define CHORDIS_SYNC_FLAG2_PROFILE_CHANGED     (1u << 0) /* EVT: local &cdis_prof changed profile */
 #define CHORDIS_SYNC_FLAG2_PROFILE_IS_OVERRIDE (1u << 1) /* sender slot overrides DT default profile */
+#define CHORDIS_SYNC_FLAG2_CAP_TRACE           (1u << 2) /* firmware supports CMD_TRACE_CTL / RSP_TRACE */
+#define CHORDIS_SYNC_FLAG2_TRACE_ACTIVE        (1u << 3) /* timing trace active for sender slot */
 
 /* RSP_PROFILE flags (byte 6) */
 #define CHORDIS_SYNC_PROF_FLAG_IS_DEFAULT          (1u << 0)

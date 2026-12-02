@@ -475,6 +475,32 @@ from `is_combo_candidate` bitmaps so they do not add combo wait latency):
 };
 ```
 
+#### Interaction and precedence with standard ZMK combos (`zmk,combos`)
+
+Standard ZMK combos without `layers` are enabled on every layer and run ahead
+of `keymap` (Chordis behaviors) in ZMK's event pipeline (unless an undecided
+Chordis built-in hold-tap is actively capturing events, position events bubble
+straight into ZMK's `combo` listener).
+
+- **Standard ZMK combos always take precedence on collisions**: if a standard
+  ZMK combo shares an exact pair or a subset of a 3-key Chordis character combo
+  (e.g., a 2-key ZMK combo `A+B` vs. a 3-key Chordis combo `A+B+C`), ZMK
+  consumes the keys within its `timeout-ms` before Chordis sees them (and if
+  pressed slower than ZMK's `timeout-ms` but within Chordis's window, the
+  Chordis combo can still fire, causing speed-dependent splits in behavior).
+- **No external-key auto-flush for ZMK combos on Chordis character keys**:
+  Chordis's external-key auto-flush (spec §9) checks whether the pressed
+  position's effective binding is external, so a ZMK combo triggered on Chordis
+  character positions does not automatically flush pending kana before invoking
+  non-Chordis bindings such as `&kp ENTER` or `&kp BSPC` (behaviors that flush
+  themselves, such as `&cdis_src`, are unaffected).
+- **Recommended practice**: set `layers = <...>;` on standard ZMK combos to
+  exclude chord-input layers. If you want the same action via a character chord
+  on a chord-input layer, declare it in a `zmk,chord-input-combo-set` using
+  `result = <CDIS_KEY(...)>;` or `bindings = <&...>;`. If you intentionally
+  share a standard ZMK combo on a chord-input layer, keep its `key-positions`
+  disjoint from the active layout's `combo-sets`.
+
 ## Kconfig
 
 | symbol | default | range | purpose |
@@ -486,6 +512,8 @@ from `is_combo_candidate` bitmaps so they do not add combo wait latency):
 | `CONFIG_ZMK_CHORDIS_HOST_SYNC` | `n` | `y`/`n` | enable opt-in host IME sync over vendor HID (central only) |
 | `CONFIG_ZMK_CHORDIS_HOST_SYNC_USB_DEVICE` | `"HID_1"` | string | USB HID device claimed for host IME sync (when `CONFIG_ZMK_USB=y`) |
 | `CONFIG_ZMK_CHORDIS_HOST_SYNC_PROBE_TIMEOUT_MS` | 500 | 100–5000 | on-demand liveness probe (`EVT(SYNC_REQ)`) timeout in ms |
+| `CONFIG_ZMK_CHORDIS_TIMING_TRACE` | `y` | `y`/`n` | enable non-blocking runtime keystroke timing telemetry (`CMD_TRACE_CTL`/`RSP_TRACE`) over vendor HID (depends on `ZMK_CHORDIS_HOST_SYNC`) |
+| `CONFIG_ZMK_CHORDIS_TIMING_TRACE_QUEUE_SIZE` | 16 | 4–64 | outbound queue capacity for `RSP_TRACE` packets (excess trace packets are dropped rather than blocking input) |
 
 Each enabled character combo uses 20 bytes in Flash (RODATA), and the RAM search
 bitmaps (3 bits/entry) are statically sized at compile time to the exact compiled

@@ -124,4 +124,24 @@ config ZMK_CHORDIS_HOST_SYNC_PROBE_TIMEOUT_MS
       treating chordis-bridge as unreachable and falling back to standalone
       keyboard operation.
 
+config ZMK_CHORDIS_TIMING_TRACE
+    bool "Runtime keystroke timing telemetry over vendor HID (RSP_TRACE)"
+    default y
+    select ZMK_LOW_PRIORITY_WORK_QUEUE
+    help
+      Allows chordis-bridge (--trace-timing) to temporarily enable non-blocking
+      timing telemetry (combo gap/rollover, thumb shift timing, and built-in
+      hold-tap resolution events) over the existing vendor HID interface without
+      reflashing firmware. Emits zero packets when not explicitly enabled and
+      auto-disables on lease expiry, disconnect, endpoint switch, or CMD_BYE.
+
+config ZMK_CHORDIS_TIMING_TRACE_QUEUE_SIZE
+    int "Timing trace outbound packet queue capacity"
+    default 16
+    range 4 64
+    depends on ZMK_CHORDIS_TIMING_TRACE
+    help
+      Number of 20-byte RSP_TRACE packets buffered for the low-priority work
+      queue before excess trace packets are dropped (never blocks typing).
+
 endif # ZMK_CHORDIS_HOST_SYNC

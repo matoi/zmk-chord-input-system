@@ -19,6 +19,7 @@
 #include <zmk-chordis/passthrough_state.h>
 #include <zmk-chordis/sources.h>
 #include <zmk-chordis/state.h>
+#include <zmk-chordis/timing_trace.h>
 
 LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 
@@ -230,6 +231,12 @@ static void format_report_locked(uint8_t rsp_type,
     if (chordis_slot_is_profile_overridden(profile_slot)) {
         flags2 |= CHORDIS_SYNC_FLAG2_PROFILE_IS_OVERRIDE;
     }
+#if CHORDIS_TIMING_TRACE_COMPILED
+    flags2 |= CHORDIS_SYNC_FLAG2_CAP_TRACE;
+    if (chordis_trace_is_active_for_slot(sender_slot)) {
+        flags2 |= CHORDIS_SYNC_FLAG2_TRACE_ACTIVE;
+    }
+#endif
 
     memset(rsp, 0, CHORDIS_HOST_SYNC_REPORT_SIZE);
     rsp[0] = CHORDIS_HOST_SYNC_MAGIC_0;
@@ -521,6 +528,8 @@ void chordis_host_sync_init(void) {
         chordis_slot_reset_suppress_layer(i);
     }
     chordis_sources_set_active_endpoint_slot(endpoint_to_slot(sync_active_ep));
+    chordis_trace_reset();
+    chordis_trace_set_active_slot(endpoint_to_slot(sync_active_ep));
     (void)sync_engine_state_locked();
     SYNC_UNLOCK();
 
@@ -534,7 +543,9 @@ void chordis_host_sync_init(void) {
 void chordis_host_sync_set_initial_endpoint(struct chordis_sync_endpoint ep) {
     SYNC_LOCK();
     sync_active_ep = ep;
-    chordis_sources_set_active_endpoint_slot(endpoint_to_slot(ep));
+    int slot_idx = endpoint_to_slot(ep);
+    chordis_sources_set_active_endpoint_slot(slot_idx);
+    chordis_trace_set_active_slot(slot_idx);
     (void)sync_engine_state_locked();
     SYNC_UNLOCK();
 
@@ -552,6 +563,7 @@ void chordis_host_sync_set_active_endpoint(struct chordis_sync_endpoint ep,
 
     int slot_idx = endpoint_to_slot(ep);
     chordis_sources_set_active_endpoint_slot(slot_idx);
+    chordis_trace_set_active_slot(slot_idx);
 
     chordis_clear_pending_off();
     chordis_pt_word_deactivate_silent();
@@ -584,6 +596,7 @@ void chordis_host_sync_on_disconnect(struct chordis_sync_endpoint ep) {
         if (probe_slot == slot_idx) {
             cancel_probe_locked();
         }
+        chordis_trace_on_slot_stopped(slot_idx);
         sync_slots[slot_idx].helper_known = false;
         sync_slots[slot_idx].source_id = 0;
         chordis_slot_reset_profile(slot_idx);
@@ -653,6 +666,7 @@ void chordis_host_sync_handle_packet(
             if (probe_slot == slot_idx) {
                 cancel_probe_locked();
             }
+            chordis_trace_on_slot_stopped(slot_idx);
             sync_slots[slot_idx].helper_known = false;
             sync_slots[slot_idx].source_id = 0;
             chordis_slot_reset_profile(slot_idx);
@@ -709,6 +723,25 @@ void chordis_host_sync_handle_packet(
         format_profile_report_locked(sender, arg0, arg1, rsp);
         break;
     }
+
+#if CHORDIS_TIMING_TRACE_COMPILED
+    case CHORDIS_SYNC_CMD_TRACE_CTL: {
+        int slot_idx = endpoint_to_slot(sender);
+        if (slot_idx < 0 ||
+            (arg0 & ~CHORDIS_SYNC_TRACE_CTL_VALID_MASK) != 0u ||
+            (arg1 & ~CHORDIS_SYNC_TRACE_CAT_ALL) != 0u) {
+            SYNC_UNLOCK();
+            chordis_host_sync_format_err(CHORDIS_SYNC_ERR_BAD_ARG, sender, rsp);
+            return;
+        }
+        bool enable = (arg0 & CHORDIS_SYNC_TRACE_CTL_ENABLE) != 0u;
+        bool anonymize = (arg0 & CHORDIS_SYNC_TRACE_CTL_ANONYMIZE) != 0u;
+        uint8_t lease_sec = req[6];
+        chordis_trace_configure(slot_idx, enable, anonymize, arg1, lease_sec);
+        format_ack_locked(sender, rsp);
+        break;
+    }
+#endif
 
     default:
         SYNC_UNLOCK();

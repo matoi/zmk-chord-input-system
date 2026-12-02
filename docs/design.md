@@ -51,8 +51,9 @@ Chordis は「親指単発シフト（NICOLA）」「センター連続シフト
 | `behaviors/behavior_cdis_passthrough_word.c` | 一時的な ASCII passthrough |
 | `behaviors/chordis_passthrough_state.c` | passthrough / passthrough-word の共有状態 |
 | `behaviors/behavior_cdis_kana.c` | 確定した kana ID の ZMK behavior 出力 |
-| `behaviors/chordis_host_sync.c` | オプトインのホスト IME 同期コア（8 byte プロトコル・ホスト別記憶） |
+| `behaviors/chordis_host_sync.c` | オプトインのホスト IME 同期コア（20 byte v4 プロトコル・ホスト別記憶） |
 | `behaviors/chordis_host_sync_hid.c` | ZMK v0.3 向け USB / BLE ベンダー HID トランスポート |
+| `behaviors/chordis_timing_trace.c` | ロックフリーの実行時打鍵タイミング計測（`RSP_TRACE`、低優先度ワークキュー送信） |
 
 公開ヘッダーは `include/zmk-chordis/`、Devicetree binding は
 `dts/bindings/behaviors/`、プリセットは `dts/behaviors/` に置く。
@@ -170,6 +171,7 @@ ZMK callback と delayable work が同じ状態へ触れるため、共有状態
 - `host_sync_mutex` 保持中に呼ぶのは軽量な状態アクセサ（`chordis_engine_set_sync_state()` 等）までに留め、`apply_source_cb` や HID/BLE 送信（`send_evt_cb`）は `host_sync_mutex` を解放してから実行する。
 - `try_complete_pending_off_locked()` は `chordis_engine_mutex` 保持中に `zmk_keymap_layer_activate()` / `zmk_keymap_layer_deactivate()` を呼ぶため、`chordis_host_sync` など上位ロックを取るモジュールは `zmk_layer_state_changed` を購読してはならない。
 - `retry_mutex` / `pt_binding_mutex` / `ble_profile_conns_mutex` は状態参照・コピー・参照カウント操作のみで即座に解放し、保持したまま外部 API を呼ばない。
+- `chordis_timing_trace.c` は有効状態・カテゴリマスク・対象スロットを単一の `atomic_t` に集約し、`chordis_engine_mutex` 保持中から `host_sync_mutex` を一切取得せずに `cdis_sync_trace_q` へ `K_NO_WAIT` 投入し、送信は `zmk_workqueue_lowprio_work_q()` へ分離する（満杯時は超過トレースのみ破棄して打鍵処理をブロックしない）。
 
 timer は tracker の期限を再評価するための wake-up であり、timer callback の実行時刻
 そのものを判定時刻とはみなさない。期限を過ぎた複数候補は engine が決定的な順序で

@@ -40,6 +40,10 @@
 #include <zmk/event_manager.h>
 #include <zmk/events/endpoint_changed.h>
 #include <zmk/keymap.h>
+#if IS_ENABLED(CONFIG_ZMK_CHORDIS_TIMING_TRACE)
+#include <zmk/workqueue.h>
+#include <zmk-chordis/timing_trace.h>
+#endif
 #include <zmk-chordis/host_sync.h>
 
 LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
@@ -95,6 +99,14 @@ static K_WORK_DEFINE(answer_work, answer_requests);
 
 static void send_outbound_evts(struct k_work *work);
 static K_WORK_DEFINE(outbound_evt_work, send_outbound_evts);
+
+#if IS_ENABLED(CONFIG_ZMK_CHORDIS_TIMING_TRACE)
+K_MSGQ_DEFINE(cdis_sync_trace_q, sizeof(struct sync_outbound_evt),
+              CONFIG_ZMK_CHORDIS_TIMING_TRACE_QUEUE_SIZE, 4);
+
+static void send_outbound_traces(struct k_work *work);
+static K_WORK_DEFINE(outbound_trace_work, send_outbound_traces);
+#endif
 
 #if IS_ENABLED(CONFIG_ZMK_BLE)
 static void ble_profile_conn_remember(struct bt_conn *conn) {
@@ -233,6 +245,26 @@ static void usb_reply(const uint8_t rsp[CHORDIS_HOST_SYNC_REPORT_SIZE]) {
         k_sem_give(&usb_in_idle);
     }
 }
+
+#if IS_ENABLED(CONFIG_ZMK_CHORDIS_TIMING_TRACE)
+static bool usb_reply_trace(const uint8_t rsp[CHORDIS_HOST_SYNC_REPORT_SIZE]) {
+    static uint8_t trace_report[CHORDIS_HOST_SYNC_REPORT_SIZE];
+
+    if (usb_dev == NULL || zmk_usb_get_conn_state() != ZMK_USB_CONN_HID) {
+        return false;
+    }
+    if (k_sem_take(&usb_in_idle, K_MSEC(5)) != 0) {
+        return false;
+    }
+    memcpy(trace_report, rsp, sizeof(trace_report));
+
+    if (hid_int_ep_write(usb_dev, trace_report, sizeof(trace_report), NULL) != 0) {
+        k_sem_give(&usb_in_idle);
+        return false;
+    }
+    return true;
+}
+#endif
 
 static void usb_disconnect_work_handler(struct k_work *work) {
     (void)work;
@@ -401,6 +433,15 @@ static void ble_reply(struct bt_conn *conn,
     }
 }
 
+#if IS_ENABLED(CONFIG_ZMK_CHORDIS_TIMING_TRACE)
+static bool ble_reply_trace(struct bt_conn *conn,
+                            const uint8_t rsp[CHORDIS_HOST_SYNC_REPORT_SIZE]) {
+    int err = bt_gatt_notify(conn, &cdis_sync_hog_svc.attrs[REPLY_ATTR_INDEX],
+                             rsp, CHORDIS_HOST_SYNC_REPORT_SIZE);
+    return err == 0;
+}
+#endif
+
 static void ble_disconnect_work_handler(struct k_work *work) {
     (void)work;
     atomic_val_t mask = atomic_clear(&ble_disconnected_mask);
@@ -529,6 +570,42 @@ static void enqueue_outbound_evt(struct chordis_sync_endpoint target,
     k_work_submit(&outbound_evt_work);
 }
 
+#if IS_ENABLED(CONFIG_ZMK_CHORDIS_TIMING_TRACE)
+static void send_outbound_traces(struct k_work *work) {
+    (void)work;
+    struct sync_outbound_evt ev;
+    while (k_msgq_get(&cdis_sync_trace_q, &ev, K_NO_WAIT) == 0) {
+        bool ok = false;
+        if (ev.target.ble) {
+#if IS_ENABLED(CONFIG_ZMK_BLE)
+            struct bt_conn *conn = ble_profile_conn_ref(ev.target.profile);
+            if (conn != NULL) {
+                ok = ble_reply_trace(conn, ev.data);
+                bt_conn_unref(conn);
+            }
+#endif
+        } else {
+#if IS_ENABLED(CONFIG_ZMK_USB)
+            ok = usb_reply_trace(ev.data);
+#endif
+        }
+        chordis_trace_on_tx_result(ok);
+    }
+}
+
+static void enqueue_outbound_trace(struct chordis_sync_endpoint target,
+                                   const uint8_t pkt[CHORDIS_HOST_SYNC_REPORT_SIZE]) {
+    struct sync_outbound_evt item;
+    item.target = target;
+    memcpy(item.data, pkt, sizeof(item.data));
+    /* Never block typing: drop excess trace packets silently (the host detects
+     * gaps via the sequence number). */
+    if (k_msgq_put(&cdis_sync_trace_q, &item, K_NO_WAIT) == 0) {
+        k_work_submit_to_queue(zmk_workqueue_lowprio_work_q(), &outbound_trace_work);
+    }
+}
+#endif
+
 static struct chordis_sync_endpoint selected_endpoint(void) {
     struct zmk_endpoint_instance ep = zmk_endpoints_selected();
 #if IS_ENABLED(CONFIG_ZMK_BLE)
@@ -563,6 +640,9 @@ ZMK_SUBSCRIPTION(cdis_host_sync_endpoint, zmk_endpoint_changed);
 static int sync_core_init(void) {
     chordis_host_sync_init();
     chordis_host_sync_register_send_evt_cb(enqueue_outbound_evt);
+#if IS_ENABLED(CONFIG_ZMK_CHORDIS_TIMING_TRACE)
+    chordis_trace_register_tx_cb(enqueue_outbound_trace);
+#endif
     if (!chordis_sources_has_any_layer()) {
         LOG_INF("chordis host-sync: no non-default zmk,chord-input-source layers configured; "
                 "layer auto-sync disabled (source_id sync only)");

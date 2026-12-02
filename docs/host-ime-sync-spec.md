@@ -133,10 +133,11 @@ flowchart LR
 | :-: | --- | --- |
 | 0–1 | `magic` | `0x43, 0x53`（`"CS"`） |
 | 2 | `version` | `0x04` |
-| 3 | `type` | `0x01`=`QUERY`（読み取り専用ハンドシェイク）、`0x02`=`SOURCE`（入力ソース ID および抑止フラグ通知）、`0x03`=`BYE`（終了／一時停止通知）、`0x04`=`SET_PROFILE`（送信元スロットの動的プロファイル切替）、`0x05`=`GET_PROFILE`（プロファイル情報・ラベル照会） |
-| 4 | `arg0` | `SOURCE`: `source_id`（`0..=254` または `0xFF`）<br/>`SET_PROFILE`: `profile_id`（`0..=254`、または `0xFF` = DT 既定リセット）<br/>`GET_PROFILE`: プロファイル配列インデックス `index`（`0..profile_count-1`）<br/>その他は `0` |
-| 5 | `arg1` / `flags` | `SOURCE`: bit0=`SUPPRESS_LAYER`、bit1–7=`0`<br/>`GET_PROFILE`: ラベルチャンク番号 `chunk`（`0` = 先頭 12 byte、`1` = 続き 12 byte）<br/>その他は `0` |
-| 6–19 | `reserved` | `0x00`（将来の拡張用予約） |
+| 3 | `type` | `0x01`=`QUERY`（読み取り専用ハンドシェイク）、`0x02`=`SOURCE`（入力ソース ID および抑止フラグ通知）、`0x03`=`BYE`（終了／一時停止通知）、`0x04`=`SET_PROFILE`（送信元スロットの動的プロファイル切替）、`0x05`=`GET_PROFILE`（プロファイル情報・ラベル照会）、`0x06`=`TRACE_CTL`（打鍵タイミング計測の開始／リース延長／停止、v4 後方互換拡張） |
+| 4 | `arg0` | `SOURCE`: `source_id`（`0..=254` または `0xFF`）<br/>`SET_PROFILE`: `profile_id`（`0..=254`、または `0xFF` = DT 既定リセット）<br/>`GET_PROFILE`: プロファイル配列インデックス `index`（`0..profile_count-1`）<br/>`TRACE_CTL`: `ctl_flags`（bit0=`ENABLE`, bit1=`ANONYMIZE`, bit2–7=`0`）<br/>その他は `0` |
+| 5 | `arg1` / `flags` | `SOURCE`: bit0=`SUPPRESS_LAYER`、bit1–7=`0`<br/>`GET_PROFILE`: ラベルチャンク番号 `chunk`（`0` = 先頭 12 byte、`1` = 続き 12 byte）<br/>`TRACE_CTL`: `category_mask`（bit0=`COMBO`, bit1=`THUMB`, bit2=`HT`, `0x00`=全カテゴリ有効, bit3–7=`0`）<br/>その他は `0` |
+| 6 | `arg2` | `TRACE_CTL`: `lease_sec`（有効期限秒数 `1..=255`、`0`=既定 60 秒、`ENABLE=0` 時は無視）。その他は `0` |
+| 7–19 | `reserved` | `0x00`（将来の拡張用予約） |
 
 #### Keyboard → Host（Input Report, 20 byte）
 
@@ -153,7 +154,7 @@ flowchart LR
 | 7 | `active_layer` | 現在有効な非デフォルトソースレイヤー番号（`0` = default layer、`1..=254` = アクティブなソースレイヤー） |
 | 8 | `profile_id` | 送信元スロット（アクティブ時は現在スロット）の有効プロファイル ID（`0..=254`、未定義時は `0xFF`） |
 | 9 | `profile_count` | キーボードに定義されているプロファイル総数（`0..=8`） |
-| 10 | `flags2` | 拡張フラグ：bit0=`profile_changed`（`EVT` 時：キーボード側 `&cdis_prof` によるプロファイル変更）、bit1=`profile_is_override`（送信元スロットが DT 既定から上書き中）、bit2–7=`0`（予約） |
+| 10 | `flags2` | 拡張フラグ：bit0=`profile_changed`（`EVT` 時：キーボード側 `&cdis_prof` によるプロファイル変更）、bit1=`profile_is_override`（送信元スロットが DT 既定から上書き中）、bit2=`cap_trace`（ファームが `CMD_TRACE_CTL`/`RSP_TRACE` 対応）、bit3=`trace_active`（送信元スロットで計測有効中）、bit4–7=`0`（予約） |
 | 11–19 | `reserved` | `0x00`（将来の拡張用予約） |
 
 ##### `RSP_PROFILE` (`0x03`, `CMD_GET_PROFILE` への応答)
@@ -168,6 +169,26 @@ flowchart LR
 | 6 | `flags` | bit0=`is_default`（フォールバックプロファイル）, bit1=`suppress_layer_default`, bit2=`has_any_layer`, bit3=`is_endpoint_default`（送信元エンドポイントの DT 既定）, bit4=`is_active`（送信元スロットで現在選択中）, bit5=`has_more`（`chunk == 0` かつ `label` が 12 byte 超）, bit6=`chunk` (`0` or `1`), bit7=`0` |
 | 7 | `chunk_len` | このパケットに含まれる UTF-8 ラベル断片長（`0..=12`） |
 | 8–19 | `label_chunk` | UTF-8 ラベル断片（最大 12 byte、残余は `0x00` パディング） |
+
+##### `RSP_TRACE` (`0x04`, タイミング計測テレメトリ、v4 後方互換拡張)
+
+`CMD_TRACE_CTL(ENABLE=1)` を受信したアクティブエンドポイントスロットに対してのみ、文字コンボ・親指シフト・内蔵 hold-tap の判定ごとに自発送信する。`CONFIG_ZMK_CHORDIS_TIMING_TRACE=y`（`ZMK_CHORDIS_HOST_SYNC` 時の既定）で有効化され、未有効化時はパケットを一切送らない。`CMD_TRACE_CTL` は `helper_known` を変更せず、計測は `ENABLE=0`・`CMD_BYE`・USB/BLE 切断・エンドポイント切替・リース満了（既定 60 秒、ホストが 25 秒間隔で延長）・送信 8 回連続失敗のいずれかで自動停止する。送信は専用 `k_msgq`（満杯時ドロップ）と低優先度ワークキュー（`zmk_workqueue_lowprio_work_q()`）で行い、システムワークキューの入力処理をブロックしない。
+
+| Byte | フィールド | 値 |
+| :-: | --- | --- |
+| 0–1 | `magic` | `0x43, 0x53`（`"CS"`） |
+| 2 | `version` | `0x04` |
+| 3 | `type` | `0x04`=`RSP_TRACE` |
+| 4 | `seq` | 連番 `0..=255`（エンジン発火ごとに +1、ホスト側で欠損数算出） |
+| 5 | `kind` | `0x01`=`COMBO_COMMIT`, `0x02`=`COMBO_ROLLOVER`, `0x03`=`COMBO_GAP_REJECT`, `0x04`=`COMBO_3KEY_CMP`, `0x05`=`COMBO_TIMEOUT`, `0x10`=`THUMB_POSTFIX`, `0x11`=`THUMB_SEQ_CHECK`, `0x12`=`THUMB_3KEY_CMP`, `0x20`=`HT_RESOLVE` |
+| 6 | `outcome_flags` | 下位 4 bit = 判定結果コード、上位 4 bit = 補助フラグ（bit7=`ANON` マスク済み） |
+| 7 | `layer` | 判定時のアクティブレイヤー番号 |
+| 8–9 | `val1_ms` | `uint16 LE` 主時間値（`gap` / `t1` / `d1` / 保持時間、`0xFFFF`=N/A） |
+| 10–11 | `val2_ms` | `uint16 LE` 副時間値（`overlap` / `t2` / `d2` / grace 経過、`0xFFFF`=N/A） |
+| 12–13 | `limit_ms` | `uint16 LE` 適用設定値（`combo-max-gap-ms` / `timeout-ms` / `tapping-term-ms` 等、`0xFFFF`=N/A） |
+| 14–15 | `pos1`, `pos2` | 主キー・相手キーの物理 position（`0xFF`=N/A または匿名化） |
+| 16–18 | `kana1`, `kana2`, `result_kana` | かな ID（`0..=208`, `0xF0..=0xF3`=shift 0..3, `0xFD`=binding, `0xFE`=raw keycode, `0xFF`=なし／匿名化） |
+| 19 | `aux` | `kind` 依存の補助値（`ratio` 閾値、3 キー目かな ID 等） |
 
 ##### `RSP_ERR` (`0xFF`)
 

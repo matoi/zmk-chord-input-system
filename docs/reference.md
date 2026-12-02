@@ -455,6 +455,26 @@ property 間の意味的な関係は [Chordis 入力仕様](chordis-spec.md)を�
 };
 ```
 
+#### ZMK 標準コンボ（`zmk,combos`）との優先順位と併用上の注意
+
+ZMK 標準コンボは `layers` を省略すると全レイヤーで有効になり、イベント配送経路上で
+`keymap`（Chordis behavior）より前段で処理される（未確定の Chordis 内蔵 hold-tap が
+ない限りイベントはそのまま ZMK `combo` へ届く）。
+
+- **衝突時は ZMK 標準コンボが常に優先される**: 同一ペアや 3 キー文字コンボの部分集合
+  （例: ZMK 標準の 2 キー `A+B` と Chordis の 3 キー `A+B+C`）が重なると、ZMK 側の
+  `timeout-ms` 内では ZMK 標準コンボがイベントを消費し、Chordis 側へ届かない（ZMK 側の
+  `timeout-ms` 超過後のみ Chordis コンボが成立するなど打鍵速度で挙動が割れる原因にもなる）。
+- **文字キー位置の ZMK 標準コンボは自動 flush の対象外**: 外部キー自動 flush（仕様 §9）は
+  押下位置の実効 binding が外部キーかどうかで判定するため、Chordis 文字キー同士に定義した
+  ZMK 標準コンボが `&kp ENTER` や `&kp BSPC` 等を発火しても直前の保留かなを自動確定しない
+  （`&cdis_src` 等のように behavior 自身が flush するものを除く）。
+- **推奨対処**: chord-input layer で不要な ZMK 標準コンボには `layers = <...>;` を明示して
+  chord-input layer を除外する。chord-input layer 上でも文字キー同時押しで同じ操作を行いたい
+  場合は、`zmk,chord-input-combo-set` 側へ `result = <CDIS_KEY(...)>;` または
+  `bindings = <&...>;` として定義する。ZMK 標準コンボを chord-input layer と共用する場合は、
+  配列の `combo-sets` と重ならないキー位置へ限定する。
+
 ## Kconfig
 
 | symbol | default | range | 用途 |
@@ -466,6 +486,8 @@ property 間の意味的な関係は [Chordis 入力仕様](chordis-spec.md)を�
 | `CONFIG_ZMK_CHORDIS_HOST_SYNC` | `n` | `y`/`n` | ベンダー HID によるホスト IME 同期を有効化（central のみ） |
 | `CONFIG_ZMK_CHORDIS_HOST_SYNC_USB_DEVICE` | `"HID_1"` | 文字列 | ホスト IME 同期が使用する USB HID デバイス名（`CONFIG_ZMK_USB=y` 時） |
 | `CONFIG_ZMK_CHORDIS_HOST_SYNC_PROBE_TIMEOUT_MS` | 500 | 100–5000 | オンデマンド生存確認（`EVT(SYNC_REQ)`）の未到達タイムアウト（ms） |
+| `CONFIG_ZMK_CHORDIS_TIMING_TRACE` | `y` | `y`/`n` | Vendor HID 経由の焼き直し不要な打鍵タイミング計測（`CMD_TRACE_CTL`/`RSP_TRACE`）を有効化（`ZMK_CHORDIS_HOST_SYNC` 依存・低優先度ワークキュー送信） |
+| `CONFIG_ZMK_CHORDIS_TIMING_TRACE_QUEUE_SIZE` | 16 | 4–64 | `RSP_TRACE` 送信キュー容量（満杯時は入力をブロックせず超過トレースのみ破棄） |
 
 文字コンボ 1 件は Flash（RODATA）上に 20 bytes を使用し、検索用ビットマップ群（3 bits/件）はファームウェアビルド時に実際に有効化された DT コンボ件数に合わせて静的確保されるため、未使用の上限枠に対する Flash / RAM の消費はない。
 tracker 上限は論理文字、物理文字、物理親指の各 table に独立して適用される。

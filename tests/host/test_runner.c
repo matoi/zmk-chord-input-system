@@ -20,6 +20,7 @@
 
 #include <zmk-chordis/chordis_engine.h>
 #include <zmk-chordis/host_sync.h>
+#include <zmk-chordis/timing_trace.h>
 #include <zmk-chordis/keys.h>
 #include <zmk-chordis/passthrough_state.h>
 #include <zmk-chordis/passthrough_word_defaults.h>
@@ -6105,6 +6106,432 @@ static void test_shingeta_preset_chords_and_rollover(void) {
     TEST_END();
 }
 
+/* ── Timing trace tests (RSP_TRACE / CMD_TRACE_CTL) ──────── */
+
+#define TRACE_TEST_CAP 64
+static uint8_t trace_test_pkts[TRACE_TEST_CAP][CHORDIS_HOST_SYNC_REPORT_SIZE];
+static struct chordis_sync_endpoint trace_test_eps[TRACE_TEST_CAP];
+static size_t trace_test_count;
+
+static void trace_test_capture_cb(struct chordis_sync_endpoint target,
+                                  const uint8_t pkt[CHORDIS_HOST_SYNC_REPORT_SIZE]) {
+    if (trace_test_count < TRACE_TEST_CAP) {
+        trace_test_eps[trace_test_count] = target;
+        memcpy(trace_test_pkts[trace_test_count], pkt, CHORDIS_HOST_SYNC_REPORT_SIZE);
+        trace_test_count++;
+    }
+}
+
+static void trace_test_clear(void) {
+    trace_test_count = 0;
+}
+
+static uint16_t trace_u16_le(const uint8_t *pkt, size_t off) {
+    return (uint16_t)pkt[off] | ((uint16_t)pkt[off + 1] << 8);
+}
+
+static void trace_send_ctl(struct chordis_sync_endpoint ep,
+                           uint8_t ctl_flags, uint8_t cat_mask, uint8_t lease_sec,
+                           int64_t ts, uint8_t rsp[CHORDIS_HOST_SYNC_REPORT_SIZE]) {
+    uint8_t req[CHORDIS_HOST_SYNC_REPORT_SIZE] = {0};
+    req[0] = CHORDIS_HOST_SYNC_MAGIC_0;
+    req[1] = CHORDIS_HOST_SYNC_MAGIC_1;
+    req[2] = CHORDIS_HOST_SYNC_VERSION;
+    req[3] = CHORDIS_SYNC_CMD_TRACE_CTL;
+    req[4] = ctl_flags;
+    req[5] = cat_mask;
+    req[6] = lease_sec;
+    chordis_host_sync_handle_packet(req, sizeof(req), ep, ts, rsp);
+}
+
+static void test_timing_trace_ctl_capability_lease_and_auto_stop(void) {
+    TEST_BEGIN("timing-trace: CAP_TRACE, CMD_TRACE_CTL, lease, BYE/disconnect/TX-fail stop");
+    mock_reset();
+    chordis_engine_reset_test_state();
+    chordis_host_sync_init();
+    chordis_host_sync_set_initial_endpoint(chordis_sync_ep_usb());
+    chordis_trace_register_tx_cb(trace_test_capture_cb);
+    trace_test_clear();
+
+    uint8_t req[CHORDIS_HOST_SYNC_REPORT_SIZE] = {0};
+    uint8_t rsp[CHORDIS_HOST_SYNC_REPORT_SIZE] = {0};
+
+    /* QUERY reports CAP_TRACE and TRACE_ACTIVE=0 */
+    sync_make_req(req, CHORDIS_SYNC_CMD_QUERY, 0);
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 0, rsp);
+    CHECK(rsp[3] == CHORDIS_SYNC_RSP_ACK, "QUERY returns ACK");
+    CHECK((rsp[10] & CHORDIS_SYNC_FLAG2_CAP_TRACE) != 0, "ACK advertises CAP_TRACE");
+    CHECK((rsp[10] & CHORDIS_SYNC_FLAG2_TRACE_ACTIVE) == 0, "TRACE_ACTIVE initially 0");
+
+    /* Invalid args rejected */
+    trace_send_ctl(chordis_sync_ep_usb(), 0x80, 0x07, 10, 10, rsp);
+    CHECK(rsp[3] == CHORDIS_SYNC_RSP_ERR && rsp[5] == CHORDIS_SYNC_ERR_BAD_ARG,
+          "unknown ctl_flags bit rejected with ERR_BAD_ARG");
+    trace_send_ctl(chordis_sync_ep_usb(), CHORDIS_SYNC_TRACE_CTL_ENABLE, 0x80, 10, 10, rsp);
+    CHECK(rsp[3] == CHORDIS_SYNC_RSP_ERR && rsp[5] == CHORDIS_SYNC_ERR_BAD_ARG,
+          "unknown cat_mask bit rejected with ERR_BAD_ARG");
+    trace_send_ctl(chordis_sync_ep_ble(-1), CHORDIS_SYNC_TRACE_CTL_ENABLE, 0x07, 10, 10, rsp);
+    CHECK(rsp[3] == CHORDIS_SYNC_RSP_ERR && rsp[5] == CHORDIS_SYNC_ERR_BAD_ARG,
+          "unknown sender rejected with ERR_BAD_ARG");
+
+    /* Enable with 5s lease: TRACE_ACTIVE=1 and helper_known stays false */
+    trace_send_ctl(chordis_sync_ep_usb(), CHORDIS_SYNC_TRACE_CTL_ENABLE, 0, 5, 100, rsp);
+    CHECK(rsp[3] == CHORDIS_SYNC_RSP_ACK, "TRACE_CTL enable returns ACK");
+    CHECK((rsp[10] & CHORDIS_SYNC_FLAG2_TRACE_ACTIVE) != 0, "TRACE_ACTIVE=1 after enable");
+    CHECK(!chordis_host_sync_is_helper_known(chordis_sync_ep_usb()),
+          "TRACE_CTL does not alter helper_known");
+
+    /* Lease expiry auto-disables */
+    mock_set_time(100);
+    mock_advance_time(5000);
+    CHECK(!chordis_trace_is_active_for_slot(CDIS_EP_SLOT_USB),
+          "lease expiry disables trace");
+
+    /* CMD_BYE auto-disables */
+    trace_send_ctl(chordis_sync_ep_usb(), CHORDIS_SYNC_TRACE_CTL_ENABLE, 0, 30, 6000, rsp);
+    CHECK(chordis_trace_is_active_for_slot(CDIS_EP_SLOT_USB), "re-enabled for BYE test");
+    sync_make_req(req, CHORDIS_SYNC_CMD_BYE, 0);
+    chordis_host_sync_handle_packet(req, sizeof(req), chordis_sync_ep_usb(), 6010, rsp);
+    CHECK(!chordis_trace_is_active_for_slot(CDIS_EP_SLOT_USB), "CMD_BYE disables trace");
+
+    /* Disconnect auto-disables */
+    trace_send_ctl(chordis_sync_ep_usb(), CHORDIS_SYNC_TRACE_CTL_ENABLE, 0, 30, 6100, rsp);
+    chordis_host_sync_on_disconnect(chordis_sync_ep_usb());
+    CHECK(!chordis_trace_is_active_for_slot(CDIS_EP_SLOT_USB), "disconnect disables trace");
+
+    /* Endpoint switch away auto-disables */
+    trace_send_ctl(chordis_sync_ep_usb(), CHORDIS_SYNC_TRACE_CTL_ENABLE, 0, 30, 6200, rsp);
+    chordis_host_sync_set_active_endpoint(chordis_sync_ep_ble(0), 6210);
+    CHECK(!chordis_trace_is_active_for_slot(CDIS_EP_SLOT_USB), "endpoint switch disables trace");
+
+    /* 8 consecutive TX failures auto-disable */
+    chordis_host_sync_set_active_endpoint(chordis_sync_ep_usb(), 6300);
+    trace_send_ctl(chordis_sync_ep_usb(), CHORDIS_SYNC_TRACE_CTL_ENABLE, 0, 30, 6310, rsp);
+    for (int i = 0; i < 7; i++) {
+        chordis_trace_on_tx_result(false);
+    }
+    CHECK(chordis_trace_is_active_for_slot(CDIS_EP_SLOT_USB), "7 failures keep trace active");
+    chordis_trace_on_tx_result(false);
+    CHECK(!chordis_trace_is_active_for_slot(CDIS_EP_SLOT_USB),
+          "8th consecutive TX failure disables trace");
+
+    chordis_trace_register_tx_cb(NULL);
+    TEST_END();
+}
+
+static void test_timing_trace_combo_commit_rollover_gap_reject_and_3key(void) {
+    TEST_BEGIN("timing-trace: combo commit, rollover, gap-reject, on-press, timeout");
+    mock_reset();
+    chordis_engine_reset_test_state();
+    chordis_engine_set_combo_rollover_for_test(80, 1, 20);
+    chordis_host_sync_init();
+    chordis_host_sync_set_initial_endpoint(chordis_sync_ep_usb());
+    chordis_trace_register_tx_cb(trace_test_capture_cb);
+    trace_test_clear();
+
+    uint32_t k_hi[5] = {KANA_HI, KANA_NONE, KANA_NONE, KANA_NONE, KANA_NONE};
+    uint32_t k_yu[5] = {KANA_YU, KANA_NONE, KANA_NONE, KANA_NONE, KANA_NONE};
+    uint8_t rsp[CHORDIS_HOST_SYNC_REPORT_SIZE] = {0};
+
+    /* When disabled: zero packets emitted */
+    press_kana(k_hi, 10, 100);
+    press_kana(k_yu, 11, 125);
+    release_char(11, 150);
+    release_char(10, 160);
+    CHECK(trace_test_count == 0, "no trace packets emitted when disabled");
+
+    /* Enable COMBO trace */
+    trace_send_ctl(chordis_sync_ep_usb(), CHORDIS_SYNC_TRACE_CTL_ENABLE,
+                   CHORDIS_SYNC_TRACE_CAT_COMBO, 60, 200, rsp);
+    trace_test_clear();
+
+    /* 1. Nested release combo commit (hi + yu -> hyu, gap=25ms) */
+    press_kana(k_hi, 10, 300);
+    press_kana(k_yu, 11, 325);
+    release_char(11, 350);
+    release_char(10, 360);
+    CHECK(trace_test_count == 1, "nested combo emits 1 packet");
+    CHECK(trace_test_pkts[0][3] == CHORDIS_SYNC_RSP_TRACE &&
+              trace_test_pkts[0][4] == 0 &&
+              trace_test_pkts[0][5] == CHORDIS_TRACE_KIND_COMBO_COMMIT &&
+              (trace_test_pkts[0][6] & 0x0F) == CHORDIS_TRACE_COMBO_NESTED_RELEASE &&
+              trace_u16_le(trace_test_pkts[0], 8) == 25 &&
+              trace_u16_le(trace_test_pkts[0], 12) == 80 &&
+              trace_test_pkts[0][14] == 10 && trace_test_pkts[0][15] == 11 &&
+              trace_test_pkts[0][16] == KANA_HI && trace_test_pkts[0][17] == KANA_YU &&
+              trace_test_pkts[0][18] == KANA_HYU,
+          "nested COMBO_COMMIT fields match");
+
+    /* 2. Crossing release rollover (gap=40ms, overlap=10ms < min_overlap=20ms) */
+    trace_test_clear();
+    press_kana(k_hi, 10, 500);
+    press_kana(k_yu, 11, 540);
+    release_char(10, 550);
+    release_char(11, 590);
+    CHECK(trace_test_count == 1 &&
+              trace_test_pkts[0][5] == CHORDIS_TRACE_KIND_COMBO_ROLLOVER &&
+              (trace_test_pkts[0][6] & 0x0F) == CHORDIS_TRACE_ROLLOVER_MIN_OVERLAP &&
+              trace_u16_le(trace_test_pkts[0], 8) == 40 &&
+              trace_u16_le(trace_test_pkts[0], 10) == 10 &&
+              trace_u16_le(trace_test_pkts[0], 12) == 20 &&
+              trace_test_pkts[0][18] == KANA_HYU,
+          "crossing rollover emits COMBO_ROLLOVER(MIN_OVERLAP)");
+
+    /* 3. Gap exceeded (gap=95ms > combo_max_gap_ms=80ms) */
+    trace_test_clear();
+    press_kana(k_hi, 10, 700);
+    press_kana(k_yu, 11, 795);
+    release_char(10, 820);
+    release_char(11, 830);
+    CHECK(trace_test_count == 1 &&
+              trace_test_pkts[0][5] == CHORDIS_TRACE_KIND_COMBO_GAP_REJECT &&
+              (trace_test_pkts[0][6] & 0x0F) == CHORDIS_TRACE_GAP_EXCEEDED_MAX_GAP &&
+              trace_u16_le(trace_test_pkts[0], 8) == 95 &&
+              trace_u16_le(trace_test_pkts[0], 12) == 80 &&
+              trace_test_pkts[0][18] == KANA_HYU,
+          "gap > combo_max_gap_ms emits COMBO_GAP_REJECT");
+
+    /* 4. Combo timeout while held */
+    trace_test_clear();
+    press_kana(k_hi, 10, 1000);
+    mock_advance_time(300);
+    release_char(10, 1350);
+    CHECK(trace_test_count == 1 &&
+              trace_test_pkts[0][5] == CHORDIS_TRACE_KIND_COMBO_TIMEOUT &&
+              (trace_test_pkts[0][6] & 0x0F) == CHORDIS_TRACE_TIMEOUT_STILL_HELD &&
+              trace_u16_le(trace_test_pkts[0], 8) == 300,
+          "combo timeout emits COMBO_TIMEOUT");
+
+    chordis_trace_reset();
+    chordis_trace_register_tx_cb(NULL);
+    TEST_END();
+}
+
+static void test_timing_trace_thumb_postfix_miss_seq_and_3key(void) {
+    TEST_BEGIN("timing-trace: thumb postfix commit/miss, 5.4 seq, 5.3/5.6 3-key");
+    mock_reset();
+    chordis_engine_reset_test_state();
+    chordis_host_sync_init();
+    chordis_host_sync_set_initial_endpoint(chordis_sync_ep_usb());
+    chordis_trace_register_tx_cb(trace_test_capture_cb);
+
+    uint8_t rsp[CHORDIS_HOST_SYNC_REPORT_SIZE] = {0};
+    trace_send_ctl(chordis_sync_ep_usb(), CHORDIS_SYNC_TRACE_CTL_ENABLE,
+                   CHORDIS_SYNC_TRACE_CAT_THUMB, 60, 0, rsp);
+    trace_test_clear();
+
+    uint32_t k_ka[5] = {KANA_KA, KANA_GA, KANA_NONE, KANA_NONE, KANA_NONE};
+    uint32_t k_sa[5] = {KANA_SA, KANA_ZA, KANA_NONE, KANA_NONE, KANA_NONE};
+
+    /* 1. Postfix commit on thumb release (gap=40ms <= 100ms) */
+    press_kana(k_ka, 1, 100);
+    press_thumb(CHORDIS_SHIFT_0, 20, 140);
+    release_thumb(CHORDIS_SHIFT_0, 20, 180);
+    release_char(1, 190);
+    CHECK(trace_test_count == 1 &&
+              trace_test_pkts[0][5] == CHORDIS_TRACE_KIND_THUMB_POSTFIX &&
+              (trace_test_pkts[0][6] & 0x0F) == CHORDIS_TRACE_POSTFIX_THUMB_UP &&
+              trace_u16_le(trace_test_pkts[0], 8) == 40 &&
+              trace_u16_le(trace_test_pkts[0], 12) == 100 &&
+              trace_test_pkts[0][16] == KANA_KA &&
+              trace_test_pkts[0][17] == CHORDIS_TRACE_KANA_SHIFT_BASE &&
+              trace_test_pkts[0][18] == KANA_GA,
+          "postfix thumb commit emits THUMB_POSTFIX");
+
+    /* 2. 5.4 sequential rollover (t1=60ms, t2=10ms < min_overlap=20ms) */
+    trace_test_clear();
+    press_kana(k_ka, 1, 300);
+    press_thumb(CHORDIS_SHIFT_0, 20, 360);
+    release_char(1, 370);
+    release_thumb(CHORDIS_SHIFT_0, 20, 410);
+    CHECK(trace_test_count == 1 &&
+              trace_test_pkts[0][5] == CHORDIS_TRACE_KIND_THUMB_SEQ_CHECK &&
+              (trace_test_pkts[0][6] & 0x0F) == CHORDIS_TRACE_SEQ_MIN_OVERLAP &&
+              trace_u16_le(trace_test_pkts[0], 8) == 60 &&
+              trace_u16_le(trace_test_pkts[0], 10) == 10 &&
+              trace_u16_le(trace_test_pkts[0], 12) == 20,
+          "5.4 sequential rollover emits THUMB_SEQ_CHECK(MIN_OVERLAP)");
+
+    /* 3. 5.3 char-thumb-char comparison (d1=30 <= d2=50) */
+    trace_test_clear();
+    press_kana(k_ka, 1, 600);
+    press_thumb(CHORDIS_SHIFT_0, 20, 630);
+    press_kana(k_sa, 2, 680);
+    release_char(1, 700);
+    release_thumb(CHORDIS_SHIFT_0, 20, 710);
+    release_char(2, 720);
+    mock_advance_time(120);
+    CHECK(trace_test_count == 2 &&
+              trace_test_pkts[0][5] == CHORDIS_TRACE_KIND_THUMB_3KEY_CMP &&
+              (trace_test_pkts[0][6] & 0x0F) == CHORDIS_TRACE_THUMB_CMP_FIRST &&
+              trace_u16_le(trace_test_pkts[0], 8) == 30 &&
+              trace_u16_le(trace_test_pkts[0], 10) == 50 &&
+              trace_test_pkts[1][5] == CHORDIS_TRACE_KIND_THUMB_POSTFIX &&
+              (trace_test_pkts[1][6] & 0x0F) == CHORDIS_TRACE_POSTFIX_CHAR_D1,
+          "5.3 d1<=d2 emits THUMB_3KEY_CMP(FIRST) and THUMB_POSTFIX(CHAR_D1)");
+
+    /* 4. Oneshot 5.4 Process D symmetric sequential check */
+    chordis_engine_set_thumb_shift_mode_for_test(CHORDIS_THUMB_SHIFT_ONESHOT);
+    trace_test_clear();
+    press_thumb(CHORDIS_SHIFT_0, 20, 1000);
+    press_kana(k_ka, 1, 1060);
+    release_thumb(CHORDIS_SHIFT_0, 20, 1070); /* t1=60, t2=10 < 20 -> SEQ */
+    release_char(1, 1110);
+    mock_advance_time(120);
+    CHECK(trace_test_count == 1 &&
+              trace_test_pkts[0][5] == CHORDIS_TRACE_KIND_THUMB_SEQ_CHECK &&
+              (trace_test_pkts[0][6] & 0x0F) == CHORDIS_TRACE_SEQ_MIN_OVERLAP &&
+              (trace_test_pkts[0][6] & CHORDIS_TRACE_FLAG_BIT0) != 0 &&
+              (trace_test_pkts[0][6] & CHORDIS_TRACE_FLAG_BIT1) != 0 &&
+              trace_u16_le(trace_test_pkts[0], 8) == 60 &&
+              trace_u16_le(trace_test_pkts[0], 10) == 10,
+          "oneshot Process D emits THUMB_SEQ_CHECK with prefix+oneshot flags");
+
+    chordis_trace_reset();
+    chordis_trace_register_tx_cb(NULL);
+    TEST_END();
+}
+
+static void test_timing_trace_ht_quick_tap_prior_idle_grace_and_hold(void) {
+    TEST_BEGIN("timing-trace: HT prior-idle, quick-tap, tapping-term HOLD, and grace");
+    mock_reset();
+    chordis_engine_reset_test_state();
+    chordis_engine_set_globals(200, 150, 30);
+    chordis_engine_set_require_prior_idle_global(100);
+    chordis_host_sync_init();
+    chordis_host_sync_set_initial_endpoint(chordis_sync_ep_usb());
+    chordis_trace_register_tx_cb(trace_test_capture_cb);
+
+    uint8_t rsp[CHORDIS_HOST_SYNC_REPORT_SIZE] = {0};
+    trace_send_ctl(chordis_sync_ep_usb(), CHORDIS_SYNC_TRACE_CTL_ENABLE,
+                   CHORDIS_SYNC_TRACE_CAT_HT, 60, 0, rsp);
+    trace_test_clear();
+
+    uint32_t k_ka[5] = {KANA_KA, KANA_GA, KANA_NONE, KANA_NONE, KANA_NONE};
+    uint32_t k_hi[5] = {KANA_HI, KANA_NONE, KANA_NONE, KANA_NONE, KANA_NONE};
+    uint32_t k_yu[5] = {KANA_YU, KANA_NONE, KANA_NONE, KANA_NONE, KANA_NONE};
+    struct chordis_hold_config h_mod = {
+        .binding = {.behavior_dev = "kp", .param1 = 0xE0},
+        .flavor = CHORDIS_HT_FLAVOR_BALANCED,
+    };
+
+    /* 1. Tapping-term HOLD (no prior tap -> holds at 200ms) */
+    press_kana_ht(k_ka, 10, 500, &h_mod);
+    mock_advance_time(200);
+    release_char(10, 750);
+    CHECK(trace_test_count == 1 &&
+              trace_test_pkts[0][5] == CHORDIS_TRACE_KIND_HT_RESOLVE &&
+              (trace_test_pkts[0][6] & 0x0F) == CHORDIS_TRACE_HT_HOLD_TIMER &&
+              trace_u16_le(trace_test_pkts[0], 8) == 200 &&
+              trace_u16_le(trace_test_pkts[0], 12) == 200 &&
+              trace_test_pkts[0][14] == 10 &&
+              trace_test_pkts[0][18] == CHORDIS_TRACE_KANA_BINDING,
+          "HT tapping-term emits HT_RESOLVE(HOLD_TIMER)");
+
+    /* 2. Prior-idle suppression (plain tap at 1000, HT at 1050 < 100ms) */
+    trace_test_clear();
+    press_kana(k_hi, 1, 1000);
+    release_char(1, 1020);
+    press_kana_ht(k_ka, 10, 1050, &h_mod);
+    release_char(10, 1080);
+    mock_advance_time(200);
+    CHECK(trace_test_count == 1 &&
+              trace_test_pkts[0][5] == CHORDIS_TRACE_KIND_HT_RESOLVE &&
+              (trace_test_pkts[0][6] & 0x0F) == CHORDIS_TRACE_HT_TAP_PRIOR_IDLE &&
+              trace_u16_le(trace_test_pkts[0], 8) == 50 &&
+              trace_u16_le(trace_test_pkts[0], 12) == 100,
+          "prior-idle emits HT_RESOLVE(TAP_PRIOR_IDLE)");
+
+    /* 3. Quick-tap suppression (same pos 10 at 1050 then 1180 -> 130ms >= prior_idle 100, < quick_tap 150) */
+    trace_test_clear();
+    press_kana_ht(k_ka, 10, 1180, &h_mod);
+    release_char(10, 1210);
+    mock_advance_time(200);
+    CHECK(trace_test_count == 1 &&
+              trace_test_pkts[0][5] == CHORDIS_TRACE_KIND_HT_RESOLVE &&
+              (trace_test_pkts[0][6] & 0x0F) == CHORDIS_TRACE_HT_TAP_QUICK_TAP &&
+              trace_u16_le(trace_test_pkts[0], 8) == 130 &&
+              trace_u16_le(trace_test_pkts[0], 12) == 150,
+          "quick-tap emits HT_RESOLVE(TAP_QUICK_TAP)");
+
+    /* 4. Prior plain + later HT combo grace: rescued TAP (released 15ms after partner) */
+    chordis_engine_set_require_prior_idle_global(0);
+    trace_test_clear();
+    press_kana(k_hi, 1, 2000);
+    press_kana_ht(k_yu, 2, 2010, &h_mod);
+    release_char(1, 2040); /* simultaneous (t1=10, overlap=30) -> arms 30ms grace */
+    release_char(2, 2055); /* 15ms after partner release -> rescued TAP */
+    CHECK(trace_test_count == 1 &&
+              trace_test_pkts[0][5] == CHORDIS_TRACE_KIND_HT_RESOLVE &&
+              (trace_test_pkts[0][6] & 0x0F) == CHORDIS_TRACE_HT_TAP_GRACE_RESCUED &&
+              trace_u16_le(trace_test_pkts[0], 10) == 15 &&
+              trace_u16_le(trace_test_pkts[0], 12) == 30,
+          "prior-plain HT grace rescue emits HT_RESOLVE(TAP_GRACE_RESCUED)");
+
+    /* 5. Prior plain + later HT combo grace: expired HOLD */
+    trace_test_clear();
+    press_kana(k_hi, 1, 3000);
+    press_kana_ht(k_yu, 2, 3010, &h_mod);
+    release_char(1, 3040);
+    mock_advance_time(30);
+    release_char(2, 3100);
+    CHECK(trace_test_count == 1 &&
+              trace_test_pkts[0][5] == CHORDIS_TRACE_KIND_HT_RESOLVE &&
+              (trace_test_pkts[0][6] & 0x0F) == CHORDIS_TRACE_HT_HOLD_GRACE_EXPIRED &&
+              trace_u16_le(trace_test_pkts[0], 10) == 30 &&
+              trace_u16_le(trace_test_pkts[0], 12) == 30,
+          "prior-plain HT grace expiry emits HT_RESOLVE(HOLD_GRACE_EXPIRED)");
+
+    chordis_trace_reset();
+    chordis_trace_register_tx_cb(NULL);
+    TEST_END();
+}
+
+static void test_timing_trace_anonymize_and_category_filter(void) {
+    TEST_BEGIN("timing-trace: anonymize masks pos/kana and category filter isolates streams");
+    mock_reset();
+    chordis_engine_reset_test_state();
+    chordis_host_sync_init();
+    chordis_host_sync_set_initial_endpoint(chordis_sync_ep_usb());
+    chordis_trace_register_tx_cb(trace_test_capture_cb);
+
+    uint8_t rsp[CHORDIS_HOST_SYNC_REPORT_SIZE] = {0};
+    trace_send_ctl(chordis_sync_ep_usb(),
+                   CHORDIS_SYNC_TRACE_CTL_ENABLE | CHORDIS_SYNC_TRACE_CTL_ANONYMIZE,
+                   CHORDIS_SYNC_TRACE_CAT_COMBO, 60, 0, rsp);
+    trace_test_clear();
+
+    uint32_t k_ka[5] = {KANA_KA, KANA_GA, KANA_NONE, KANA_NONE, KANA_NONE};
+    uint32_t k_hi[5] = {KANA_HI, KANA_NONE, KANA_NONE, KANA_NONE, KANA_NONE};
+    uint32_t k_yu[5] = {KANA_YU, KANA_NONE, KANA_NONE, KANA_NONE, KANA_NONE};
+
+    /* Thumb postfix is filtered out when only CAT_COMBO is enabled */
+    press_kana(k_ka, 1, 100);
+    press_thumb(CHORDIS_SHIFT_0, 20, 130);
+    release_thumb(CHORDIS_SHIFT_0, 20, 160);
+    release_char(1, 170);
+    CHECK(trace_test_count == 0, "CAT_THUMB filtered out when only CAT_COMBO enabled");
+
+    /* Combo commit emitted with ANON flag and masked pos/kana */
+    press_kana(k_hi, 10, 300);
+    press_kana(k_yu, 11, 320);
+    release_char(11, 340);
+    release_char(10, 350);
+    CHECK(trace_test_count == 1 &&
+              (trace_test_pkts[0][6] & CHORDIS_TRACE_FLAG_ANON) != 0 &&
+              trace_u16_le(trace_test_pkts[0], 8) == 20 &&
+              trace_test_pkts[0][14] == CHORDIS_TRACE_POS_NA &&
+              trace_test_pkts[0][15] == CHORDIS_TRACE_POS_NA &&
+              trace_test_pkts[0][16] == CHORDIS_TRACE_KANA_NONE &&
+              trace_test_pkts[0][17] == CHORDIS_TRACE_KANA_NONE &&
+              trace_test_pkts[0][18] == CHORDIS_TRACE_KANA_NONE,
+          "ANONYMIZE masks pos and kana while preserving timing values");
+
+    chordis_trace_reset();
+    chordis_trace_register_tx_cb(NULL);
+    TEST_END();
+}
+
 int main(int argc, char **argv) {
     if (argc > 1 && strcmp(argv[1], "-v") == 0) {
         mock_verbose = 1;
@@ -6299,6 +6726,13 @@ int main(int argc, char **argv) {
     test_combo_set_priority_override_cancel_and_cache();
     test_combo_commit_on_press_and_safety_guards();
     test_shingeta_preset_chords_and_rollover();
+
+    /* Timing trace telemetry (CMD_TRACE_CTL / RSP_TRACE) */
+    test_timing_trace_ctl_capability_lease_and_auto_stop();
+    test_timing_trace_combo_commit_rollover_gap_reject_and_3key();
+    test_timing_trace_thumb_postfix_miss_seq_and_3key();
+    test_timing_trace_ht_quick_tap_prior_idle_grace_and_hold();
+    test_timing_trace_anonymize_and_category_filter();
 
     fprintf(stderr, "\n%d run, %d failed\n", tests_run, tests_failed);
     return tests_failed == 0 ? 0 : 1;

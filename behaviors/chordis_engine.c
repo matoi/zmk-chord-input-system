@@ -49,6 +49,7 @@
 #include <zmk-chordis/release_retry.h>
 #include <zmk-chordis/sources.h>
 #include <zmk-chordis/state.h>
+#include <zmk-chordis/timing_trace.h>
 
 LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 
@@ -2614,8 +2615,8 @@ static bool combo_gap_within_limit(int64_t earlier_ts, int64_t later_ts) {
     return (later_ts - earlier_ts) <= (int64_t)max_gap;
 }
 
-static bool is_combo_crossing_rollover(int64_t t1_pressed, int64_t t2_pressed,
-                                       int64_t t1_released) {
+static int combo_crossing_rollover_reason(int64_t t1_pressed, int64_t t2_pressed,
+                                          int64_t t1_released) {
     const struct chordis_timing_config *cfg = active_timing_locked();
     int64_t t1_gap = t2_pressed - t1_pressed;
     int64_t t2_overlap = t1_released - t2_pressed;
@@ -2627,13 +2628,13 @@ static bool is_combo_crossing_rollover(int64_t t1_pressed, int64_t t2_pressed,
     }
     if (cfg->combo_sequential_min_overlap_ms > 0 &&
         t2_overlap < (int64_t)cfg->combo_sequential_min_overlap_ms) {
-        return true;
+        return (int)CHORDIS_TRACE_ROLLOVER_MIN_OVERLAP;
     }
     if (cfg->combo_sequential_ratio_threshold > 0 &&
         t1_gap > t2_overlap * (int64_t)cfg->combo_sequential_ratio_threshold) {
-        return true;
+        return (int)CHORDIS_TRACE_ROLLOVER_RATIO;
     }
-    return false;
+    return -1;
 }
 
 /* Find the temporally closest active tracker that can pair with the incoming
@@ -2729,6 +2730,347 @@ static uint32_t lookup_shifted_combo(const uint32_t kana_a[CHORDIS_KANA_SLOTS],
         }
     }
     return KANA_NONE;
+}
+
+/* ── Timing trace helpers (lock-free, noinline to keep caller stacks small) ─ */
+
+static inline uint8_t trace_layer_u8(void) {
+    return (chordis_active_layer > 0 && chordis_active_layer < 255)
+               ? (uint8_t)chordis_active_layer
+               : 0u;
+}
+
+static __attribute__((noinline)) void trace_combo_commit_locked(
+    uint8_t outcome_flags, int64_t val1_ms, int64_t val2_ms,
+    uint32_t pos1, uint32_t pos2, uint32_t kana1, uint32_t kana2,
+    uint32_t result, uint8_t aux) {
+    if (!chordis_trace_active_for(CHORDIS_SYNC_TRACE_CAT_COMBO)) {
+        return;
+    }
+    const struct chordis_timing_config *cfg = active_timing_locked();
+    uint32_t limit = (cfg->combo_max_gap_ms > 0) ? cfg->combo_max_gap_ms
+                                                 : cfg->combo_timeout_ms;
+    struct chordis_trace_record rec = {
+        .category = CHORDIS_SYNC_TRACE_CAT_COMBO,
+        .kind = CHORDIS_TRACE_KIND_COMBO_COMMIT,
+        .outcome = outcome_flags,
+        .layer = trace_layer_u8(),
+        .val1_ms = chordis_trace_clamp_ms(val1_ms),
+        .val2_ms = (val2_ms < 0) ? CHORDIS_TRACE_MS_NA
+                                 : chordis_trace_clamp_ms(val2_ms),
+        .limit_ms = chordis_trace_clamp_ms((int64_t)limit),
+        .pos1 = chordis_trace_encode_pos(pos1),
+        .pos2 = chordis_trace_encode_pos(pos2),
+        .kana1 = chordis_trace_encode_kana(kana1),
+        .kana2 = chordis_trace_encode_kana(kana2),
+        .result_kana = chordis_trace_encode_kana(result),
+        .aux = aux,
+    };
+    chordis_trace_emit(&rec);
+}
+
+static __attribute__((noinline)) void trace_combo_rollover_locked(
+    uint8_t outcome, int64_t t1_gap, int64_t t2_overlap,
+    uint32_t pos1, uint32_t pos2, uint32_t kana1, uint32_t kana2,
+    uint32_t result) {
+    if (!chordis_trace_active_for(CHORDIS_SYNC_TRACE_CAT_COMBO)) {
+        return;
+    }
+    const struct chordis_timing_config *cfg = active_timing_locked();
+    struct chordis_trace_record rec = {
+        .category = CHORDIS_SYNC_TRACE_CAT_COMBO,
+        .kind = CHORDIS_TRACE_KIND_COMBO_ROLLOVER,
+        .outcome = outcome,
+        .layer = trace_layer_u8(),
+        .val1_ms = chordis_trace_clamp_ms(t1_gap),
+        .val2_ms = chordis_trace_clamp_ms(t2_overlap),
+        .limit_ms = chordis_trace_clamp_ms((int64_t)cfg->combo_sequential_min_overlap_ms),
+        .pos1 = chordis_trace_encode_pos(pos1),
+        .pos2 = chordis_trace_encode_pos(pos2),
+        .kana1 = chordis_trace_encode_kana(kana1),
+        .kana2 = chordis_trace_encode_kana(kana2),
+        .result_kana = chordis_trace_encode_kana(result),
+        .aux = (uint8_t)cfg->combo_sequential_ratio_threshold,
+    };
+    chordis_trace_emit(&rec);
+}
+
+static __attribute__((noinline)) void trace_combo_gap_reject_check_locked(
+    const uint32_t incoming[CHORDIS_KANA_SLOTS], uint32_t incoming_pos,
+    int64_t incoming_ts) {
+    if (!chordis_trace_active_for(CHORDIS_SYNC_TRACE_CAT_COMBO) || combo_count == 0) {
+        return;
+    }
+    const struct chordis_timing_config *cfg = active_timing_locked();
+    struct key_tracker *best = NULL;
+    uint32_t best_result = KANA_NONE;
+    uint8_t best_outcome = CHORDIS_TRACE_GAP_EXCEEDED_MAX_GAP;
+
+    for (int i = 0; i < CHORDIS_MAX_TRACKERS; i++) {
+        struct key_tracker *cand = &sm.chars[i];
+        if (!tracker_is_kana_active(cand) || !cand->combo_eligible) {
+            continue;
+        }
+        bool over_timeout = incoming_ts >= cand->combo_deadline;
+        bool over_gap = !combo_gap_within_limit(cand->pressed_ts, incoming_ts);
+        if (!over_timeout && !over_gap) {
+            continue;
+        }
+        uint32_t res = lookup_any_combo(cand->kana, incoming);
+        if (res == KANA_NONE) {
+            continue;
+        }
+        if (best == NULL || tracker_precedes(best, cand)) {
+            best = cand;
+            best_result = res;
+            best_outcome = over_gap ? CHORDIS_TRACE_GAP_EXCEEDED_MAX_GAP
+                                    : CHORDIS_TRACE_GAP_EXCEEDED_TIMEOUT;
+        }
+    }
+    if (best == NULL) {
+        return;
+    }
+    uint32_t limit = (best_outcome == CHORDIS_TRACE_GAP_EXCEEDED_MAX_GAP &&
+                      cfg->combo_max_gap_ms > 0)
+                         ? cfg->combo_max_gap_ms
+                         : cfg->combo_timeout_ms;
+    struct chordis_trace_record rec = {
+        .category = CHORDIS_SYNC_TRACE_CAT_COMBO,
+        .kind = CHORDIS_TRACE_KIND_COMBO_GAP_REJECT,
+        .outcome = best_outcome,
+        .layer = trace_layer_u8(),
+        .val1_ms = chordis_trace_clamp_ms(incoming_ts - best->pressed_ts),
+        .val2_ms = CHORDIS_TRACE_MS_NA,
+        .limit_ms = chordis_trace_clamp_ms((int64_t)limit),
+        .pos1 = chordis_trace_encode_pos(best->position),
+        .pos2 = chordis_trace_encode_pos(incoming_pos),
+        .kana1 = chordis_trace_encode_kana(best->kana[0]),
+        .kana2 = chordis_trace_encode_kana(incoming[0]),
+        .result_kana = chordis_trace_encode_kana(best_result),
+        .aux = 0u,
+    };
+    chordis_trace_emit(&rec);
+}
+
+static __attribute__((noinline)) void trace_shifted_combo_gap_reject_locked(
+    const struct key_tracker *t1, const uint32_t incoming[CHORDIS_KANA_SLOTS],
+    uint32_t incoming_pos, enum chordis_thumb_side bside, int64_t incoming_ts) {
+    if (!chordis_trace_active_for(CHORDIS_SYNC_TRACE_CAT_COMBO) ||
+        combo_count == 0 || t1 == NULL) {
+        return;
+    }
+    if (combo_gap_within_limit(t1->pressed_ts, incoming_ts)) {
+        return;
+    }
+    uint32_t res = lookup_shifted_combo(t1->kana, incoming, bside);
+    if (res == KANA_NONE) {
+        return;
+    }
+    const struct chordis_timing_config *cfg = active_timing_locked();
+    struct chordis_trace_record rec = {
+        .category = CHORDIS_SYNC_TRACE_CAT_COMBO,
+        .kind = CHORDIS_TRACE_KIND_COMBO_GAP_REJECT,
+        .outcome = CHORDIS_TRACE_GAP_EXCEEDED_MAX_GAP | CHORDIS_TRACE_FLAG_BIT0,
+        .layer = trace_layer_u8(),
+        .val1_ms = chordis_trace_clamp_ms(incoming_ts - t1->pressed_ts),
+        .val2_ms = CHORDIS_TRACE_MS_NA,
+        .limit_ms = chordis_trace_clamp_ms((int64_t)cfg->combo_max_gap_ms),
+        .pos1 = chordis_trace_encode_pos(t1->position),
+        .pos2 = chordis_trace_encode_pos(incoming_pos),
+        .kana1 = chordis_trace_encode_kana(t1->kana[0]),
+        .kana2 = chordis_trace_encode_kana(incoming[0]),
+        .result_kana = chordis_trace_encode_kana(res),
+        .aux = chordis_trace_encode_shift(bside),
+    };
+    chordis_trace_emit(&rec);
+}
+
+static __attribute__((noinline)) void trace_combo_3key_cmp_locked(
+    uint8_t outcome, int64_t d1, int64_t d2,
+    const struct key_tracker *t1, const struct key_tracker *t2,
+    uint32_t winner_result) {
+    if (!chordis_trace_active_for(CHORDIS_SYNC_TRACE_CAT_COMBO)) {
+        return;
+    }
+    const struct chordis_timing_config *cfg = active_timing_locked();
+    uint32_t limit = (cfg->combo_max_gap_ms > 0) ? cfg->combo_max_gap_ms
+                                                 : cfg->combo_timeout_ms;
+    struct chordis_trace_record rec = {
+        .category = CHORDIS_SYNC_TRACE_CAT_COMBO,
+        .kind = CHORDIS_TRACE_KIND_COMBO_3KEY_CMP,
+        .outcome = outcome,
+        .layer = trace_layer_u8(),
+        .val1_ms = chordis_trace_clamp_ms(d1),
+        .val2_ms = chordis_trace_clamp_ms(d2),
+        .limit_ms = chordis_trace_clamp_ms((int64_t)limit),
+        .pos1 = chordis_trace_encode_pos(t1->position),
+        .pos2 = chordis_trace_encode_pos(t2->position),
+        .kana1 = chordis_trace_encode_kana(t1->kana[0]),
+        .kana2 = chordis_trace_encode_kana(t2->kana[0]),
+        .result_kana = chordis_trace_encode_kana(winner_result),
+        .aux = 0u,
+    };
+    chordis_trace_emit(&rec);
+}
+
+static __attribute__((noinline)) void trace_combo_timeout_locked(
+    const struct key_tracker *t, int64_t now) {
+    if (!chordis_trace_active_for(CHORDIS_SYNC_TRACE_CAT_COMBO) || t == NULL) {
+        return;
+    }
+    const struct chordis_timing_config *cfg = active_timing_locked();
+    struct chordis_trace_record rec = {
+        .category = CHORDIS_SYNC_TRACE_CAT_COMBO,
+        .kind = CHORDIS_TRACE_KIND_COMBO_TIMEOUT,
+        .outcome = char_position_held(t->position)
+                       ? CHORDIS_TRACE_TIMEOUT_STILL_HELD
+                       : CHORDIS_TRACE_TIMEOUT_RELEASED,
+        .layer = trace_layer_u8(),
+        .val1_ms = chordis_trace_clamp_ms(now - t->pressed_ts),
+        .val2_ms = CHORDIS_TRACE_MS_NA,
+        .limit_ms = chordis_trace_clamp_ms((int64_t)cfg->combo_timeout_ms),
+        .pos1 = chordis_trace_encode_pos(t->position),
+        .pos2 = CHORDIS_TRACE_POS_NA,
+        .kana1 = chordis_trace_encode_kana(t->kana[0]),
+        .kana2 = CHORDIS_TRACE_KANA_NONE,
+        .result_kana = chordis_trace_encode_kana(t->kana[0]),
+        .aux = 0u,
+    };
+    chordis_trace_emit(&rec);
+}
+
+static __attribute__((noinline)) void trace_thumb_postfix_locked(
+    uint8_t outcome, int64_t gap_ms, const struct key_tracker *t,
+    uint32_t thumb_pos, enum chordis_thumb_side side) {
+    if (!chordis_trace_active_for(CHORDIS_SYNC_TRACE_CAT_THUMB) || t == NULL) {
+        return;
+    }
+    const struct chordis_timing_config *cfg = active_timing_locked();
+    uint8_t flags = is_oneshot_thumb_mode() ? CHORDIS_TRACE_FLAG_BIT1 : 0u;
+    uint32_t shifted = ((size_t)side + 1u < CHORDIS_KANA_SLOTS)
+                           ? t->kana[(size_t)side + 1u]
+                           : KANA_NONE;
+    struct chordis_trace_record rec = {
+        .category = CHORDIS_SYNC_TRACE_CAT_THUMB,
+        .kind = CHORDIS_TRACE_KIND_THUMB_POSTFIX,
+        .outcome = (uint8_t)((outcome & CHORDIS_TRACE_OUTCOME_MASK) | flags),
+        .layer = trace_layer_u8(),
+        .val1_ms = chordis_trace_clamp_ms(gap_ms),
+        .val2_ms = CHORDIS_TRACE_MS_NA,
+        .limit_ms = chordis_trace_clamp_ms((int64_t)cfg->timeout_ms),
+        .pos1 = chordis_trace_encode_pos(t->position),
+        .pos2 = chordis_trace_encode_pos(thumb_pos),
+        .kana1 = chordis_trace_encode_kana(t->kana[0]),
+        .kana2 = chordis_trace_encode_shift(side),
+        .result_kana = chordis_trace_encode_kana(shifted),
+        .aux = 0u,
+    };
+    chordis_trace_emit(&rec);
+}
+
+static __attribute__((noinline)) void trace_thumb_seq_check_locked(
+    uint8_t outcome, bool is_prefix_oneshot, int64_t t1_ms, int64_t t2_ms,
+    const struct key_tracker *t, uint32_t thumb_pos,
+    enum chordis_thumb_side side) {
+    if (!chordis_trace_active_for(CHORDIS_SYNC_TRACE_CAT_THUMB) || t == NULL) {
+        return;
+    }
+    const struct chordis_timing_config *cfg = active_timing_locked();
+    uint8_t flags = (is_prefix_oneshot ? CHORDIS_TRACE_FLAG_BIT0 : 0u) |
+                    (is_oneshot_thumb_mode() ? CHORDIS_TRACE_FLAG_BIT1 : 0u);
+    uint32_t shifted = ((size_t)side + 1u < CHORDIS_KANA_SLOTS)
+                           ? t->kana[(size_t)side + 1u]
+                           : KANA_NONE;
+    uint32_t res = (outcome == CHORDIS_TRACE_SEQ_SIMULTANEOUS ||
+                    outcome == CHORDIS_TRACE_SEQ_SLOW_PREFIX)
+                       ? shifted
+                       : t->kana[0];
+    struct chordis_trace_record rec = {
+        .category = CHORDIS_SYNC_TRACE_CAT_THUMB,
+        .kind = CHORDIS_TRACE_KIND_THUMB_SEQ_CHECK,
+        .outcome = (uint8_t)((outcome & CHORDIS_TRACE_OUTCOME_MASK) | flags),
+        .layer = trace_layer_u8(),
+        .val1_ms = chordis_trace_clamp_ms(t1_ms),
+        .val2_ms = chordis_trace_clamp_ms(t2_ms),
+        .limit_ms = chordis_trace_clamp_ms((int64_t)cfg->sequential_min_overlap_ms),
+        .pos1 = chordis_trace_encode_pos(t->position),
+        .pos2 = chordis_trace_encode_pos(thumb_pos),
+        .kana1 = chordis_trace_encode_kana(t->kana[0]),
+        .kana2 = chordis_trace_encode_shift(side),
+        .result_kana = chordis_trace_encode_kana(res),
+        .aux = (uint8_t)cfg->sequential_ratio_threshold,
+    };
+    chordis_trace_emit(&rec);
+}
+
+static __attribute__((noinline)) void trace_thumb_3key_cmp_locked(
+    uint8_t outcome, bool is_process_b, int64_t v1_ms, int64_t v2_ms,
+    const struct key_tracker *t, uint32_t thumb_pos,
+    enum chordis_thumb_side side) {
+    if (!chordis_trace_active_for(CHORDIS_SYNC_TRACE_CAT_THUMB) || t == NULL) {
+        return;
+    }
+    const struct chordis_timing_config *cfg = active_timing_locked();
+    uint8_t flags = (is_process_b ? CHORDIS_TRACE_FLAG_BIT0 : 0u) |
+                    (is_oneshot_thumb_mode() ? CHORDIS_TRACE_FLAG_BIT1 : 0u);
+    uint32_t shifted = ((size_t)side + 1u < CHORDIS_KANA_SLOTS)
+                           ? t->kana[(size_t)side + 1u]
+                           : KANA_NONE;
+    struct chordis_trace_record rec = {
+        .category = CHORDIS_SYNC_TRACE_CAT_THUMB,
+        .kind = CHORDIS_TRACE_KIND_THUMB_3KEY_CMP,
+        .outcome = (uint8_t)((outcome & CHORDIS_TRACE_OUTCOME_MASK) | flags),
+        .layer = trace_layer_u8(),
+        .val1_ms = chordis_trace_clamp_ms(v1_ms),
+        .val2_ms = chordis_trace_clamp_ms(v2_ms),
+        .limit_ms = chordis_trace_clamp_ms((int64_t)cfg->timeout_ms),
+        .pos1 = chordis_trace_encode_pos(t->position),
+        .pos2 = chordis_trace_encode_pos(thumb_pos),
+        .kana1 = chordis_trace_encode_kana(t->kana[0]),
+        .kana2 = chordis_trace_encode_shift(side),
+        .result_kana = chordis_trace_encode_kana(shifted),
+        .aux = 0u,
+    };
+    chordis_trace_emit(&rec);
+}
+
+static __attribute__((noinline)) void trace_ht_resolve_locked(
+    uint8_t outcome, const struct key_tracker *ht, int64_t val1_ms,
+    int64_t val2_ms, uint32_t limit_ms, int32_t partner_pos) {
+    if (!chordis_trace_active_for(CHORDIS_SYNC_TRACE_CAT_HT) || ht == NULL) {
+        return;
+    }
+    uint8_t flags = 0u;
+    if (ht->ht_flavor == CHORDIS_HT_FLAVOR_TAP_PREFERRED) {
+        flags |= CHORDIS_TRACE_FLAG_BIT0;
+    }
+    if (ht->partner_is_combo_ambiguous) {
+        flags |= CHORDIS_TRACE_FLAG_BIT1;
+    }
+    if (ht->passthrough_tap) {
+        flags |= CHORDIS_TRACE_FLAG_BIT2;
+    }
+    bool is_hold = (outcome & CHORDIS_TRACE_OUTCOME_MASK) >= 8u;
+    struct chordis_trace_record rec = {
+        .category = CHORDIS_SYNC_TRACE_CAT_HT,
+        .kind = CHORDIS_TRACE_KIND_HT_RESOLVE,
+        .outcome = (uint8_t)((outcome & CHORDIS_TRACE_OUTCOME_MASK) | flags),
+        .layer = trace_layer_u8(),
+        .val1_ms = chordis_trace_clamp_ms(val1_ms),
+        .val2_ms = (val2_ms < 0) ? CHORDIS_TRACE_MS_NA
+                                 : chordis_trace_clamp_ms(val2_ms),
+        .limit_ms = chordis_trace_clamp_ms((int64_t)limit_ms),
+        .pos1 = chordis_trace_encode_pos(ht->position),
+        .pos2 = (partner_pos >= 0 && partner_pos < 255)
+                    ? (uint8_t)partner_pos
+                    : CHORDIS_TRACE_POS_NA,
+        .kana1 = chordis_trace_encode_kana(ht->kana[0]),
+        .kana2 = CHORDIS_TRACE_KANA_NONE,
+        .result_kana = is_hold ? CHORDIS_TRACE_KANA_BINDING
+                               : chordis_trace_encode_kana(ht->kana[0]),
+        .aux = 0u,
+    };
+    chordis_trace_emit(&rec);
 }
 
 /* ── Forward declarations ─────────────────────────────────── */
@@ -3474,10 +3816,15 @@ static void ht_combo_grace_handler_locked(struct key_tracker *ht) {
         return;
     }
     int64_t grace_ts = ht->combo_grace_deadline;
+    int64_t grace_elapsed = (int64_t)ht->hold_after_partner_release_ms;
     ht->waiting_combo_grace = false;
     ht->combo_grace_deadline = 0;
 
     if (!char_position_held(ht->position)) {
+        trace_ht_resolve_locked(CHORDIS_TRACE_HT_TAP_GRACE_RESCUED, ht,
+                                grace_ts - ht->pressed_ts, grace_elapsed,
+                                ht->hold_after_partner_release_ms,
+                                ht->first_other_pressed_pos);
         resolve_undecided_ht_as_tap_locked(ht, false, grace_ts);
         drain_actions_while_locked();
 #if CHORDIS_HAS_POSITION_LISTENER
@@ -3491,6 +3838,10 @@ static void ht_combo_grace_handler_locked(struct key_tracker *ht) {
     enum ht_decision_status decision =
         decide_ht_locked(ht, HT_COMBO_GRACE_TIMER_EVENT, grace_ts);
     if (decision == HT_STATUS_HOLD_INTERRUPT || decision == HT_STATUS_HOLD_TIMER) {
+        trace_ht_resolve_locked(CHORDIS_TRACE_HT_HOLD_GRACE_EXPIRED, ht,
+                                grace_ts - ht->pressed_ts, grace_elapsed,
+                                ht->hold_after_partner_release_ms,
+                                ht->first_other_pressed_pos);
         enum ht_hold_source src = (decision == HT_STATUS_HOLD_INTERRUPT)
                                       ? HT_HOLD_INTERRUPT
                                       : HT_HOLD_TIMER;
@@ -3506,6 +3857,10 @@ static void ht_combo_grace_handler_locked(struct key_tracker *ht) {
         (void)need_replay;
 #endif
     } else if (decision == HT_STATUS_TAP) {
+        trace_ht_resolve_locked(CHORDIS_TRACE_HT_TAP_POSITIONAL, ht,
+                                grace_ts - ht->pressed_ts, grace_elapsed,
+                                ht->hold_after_partner_release_ms,
+                                ht->first_other_pressed_pos);
         resolve_undecided_ht_as_tap_locked(ht, false, grace_ts);
         drain_actions_while_locked();
 #if CHORDIS_HAS_POSITION_LISTENER
@@ -3616,6 +3971,21 @@ static int chordis_position_listener(const zmk_event_t *eh) {
         /* (b) HT's own event */
         if (ev->position == ht->position) {
             if (!ev->state) {
+                if (ht->waiting_combo_grace) {
+                    int64_t partner_rel_ts =
+                        ht->combo_grace_deadline -
+                        (int64_t)ht->hold_after_partner_release_ms;
+                    trace_ht_resolve_locked(CHORDIS_TRACE_HT_TAP_GRACE_RESCUED, ht,
+                                            ev->timestamp - ht->pressed_ts,
+                                            ev->timestamp - partner_rel_ts,
+                                            ht->hold_after_partner_release_ms,
+                                            ht->first_other_pressed_pos);
+                } else {
+                    trace_ht_resolve_locked(CHORDIS_TRACE_HT_TAP_OWN_RELEASE, ht,
+                                            ev->timestamp - ht->pressed_ts, -1,
+                                            ht->tapping_term_ms,
+                                            ht->first_other_pressed_pos);
+                }
                 resolve_undecided_ht_as_tap_locked(ht, true, ev->timestamp);
                 engine_unlock_and_dispatch();
                 ht_replay_captured_unlocked();
@@ -3638,6 +4008,10 @@ static int chordis_position_listener(const zmk_event_t *eh) {
             /* Spec §14.1: buffer full — force TAP, replay all, bubble incoming */
             LOG_WRN("chordis_ht: capture buffer full; forcing TAP on pos=%u",
                     ht->position);
+            trace_ht_resolve_locked(CHORDIS_TRACE_HT_TAP_FORCE, ht,
+                                    ev->timestamp - ht->pressed_ts, -1,
+                                    ht->tapping_term_ms,
+                                    ht->first_other_pressed_pos);
             resolve_undecided_ht_as_tap_locked(ht, false, ev->timestamp);
             engine_unlock_and_dispatch();
             ht_replay_captured_unlocked();
@@ -3645,6 +4019,9 @@ static int chordis_position_listener(const zmk_event_t *eh) {
         }
 
         enum ht_decision_status decision = HT_STATUS_UNDECIDED;
+        bool decided_by_3key = false;
+        bool decided_by_grace_3rd = false;
+        int64_t grace_3rd_elapsed = -1;
         if (ev->state) {
             const uint32_t *partner_kana = NULL;
             zmk_keymap_layer_id_t partner_layer = 0;
@@ -3671,6 +4048,7 @@ static int chordis_position_listener(const zmk_event_t *eh) {
                                                ht_captured_char_ts[0],
                                                partner_kana, ev->timestamp)) {
                     decision = HT_STATUS_TAP;
+                    decided_by_3key = true;
                 }
                 if (ht_captured_char_count < ARRAY_SIZE(ht_captured_char_kana)) {
                     ht_captured_char_kana[ht_captured_char_count] = partner_kana;
@@ -3683,6 +4061,11 @@ static int chordis_position_listener(const zmk_event_t *eh) {
                 bool new_is_combo = ht_is_partner_combo_ambiguous_locked(
                     ht, partner_kind, partner_kana, partner_layer, ev->timestamp);
                 if (!new_is_combo) {
+                    int64_t partner_rel_ts =
+                        ht->combo_grace_deadline -
+                        (int64_t)ht->hold_after_partner_release_ms;
+                    grace_3rd_elapsed = ev->timestamp - partner_rel_ts;
+                    decided_by_grace_3rd = true;
                     ht->waiting_combo_grace = false;
                     ht->combo_grace_deadline = 0;
                     k_work_cancel_delayable(&ht->hold_commit_timer);
@@ -3701,6 +4084,17 @@ static int chordis_position_listener(const zmk_event_t *eh) {
         }
 
         if (decision == HT_STATUS_HOLD_INTERRUPT || decision == HT_STATUS_HOLD_TIMER) {
+            uint8_t ht_out = decided_by_grace_3rd
+                                 ? CHORDIS_TRACE_HT_HOLD_GRACE_3RD_KEY
+                                 : (decision == HT_STATUS_HOLD_INTERRUPT
+                                        ? CHORDIS_TRACE_HT_HOLD_INTERRUPT
+                                        : CHORDIS_TRACE_HT_HOLD_TIMER);
+            uint32_t ht_lim = decided_by_grace_3rd
+                                  ? ht->hold_after_partner_release_ms
+                                  : ht->tapping_term_ms;
+            trace_ht_resolve_locked(ht_out, ht, ev->timestamp - ht->pressed_ts,
+                                    grace_3rd_elapsed, ht_lim,
+                                    (int32_t)ev->position);
             enum ht_hold_source src = (decision == HT_STATUS_HOLD_INTERRUPT)
                                           ? HT_HOLD_INTERRUPT
                                           : HT_HOLD_TIMER;
@@ -3710,6 +4104,12 @@ static int chordis_position_listener(const zmk_event_t *eh) {
                 ht_replay_captured_unlocked();
             }
         } else if (decision == HT_STATUS_TAP) {
+            uint8_t ht_out = decided_by_3key
+                                 ? CHORDIS_TRACE_HT_TAP_3KEY_COMBO
+                                 : CHORDIS_TRACE_HT_TAP_POSITIONAL;
+            trace_ht_resolve_locked(ht_out, ht, ev->timestamp - ht->pressed_ts,
+                                    grace_3rd_elapsed, ht->tapping_term_ms,
+                                    (int32_t)ev->position);
             resolve_undecided_ht_as_tap_locked(ht, false, ev->timestamp);
             engine_unlock_and_dispatch();
             ht_replay_captured_unlocked();
@@ -3770,12 +4170,16 @@ static bool tracker_apply_hold(struct key_tracker *t,
             ? hold->hold_after_partner_release_ms
             : cfg->hold_after_partner_release_ms;
 
+    t->ht_flavor = flavor;
     if (require_prior_idle_ms > 0 && last_tapped.valid &&
         (t->pressed_ts - last_tapped.timestamp) < (int64_t)require_prior_idle_ms) {
         LOG_DBG("require_prior_idle suppress hold pos=%d gap=%lld < %d",
                 t->position,
                 (long long)(t->pressed_ts - last_tapped.timestamp),
                 require_prior_idle_ms);
+        trace_ht_resolve_locked(CHORDIS_TRACE_HT_TAP_PRIOR_IDLE, t,
+                                t->pressed_ts - last_tapped.timestamp, -1,
+                                require_prior_idle_ms, last_tapped.position);
         record_last_tapped_pos_locked(t->position, t->pressed_ts);
         return false;
     }
@@ -3786,6 +4190,9 @@ static bool tracker_apply_hold(struct key_tracker *t,
                 t->position,
                 (long long)(t->pressed_ts - last_tapped.timestamp),
                 quick_tap_ms);
+        trace_ht_resolve_locked(CHORDIS_TRACE_HT_TAP_QUICK_TAP, t,
+                                t->pressed_ts - last_tapped.timestamp, -1,
+                                quick_tap_ms, last_tapped.position);
         record_last_tapped_pos_locked(t->position, t->pressed_ts);
         return false;
     }
@@ -4136,10 +4543,14 @@ static void chordis_on_char_pressed_locked(const uint32_t kana[CHORDIS_KANA_SLOT
              * e.g. し+濁点 → しょ intermediate, then しょ+濁点 → じょ
              * We try all pairings: (1,2)+3, (1,3)+2, (2,3)+1 */
             uint32_t chain_result = KANA_NONE;
+            bool is_direct_triple = false;
 
             if (combo_gap_within_limit(t2->pressed_ts, event.timestamp)) {
                 /* Try direct 3-key combo first (e.g. て+半濁音+い → てぃ) */
                 chain_result = lookup_direct_triple(t1->kana, t2->kana, kana);
+                if (chain_result != KANA_NONE) {
+                    is_direct_triple = true;
+                }
 
                 /* Try combo(1,2) → intermediate → combo(intermediate, 3) */
                 if (chain_result == KANA_NONE) {
@@ -4169,6 +4580,14 @@ static void chordis_on_char_pressed_locked(const uint32_t kana[CHORDIS_KANA_SLOT
             if (chain_result != KANA_NONE) {
                 /* Chained 3-key combo resolved (e.g. じょ) */
                 LOG_DBG("chained combo: → %d", chain_result);
+                trace_combo_commit_locked(
+                    (uint8_t)((is_direct_triple ? CHORDIS_TRACE_COMBO_DIRECT_3KEY
+                                                : CHORDIS_TRACE_COMBO_CHAIN_3KEY) |
+                              CHORDIS_TRACE_FLAG_BIT1),
+                    event.timestamp - t2->pressed_ts,
+                    t2->pressed_ts - t1->pressed_ts,
+                    t1->position, t2->position, t1->kana[0], t2->kana[0],
+                    chain_result, chordis_trace_encode_kana(kana[0]));
                 output_combo_result(chain_result, t1->position,
                                     t1->pressed_ts, event.timestamp);
                 tracker_free(t1);
@@ -4216,6 +4635,10 @@ static void chordis_on_char_pressed_locked(const uint32_t kana[CHORDIS_KANA_SLOT
                  * standalone and form combo_pending(t2, t3). */
                 LOG_DBG("3-key combo conflict d1>d2: commit t1 pos=%d, pair t2+t3",
                         t1->position);
+                trace_combo_3key_cmp_locked(
+                    CHORDIS_TRACE_3KEY_PREFER_23,
+                    t2->pressed_ts - t1->pressed_ts,
+                    event.timestamp - t2->pressed_ts, t1, t2, direct23);
                 tracker_resolve_as_tap(t1);
                 output_kana(t1->kana[0], t1->pressed_ts);
                 tracker_free(t1);
@@ -4233,7 +4656,19 @@ static void chordis_on_char_pressed_locked(const uint32_t kana[CHORDIS_KANA_SLOT
             } else {
                 /* Case B (or Case C with d1 <= d2, or released t2): resolve
                  * (t1, t2) and buffer t3 in CHAR_WAIT. */
+                if (direct12 != KANA_NONE && direct23 != KANA_NONE) {
+                    trace_combo_3key_cmp_locked(
+                        CHORDIS_TRACE_3KEY_KEEP_12,
+                        t2->pressed_ts - t1->pressed_ts,
+                        event.timestamp - t2->pressed_ts, t1, t2, direct12);
+                }
                 if (direct12 != KANA_NONE) {
+                    trace_combo_commit_locked(
+                        CHORDIS_TRACE_COMBO_3RD_KEY,
+                        t2->pressed_ts - t1->pressed_ts,
+                        event.timestamp - t2->pressed_ts,
+                        t1->position, t2->position, t1->kana[0], t2->kana[0],
+                        direct12, 0u);
                     output_combo_result(direct12, t1->position,
                                         t1->pressed_ts, event.timestamp);
                 } else {
@@ -4268,6 +4703,11 @@ static void chordis_on_char_pressed_locked(const uint32_t kana[CHORDIS_KANA_SLOT
                     combo_partner->kana, kana, combo_result);
             if (eager_commit) {
                 LOG_DBG("combo eager commit (on-press): → %d", combo_result);
+                trace_combo_commit_locked(
+                    CHORDIS_TRACE_COMBO_ON_PRESS,
+                    event.timestamp - combo_partner->pressed_ts, -1,
+                    combo_partner->position, event.position,
+                    combo_partner->kana[0], kana[0], combo_result, 0u);
                 output_combo_result(combo_result, combo_partner->position,
                                     combo_partner->pressed_ts, event.timestamp);
                 tracker_free(combo_partner);
@@ -4307,7 +4747,10 @@ static void chordis_on_char_pressed_locked(const uint32_t kana[CHORDIS_KANA_SLOT
             start_char_timeout();
             /* Stay in CHAR_WAIT */
         } else {
-            /* No combo possible. Flush the buffered plain tracker (if any)
+            /* No combo possible. Check whether a registered combo was rejected
+             * only due to combo-max-gap-ms / combo-timeout-ms (trace only). */
+            trace_combo_gap_reject_check_locked(kana, event.position, event.timestamp);
+            /* Flush the buffered plain tracker (if any)
              * as unshifted, but PRESERVE any HT-UNDECIDED trackers — they
              * are independent mod-in-flight sidecars (Slice D-2 multi-mod).
              * Then buffer the new key. */
@@ -4352,17 +4795,30 @@ static void chordis_on_char_pressed_locked(const uint32_t kana[CHORDIS_KANA_SLOT
 
         if (combo_result != KANA_NONE) {
             LOG_DBG("CHAR_THUMB_WAIT combo: → %d", combo_result);
+            trace_combo_commit_locked(
+                (uint8_t)(CHORDIS_TRACE_COMBO_THUMB | CHORDIS_TRACE_FLAG_BIT0),
+                event.timestamp - t1->pressed_ts, -1,
+                t1->position, event.position, t1->kana[0], kana[0],
+                combo_result, chordis_trace_encode_shift(bside));
             output_combo_result(combo_result, t1->position,
                                 t1->pressed_ts, event.timestamp);
             tracker_free(t1);
             thumb_finish_shifted_interaction_locked(sm.buffered_thumb_position);
         } else {
+            trace_shifted_combo_gap_reject_locked(t1, kana, event.position,
+                                                  bside, event.timestamp);
             int64_t d1 = sm.buffered_thumb_ts - t1->pressed_ts;
             int64_t d2 = event.timestamp - sm.buffered_thumb_ts;
 
             LOG_DBG("5.3 partition: d1=%lld d2=%lld", d1, d2);
+            trace_thumb_3key_cmp_locked(
+                (d1 <= d2) ? CHORDIS_TRACE_THUMB_CMP_FIRST
+                           : CHORDIS_TRACE_THUMB_CMP_SECOND,
+                false, d1, d2, t1, sm.buffered_thumb_position, bside);
 
             if (d1 <= d2) {
+                trace_thumb_postfix_locked(CHORDIS_TRACE_POSTFIX_CHAR_D1,
+                                           d1, t1, sm.buffered_thumb_position, bside);
                 /* char1 + thumb = shifted, char2 → new CHAR_WAIT.
                  * Buffered interaction resolves here — mark the thumb used
                  * (and consumed in oneshot mode) so the next interaction
@@ -4423,30 +4879,39 @@ static void chordis_on_char_pressed_locked(const uint32_t kana[CHORDIS_KANA_SLOT
 
         if (combo_result != KANA_NONE) {
             LOG_DBG("shifted combo: → %d", combo_result);
+            trace_combo_commit_locked(
+                (uint8_t)(CHORDIS_TRACE_COMBO_THUMB | CHORDIS_TRACE_FLAG_BIT0),
+                event.timestamp - t1->pressed_ts, -1,
+                t1->position, event.position, t1->kana[0], kana[0],
+                combo_result, chordis_trace_encode_shift(bside));
             output_combo_result(combo_result, t1->position,
                                 t1->pressed_ts, event.timestamp);
             tracker_free(t1);
             thumb_finish_shifted_interaction_locked(bpos);
-        } else if (is_oneshot_thumb_mode()) {
-            /* NICOLA S5 + M2 ON: commit M1+O1 shifted, consume O1, and enter
-             * CHAR_WAIT (S2) with M2 (preserving M2's hold-tap config). */
-            output_shifted_kana(t1->kana, bside, t1->pressed_ts);
-            tracker_free(t1);
-            thumb_mark_slot_used(bpos, true);
-            buffered_interaction_clear();
-            if (tracker_alloc_for_key_or_recover(
-                    kana, event, hold, blocked_by_prior_plain) == NULL) {
-                return;
-            }
-            start_char_timeout();
-            sm.state = CHORDIS_CHAR_WAIT;
         } else {
-            /* continuous mode: no combo — output buffered shifted, then new
-             * char shifted with the same side, and stay in THUMB_HELD. */
-            output_shifted_kana(t1->kana, bside, t1->pressed_ts);
-            output_shifted_kana(kana, bside, event.timestamp);
-            tracker_free(t1);
-            thumb_finish_shifted_interaction_locked(bpos);
+            trace_shifted_combo_gap_reject_locked(t1, kana, event.position,
+                                                  bside, event.timestamp);
+            if (is_oneshot_thumb_mode()) {
+                /* NICOLA S5 + M2 ON: commit M1+O1 shifted, consume O1, and enter
+                 * CHAR_WAIT (S2) with M2 (preserving M2's hold-tap config). */
+                output_shifted_kana(t1->kana, bside, t1->pressed_ts);
+                tracker_free(t1);
+                thumb_mark_slot_used(bpos, true);
+                buffered_interaction_clear();
+                if (tracker_alloc_for_key_or_recover(
+                        kana, event, hold, blocked_by_prior_plain) == NULL) {
+                    return;
+                }
+                start_char_timeout();
+                sm.state = CHORDIS_CHAR_WAIT;
+            } else {
+                /* continuous mode: no combo — output buffered shifted, then new
+                 * char shifted with the same side, and stay in THUMB_HELD. */
+                output_shifted_kana(t1->kana, bside, t1->pressed_ts);
+                output_shifted_kana(kana, bside, event.timestamp);
+                tracker_free(t1);
+                thumb_finish_shifted_interaction_locked(bpos);
+            }
         }
         break;
     }
@@ -4606,11 +5071,19 @@ static void chordis_on_char_released_locked(struct zmk_behavior_binding_event ev
          *     if HT releases in grace -> combo; else commit plain kana then HOLD. */
         if (released_t != NULL && !released_t->has_hold &&
             pair_has_undecided_ht && tracker_precedes(released_t, other)) {
-            if (is_combo_crossing_rollover(released_t->pressed_ts,
-                                           other->pressed_ts,
-                                           event.timestamp)) {
+            int rr = combo_crossing_rollover_reason(released_t->pressed_ts,
+                                                    other->pressed_ts,
+                                                    event.timestamp);
+            if (rr >= 0) {
                 LOG_DBG("combo crossing rollover (plain before HT): pos=%d standalone",
                         released_t->position);
+                trace_combo_rollover_locked(
+                    (uint8_t)rr,
+                    other->pressed_ts - released_t->pressed_ts,
+                    event.timestamp - other->pressed_ts,
+                    released_t->position, other->position,
+                    released_t->kana[0], other->kana[0],
+                    lookup_any_combo(released_t->kana, other->kana));
                 output_kana(released_t->kana[0], released_t->pressed_ts);
                 tracker_free(released_t);
                 combo_pending_clear();
@@ -4662,13 +5135,21 @@ static void chordis_on_char_released_locked(struct zmk_behavior_binding_event ev
             return;
         }
         uint32_t result = lookup_any_combo(t1->kana, t2->kana);
+        int crossing_rr = (released_t == t1)
+                              ? combo_crossing_rollover_reason(
+                                    t1->pressed_ts, t2->pressed_ts, event.timestamp)
+                              : -1;
         if (released_t == t1 && !t2->awaiting_hold_commit &&
-            (result == KANA_NONE ||
-             is_combo_crossing_rollover(t1->pressed_ts, t2->pressed_ts,
-                                        event.timestamp))) {
+            (result == KANA_NONE || crossing_rr >= 0)) {
             LOG_DBG("combo t1 release (%s): pos=%d standalone, keep pos=%d",
                     result == KANA_NONE ? "potential chain" : "crossing rollover",
                     t1->position, t2->position);
+            trace_combo_rollover_locked(
+                (result == KANA_NONE) ? CHORDIS_TRACE_ROLLOVER_CHAIN_ONLY
+                                      : (uint8_t)crossing_rr,
+                t2->pressed_ts - t1->pressed_ts,
+                event.timestamp - t2->pressed_ts,
+                t1->position, t2->position, t1->kana[0], t2->kana[0], result);
             output_kana(t1->kana[0], t1->pressed_ts);
             tracker_free(t1);
             combo_pending_clear();
@@ -4676,7 +5157,29 @@ static void chordis_on_char_released_locked(struct zmk_behavior_binding_event ev
             start_char_timeout();
             return;
         }
+        if (released_t == t2 && t1->awaiting_hold_commit && t2->has_hold) {
+            trace_ht_resolve_locked(CHORDIS_TRACE_HT_TAP_GRACE_RESCUED, t2,
+                                    event.timestamp - t2->pressed_ts,
+                                    event.timestamp - t1->released_ts,
+                                    t2->hold_after_partner_release_ms,
+                                    (int32_t)t1->position);
+        }
         if (result != KANA_NONE) {
+            if (released_t == t1) {
+                trace_combo_commit_locked(
+                    CHORDIS_TRACE_COMBO_CROSS_OK,
+                    t2->pressed_ts - t1->pressed_ts,
+                    event.timestamp - t2->pressed_ts,
+                    t1->position, t2->position, t1->kana[0], t2->kana[0],
+                    result,
+                    (uint8_t)active_timing_locked()->combo_sequential_ratio_threshold);
+            } else {
+                trace_combo_commit_locked(
+                    CHORDIS_TRACE_COMBO_NESTED_RELEASE,
+                    t2->pressed_ts - t1->pressed_ts, -1,
+                    t1->position, t2->position, t1->kana[0], t2->kana[0],
+                    result, 0u);
+            }
             output_combo_result(result, t1->position,
                                 t1->pressed_ts, event.timestamp);
         } else {
@@ -4771,13 +5274,19 @@ combo_release_done:
             cfg->sequential_min_overlap_ms);
 
     bool sequential = false;
+    uint8_t seq_outcome = CHORDIS_TRACE_SEQ_SIMULTANEOUS;
     if (t2 < cfg->sequential_min_overlap_ms) {
         /* Overlap too short — always sequential */
         sequential = true;
+        seq_outcome = CHORDIS_TRACE_SEQ_MIN_OVERLAP;
     } else if (t1 > (int64_t)t2 * cfg->sequential_ratio_threshold) {
         /* t1 >> t2 — sequential */
         sequential = true;
+        seq_outcome = CHORDIS_TRACE_SEQ_RATIO;
     }
+    trace_thumb_seq_check_locked(seq_outcome, false, t1, t2, tch,
+                                 sm.buffered_thumb_position,
+                                 sm.buffered_thumb_side);
 
     if (sequential) {
         cancel_timeout();
@@ -4919,6 +5428,22 @@ static void chordis_on_thumb_pressed_locked(enum chordis_thumb_side side,
         if (postfix_target == NULL) {
             LOG_DBG("thumb arrived with no tracker inside timeout_ms — "
                     "flush stale input, fresh THUMB_HELD");
+            if (chordis_trace_active_for(CHORDIS_SYNC_TRACE_CAT_THUMB)) {
+                struct key_tracker *late_t = NULL;
+                for (int i = 0; i < CHORDIS_MAX_TRACKERS; i++) {
+                    struct key_tracker *cand = &sm.chars[i];
+                    if (tracker_is_kana_active(cand) &&
+                        (late_t == NULL || tracker_precedes(late_t, cand))) {
+                        late_t = cand;
+                    }
+                }
+                if (late_t != NULL) {
+                    trace_thumb_postfix_locked(
+                        CHORDIS_TRACE_POSTFIX_MISS_TIMEOUT,
+                        event.timestamp - late_t->pressed_ts, late_t,
+                        event.position, side);
+                }
+            }
             cancel_timeout();
             /* Release any TRK_HOLD-resolved hold bindings first so their HID
              * modifier (e.g. LCTRL from a home-row-mod) does not get smeared
@@ -4959,6 +5484,12 @@ static void chordis_on_thumb_pressed_locked(enum chordis_thumb_side side,
             }
             if (result != KANA_NONE) {
                 LOG_DBG("combo+thumb: → %d", result);
+                trace_combo_commit_locked(
+                    (uint8_t)(CHORDIS_TRACE_COMBO_THUMB | CHORDIS_TRACE_FLAG_BIT0),
+                    t2->pressed_ts - t1->pressed_ts,
+                    event.timestamp - t2->pressed_ts,
+                    t1->position, t2->position, t1->kana[0], t2->kana[0],
+                    result, chordis_trace_encode_shift(side));
                 output_combo_result(result, t1->position,
                                     t1->pressed_ts, event.timestamp);
             } else {
@@ -4993,6 +5524,10 @@ static void chordis_on_thumb_pressed_locked(enum chordis_thumb_side side,
         cancel_timeout();
         struct key_tracker *t1 = buffered_interaction_tracker();
         if (t1) {
+            trace_thumb_postfix_locked(
+                CHORDIS_TRACE_POSTFIX_OTHER_THUMB,
+                sm.buffered_thumb_ts - t1->pressed_ts, t1,
+                sm.buffered_thumb_position, sm.buffered_thumb_side);
             output_shifted_kana(t1->kana, sm.buffered_thumb_side, t1->pressed_ts);
             tracker_free(t1);
         }
@@ -5044,6 +5579,15 @@ static void chordis_on_thumb_pressed_locked(enum chordis_thumb_side side,
             int64_t t2_gap = event.timestamp - t1->pressed_ts;
             LOG_DBG("5.6 Process B: t1=%lld t2=%lld timeout=%u",
                     t1_gap, t2_gap, to_ms);
+
+            if (t1_gap < (int64_t)to_ms && t2_gap < (int64_t)to_ms) {
+                trace_thumb_3key_cmp_locked(
+                    (t1_gap > t2_gap) ? CHORDIS_TRACE_THUMB_CMP_SECOND
+                                      : CHORDIS_TRACE_THUMB_CMP_FIRST,
+                    true, t1_gap, t2_gap, t1,
+                    (t1_gap > t2_gap) ? event.position : sm.buffered_thumb_position,
+                    (t1_gap > t2_gap) ? side : sm.buffered_thumb_side);
+            }
 
             if (t1_gap < (int64_t)to_ms &&
                 t2_gap < (int64_t)to_ms &&
@@ -5129,6 +5673,10 @@ static void chordis_on_thumb_released_locked(enum chordis_thumb_side side,
         cancel_timeout();
         struct key_tracker *t1 = buffered_interaction_tracker();
         if (t1) {
+            trace_thumb_postfix_locked(
+                CHORDIS_TRACE_POSTFIX_THUMB_UP,
+                sm.buffered_thumb_ts - t1->pressed_ts, t1,
+                sm.buffered_thumb_position, sm.buffered_thumb_side);
             output_shifted_kana(t1->kana, sm.buffered_thumb_side, t1->pressed_ts);
             tracker_free(t1);
         }
@@ -5154,14 +5702,21 @@ static void chordis_on_thumb_released_locked(enum chordis_thumb_side side,
             int64_t t1_gap = t1->pressed_ts - sm.buffered_thumb_ts;
             int64_t t2_overlap = event.timestamp - t1->pressed_ts;
             bool sequential = false;
+            uint8_t seq_outcome = CHORDIS_TRACE_SEQ_SLOW_PREFIX;
             if (t1_gap < (int64_t)cfg->timeout_ms) {
+                seq_outcome = CHORDIS_TRACE_SEQ_SIMULTANEOUS;
                 if (t2_overlap < (int64_t)cfg->sequential_min_overlap_ms) {
                     sequential = true;
+                    seq_outcome = CHORDIS_TRACE_SEQ_MIN_OVERLAP;
                 } else if (t1_gap >
                            t2_overlap * (int64_t)cfg->sequential_ratio_threshold) {
                     sequential = true;
+                    seq_outcome = CHORDIS_TRACE_SEQ_RATIO;
                 }
             }
+            trace_thumb_seq_check_locked(seq_outcome, true, t1_gap, t2_overlap,
+                                         t1, sm.buffered_thumb_position,
+                                         sm.buffered_thumb_side);
             if (sequential) {
                 LOG_DBG("5.4 Process D sequential: thumb tap, char to CHAR_WAIT "
                         "(t1=%lld t2=%lld)", t1_gap, t2_overlap);
@@ -5591,6 +6146,11 @@ static void timeout_handler_locked(struct k_work *work) {
 
             uint32_t result = lookup_any_combo(t1->kana, t2->kana);
             if (result != KANA_NONE) {
+                trace_combo_commit_locked(
+                    CHORDIS_TRACE_COMBO_TIMEOUT_COMMIT,
+                    t2->pressed_ts - t1->pressed_ts, -1,
+                    t1->position, t2->position, t1->kana[0], t2->kana[0],
+                    result, 0u);
                 output_combo_result(result, t1->position, t1->pressed_ts, now);
             } else {
                 output_kana(t1->kana[0], t1->pressed_ts);
@@ -5629,6 +6189,7 @@ static void timeout_handler_locked(struct k_work *work) {
                 }
 
                 if (due->combo_eligible) {
+                    trace_combo_timeout_locked(due, now);
                     due->combo_eligible = false;
                     if (due->has_hold) {
                         /* Spec 5.2.2: for hold-tap combo candidates, combo
@@ -5674,6 +6235,10 @@ static void timeout_handler_locked(struct k_work *work) {
          * continuous returns to THUMB_HELD; oneshot consumes thumb → IDLE. */
         struct key_tracker *t1 = buffered_interaction_tracker();
         if (t1) {
+            trace_thumb_postfix_locked(
+                CHORDIS_TRACE_POSTFIX_TIMEOUT,
+                sm.buffered_thumb_ts - t1->pressed_ts, t1,
+                sm.buffered_thumb_position, sm.buffered_thumb_side);
             output_shifted_kana(t1->kana, sm.buffered_thumb_side, t1->pressed_ts);
             tracker_free(t1);
         }
@@ -5870,6 +6435,9 @@ static void tapping_term_handler_locked(struct k_work *work) {
     enum ht_decision_status decision =
         decide_ht_locked(t, HT_TIMER_EVENT, tt_ts);
     if (decision == HT_STATUS_TAP) {
+        trace_ht_resolve_locked(CHORDIS_TRACE_HT_TAP_POSITIONAL, t,
+                                tt_ts - t->pressed_ts, -1, t->tapping_term_ms,
+                                t->first_other_pressed_pos);
         resolve_undecided_ht_as_tap_locked(t, false, tt_ts);
         drain_actions_while_locked();
 #if CHORDIS_HAS_POSITION_LISTENER
@@ -5880,6 +6448,9 @@ static void tapping_term_handler_locked(struct k_work *work) {
         return;
     }
     if (decision == HT_STATUS_HOLD_TIMER || decision == HT_STATUS_HOLD_INTERRUPT) {
+        trace_ht_resolve_locked(CHORDIS_TRACE_HT_HOLD_TIMER, t,
+                                tt_ts - t->pressed_ts, -1, t->tapping_term_ms,
+                                t->first_other_pressed_pos);
         bool need_replay =
             resolve_undecided_ht_as_hold_locked(t, tt_ts, HT_HOLD_TIMER);
         drain_actions_while_locked();
@@ -5934,6 +6505,7 @@ static void hold_commit_handler_locked(struct k_work *work) {
 
     uint32_t plain_pos = plain->position;
     int64_t plain_pressed_ts = plain->pressed_ts;
+    int64_t plain_released_ts = plain->released_ts;
     uint32_t plain_kana0 = plain->kana[0];
     uint32_t ht_mask = plain->hold_commit_ht_mask;
     int64_t hold_ts = plain->released_ts + plain->hold_commit_delay_ms;
@@ -5952,6 +6524,11 @@ static void hold_commit_handler_locked(struct k_work *work) {
             !char_position_held(t->position)) {
             continue;
         }
+        trace_ht_resolve_locked(CHORDIS_TRACE_HT_HOLD_GRACE_EXPIRED, t,
+                                hold_ts - t->pressed_ts,
+                                hold_ts - plain_released_ts,
+                                t->hold_after_partner_release_ms,
+                                (int32_t)plain_pos);
         enum ht_hold_source src = (t->ht_flavor == CHORDIS_HT_FLAVOR_BALANCED)
                                       ? HT_HOLD_INTERRUPT
                                       : HT_HOLD_TIMER;

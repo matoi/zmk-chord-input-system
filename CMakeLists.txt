@@ -18,6 +18,7 @@ set(CHORDIS_GUARDED_SOURCES
   behaviors/behavior_cdis_passthrough_word.c
   behaviors/chordis_host_sync.c
   behaviors/chordis_host_sync_hid.c
+  behaviors/chordis_timing_trace.c
 )
 
 # Enforce tight per-function stack limits on Chordis module sources only
@@ -84,5 +85,9 @@ if ((NOT CONFIG_ZMK_SPLIT) OR CONFIG_ZMK_SPLIT_ROLE_CENTRAL)
     CONFIG_ZMK_CHORDIS_HOST_SYNC app PRIVATE
     behaviors/chordis_host_sync.c
     behaviors/chordis_host_sync_hid.c
+  )
+  target_sources_ifdef(
+    CONFIG_ZMK_CHORDIS_TIMING_TRACE app PRIVATE
+    behaviors/chordis_timing_trace.c
   )
 endif()

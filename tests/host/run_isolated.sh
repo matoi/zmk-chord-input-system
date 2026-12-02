@@ -18,6 +18,7 @@ compile_runner() {
         -o "$output" \
         "$repo_root/behaviors/chordis_engine.c" \
         "$repo_root/behaviors/chordis_host_sync.c" \
+        "$repo_root/behaviors/chordis_timing_trace.c" \
         "$repo_root/behaviors/chordis_passthrough_state.c" \
         "$repo_root/behaviors/chordis_release_retry.c" \
         "$repo_root/behaviors/chordis_sources.c" \
@@ -57,6 +58,7 @@ compile_runner "$test_tmp/test_tracker_overflow" \
     "$repo_root/behaviors/chordis_char_combo.c" \
     "$repo_root/behaviors/chordis_engine.c" \
     "$repo_root/behaviors/chordis_host_sync.c" \
+    "$repo_root/behaviors/chordis_timing_trace.c" \
     "$repo_root/behaviors/chordis_passthrough_state.c" \
     "$repo_root/behaviors/chordis_release_retry.c" \
     "$repo_root/behaviors/chordis_sources.c" \
@@ -81,6 +83,7 @@ for src in \
     "$repo_root/behaviors/chordis_char_combo.c" \
     "$repo_root/behaviors/chordis_engine.c" \
     "$repo_root/behaviors/chordis_host_sync.c" \
+    "$repo_root/behaviors/chordis_timing_trace.c" \
     "$repo_root/behaviors/chordis_passthrough_state.c" \
     "$repo_root/behaviors/chordis_release_retry.c" \
     "$repo_root/behaviors/chordis_sources.c" \

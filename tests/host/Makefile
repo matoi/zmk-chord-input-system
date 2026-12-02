@@ -19,6 +19,7 @@ INCLUDES := \
 SRCS := \
   $(ROOT)/behaviors/chordis_engine.c \
   $(ROOT)/behaviors/chordis_host_sync.c \
+  $(ROOT)/behaviors/chordis_timing_trace.c \
   $(ROOT)/behaviors/chordis_passthrough_state.c \
   $(ROOT)/behaviors/chordis_release_retry.c \
   $(ROOT)/behaviors/chordis_sources.c \
@@ -39,6 +40,7 @@ ADAPTER_SRCS := \
   $(ROOT)/behaviors/chordis_char_combo.c \
   $(ROOT)/behaviors/chordis_engine.c \
   $(ROOT)/behaviors/chordis_host_sync.c \
+  $(ROOT)/behaviors/chordis_timing_trace.c \
   $(ROOT)/behaviors/chordis_passthrough_state.c \
   $(ROOT)/behaviors/chordis_release_retry.c \
   $(ROOT)/behaviors/chordis_sources.c \
