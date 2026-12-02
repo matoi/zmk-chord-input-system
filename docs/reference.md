@@ -22,14 +22,16 @@ English version: [reference.en.md](reference.en.md)
 薙刀式プリセットは文字 behavior（`&cdis_ng_*`）、センターシフト親指 behavior
 （`&cdis_ng_thumb_l` / `&cdis_ng_thumb_r`）、配列設定 `cdis_layout_naginata`、および
 拗音・濁音・半濁音・小書き・外来音・特殊 2 キーコンボの各 `zmk,chord-input-combo-set`
-を含む。NICOLA プリセットは標準配列の文字 behavior（`&cdis_nc_*`）、左右の親指 behavior
+を含む。NICOLA プリセットは標準配列の全 43 文字 behavior（D・C・B 段の 32 キー＋
+NICOLA-J／F 型 E 段の 11 キー、`&cdis_nc_*`）、左右の親指 behavior
 （`&cdis_nc_thumb_l` / `&cdis_nc_thumb_r`）、および配列設定 `cdis_layout_nicola`
 （`thumb-shift-mode = "oneshot"`、コンボ無効）を含む。
 
 各プリセットの layout macro と最小 keymap は
 [Getting Started](getting-started.md)を参照すること。
-薙刀式プリセットの配列図と全コンボ一覧は
-[薙刀式プリセット チートシート](naginata-cheatsheet.md)を参照すること。
+各プリセットの配列図と全キー一覧は
+[薙刀式プリセット チートシート](naginata-cheatsheet.md)・
+[NICOLA プリセット チートシート](nicola-cheatsheet.md)を参照すること。
 
 ## 基本 Behavior
 
@@ -534,4 +536,5 @@ keymap には `&cdis_src 0`（英数）、`&cdis_src 1`（日本語）、およ�
 - [ホスト IME 同期 設計仕様書](host-ime-sync-spec.md)
 - [Getting Started](getting-started.md)
 - [薙刀式プリセット チートシート](naginata-cheatsheet.md)
+- [NICOLA プリセット チートシート](nicola-cheatsheet.md)
 - [Design and Architecture](design.md)

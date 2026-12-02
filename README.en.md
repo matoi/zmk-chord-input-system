@@ -37,6 +37,19 @@ For the chord map and full tables of dakuten/handakuten, yōon, small kana,
 gairaion (35 direct 3-key combos), and special 2-key combos, see the
 [Naginata Preset Cheatsheet](docs/naginata-cheatsheet.md) (Japanese).
 
+## NICOLA Preset Layout (Standard + NICOLA-J/F E-Row)
+
+Full 43-key + dual-thumb layout provided by the built-in NICOLA preset
+(`cdis-nicola.dtsi`), based on the
+[NICOLA standard specification](http://nicola.sunicom.co.jp/spec/kikaku.htm)
+(with the 2018.11 errata) and the NICOLA-J/F JIS proposal E-row:
+
+![NICOLA Preset Layout](docs/images/nicola-layout.svg)
+
+For the complete key tables across rows E/D/C/B/A, romaji-IME notes, and compact
+keyboard customization examples, see the
+[NICOLA Preset Cheatsheet](docs/nicola-cheatsheet.md) (Japanese).
+
 ## Installation
 
 Add the module to the ZMK config's `west.yml`:
@@ -118,6 +131,7 @@ the NICOLA preset.
   Raw HID protocol and host helper architecture
 - [Getting Started](docs/getting-started.en.md): preset setup
 - [Naginata Preset Cheatsheet](docs/naginata-cheatsheet.md) (Japanese): full layout diagram and combo tables
+- [NICOLA Preset Cheatsheet](docs/nicola-cheatsheet.md) (Japanese): full 43-key NICOLA layout diagram and table
 - [Reference](docs/reference.en.md): behaviors, macros, and properties
 - [Design and Architecture](docs/design.md) (Japanese): implementation
   structure and rationale

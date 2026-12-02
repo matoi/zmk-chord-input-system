@@ -159,24 +159,27 @@ Chord Input layerはdefault layerより上かつNumber、Symbol、Function、Scr
 
 ### 3.2 NICOLAプリセット
 
-`cdis-nicola.dtsi`はNICOLA規格書の配列、左右領域、単独面、左親指面、右親指面および配列設定`cdis_layout_nicola`（`thumb-shift-mode = "oneshot"`、コンボ無効）を提供する。2018年11月の正誤表を反映する。
+`cdis-nicola.dtsi`はNICOLA規格書（2018年11月正誤表反映）のかな領域（D・C・B段の32キー）およびJIS規格提案（NICOLA-J／F型）のE段（数字・記号親指シフトの11キー）の全43文字キー、左右親指キー、および配列設定`cdis_layout_nicola`（`thumb-shift-mode = "oneshot"`、コンボ無効）を提供する。
 
-- B01単独はピリオド
-- B10単独は中点
+- B01単独はピリオド、B10単独は中点とする
+- 左右領域に厳密準拠し、小書き専用キーの反対側親指面（空き面）は`KANA_NONE`とする（左領域のD01「ぁ」・B01「ぅ」は左親指のみ、右領域のC10「っ」・B10「ぉ」は右親指のみ）
 - D12は論理配置として単独が濁点（`KANA_DAKUTEN`）、シフトが半濁点（`KANA_HANDAKUTEN`）を持つ。ただし、ローマ字出力バックエンドでは直前のかなへ単独の濁点／半濁点を後付け合成する汎用ASCII綴りが存在しないため、現行実装ではD12単独／シフトともに無出力とする
+- E段（E01〜E11）は単独で数字・ハイフン（`1`〜`0`、`-`）、左右いずれの親指との同時打鍵でもNICOLA-J／F型の記号（`？` `／` `〜` `「` `」` `［` `］` `（` `）` `『` `』`）に対応するASCII記号を送出する。通常のShiftキー押下時は第8章のmodifier passthroughによりdefault layerの同位置（上段左記号）へ透過する。なお、ローマ字出力バックエンドの制約上、E02の`/`はIME設定により「・」となる場合があり、E06・E07の`[`・`]`はE04・E05と同じく「「」・「」」へ変換され、E10・E11の`{`・`}`の確定字形（「『」・「』」または「｛」・「｝」）はOS側IMEに依存する
 
 NICOLAプリセットの`shift 0`は左親指（`&cdis_nc_thumb_l`）、`shift 1`は右親指（`&cdis_nc_thumb_r`）とする。shift 2およびshift 3は使用しない。
 
 プリセットが提供する論理配置は次のとおりである。
 
 ```text
-上段左: &cdis_nc_kuten  &cdis_nc_ka  &cdis_nc_ta  &cdis_nc_ko  &cdis_nc_sa
-上段右: &cdis_nc_ra  &cdis_nc_ti  &cdis_nc_ku  &cdis_nc_tu  &cdis_nc_comma  &cdis_nc_touten  &cdis_nc_dakuten
-中段左: &cdis_nc_u  &cdis_nc_si  &cdis_nc_te  &cdis_nc_ke  &cdis_nc_se
-中段右: &cdis_nc_ha  &cdis_nc_to  &cdis_nc_ki  &cdis_nc_i  &cdis_nc_nn
-下段左: &cdis_nc_period  &cdis_nc_hi  &cdis_nc_su  &cdis_nc_hu  &cdis_nc_he
-下段右: &cdis_nc_me  &cdis_nc_so  &cdis_nc_ne  &cdis_nc_ho  &cdis_nc_nakaguro
-親指:   &cdis_nc_thumb_l SPACE  /  &cdis_nc_thumb_r SPACE
+数字左(E01-E05, 5): &cdis_nc_1  &cdis_nc_2  &cdis_nc_3  &cdis_nc_4  &cdis_nc_5
+数字右(E06-E11, 6): &cdis_nc_6  &cdis_nc_7  &cdis_nc_8  &cdis_nc_9  &cdis_nc_0  &cdis_nc_minus
+上段左(D01-D05, 5): &cdis_nc_kuten  &cdis_nc_ka  &cdis_nc_ta  &cdis_nc_ko  &cdis_nc_sa
+上段右(D06-D12, 7): &cdis_nc_ra  &cdis_nc_ti  &cdis_nc_ku  &cdis_nc_tu  &cdis_nc_comma  &cdis_nc_touten  &cdis_nc_dakuten
+中段左(C01-C05, 5): &cdis_nc_u  &cdis_nc_si  &cdis_nc_te  &cdis_nc_ke  &cdis_nc_se
+中段右(C06-C10, 5): &cdis_nc_ha  &cdis_nc_to  &cdis_nc_ki  &cdis_nc_i  &cdis_nc_nn
+下段左(B01-B05, 5): &cdis_nc_period  &cdis_nc_hi  &cdis_nc_su  &cdis_nc_hu  &cdis_nc_he
+下段右(B06-B10, 5): &cdis_nc_me  &cdis_nc_so  &cdis_nc_ne  &cdis_nc_ho  &cdis_nc_nakaguro
+親指  (A01/A02, 2): &cdis_nc_thumb_l SPACE  /  &cdis_nc_thumb_r SPACE
 ```
 
 ### 3.3 薙刀式プリセット

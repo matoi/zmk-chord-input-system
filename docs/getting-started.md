@@ -122,9 +122,11 @@ backspace も含まれる。配列図と全コンボの一覧は
 
         nicola_layer {
             bindings = <
+                /* 12 列＋数字段付きキーボードでの配置例（不足列は &trans で補完） */
+                CDIS_NICOLA_LN  CDIS_NICOLA_RN  &trans
                 CDIS_NICOLA_LT  CDIS_NICOLA_RT
-                CDIS_NICOLA_LM  CDIS_NICOLA_RM
-                CDIS_NICOLA_LB  CDIS_NICOLA_RB
+                CDIS_NICOLA_LM  CDIS_NICOLA_RM  &trans  &trans
+                CDIS_NICOLA_LB  CDIS_NICOLA_RB  &trans  &trans
                 &cdis_src 1
                 CDIS_NICOLA_LH  CDIS_NICOLA_RH
                 &cdis_src 0
@@ -134,10 +136,14 @@ backspace も含まれる。配列図と全コンボの一覧は
 };
 ```
 
-`CDIS_NICOLA_*` は標準配列の左右ブロックと親指 binding を展開する。物理キーが
-足りない場合や split の行列に合わない場合は、`&cdis_nc_*` を keymap 上で再配置する。
-プリセットの判定規則が NICOLA 原規格と異なる箇所は
-[Chordis 入力仕様](chordis-spec.md)に明記している。
+`CDIS_NICOLA_*` は NICOLA 規格（2018年11月正誤表反映の D・C・B 段 32 キー＋
+NICOLA-J／F 型 E 段 11 キー、計 43 文字キー＋左右親指）のブロックを展開する。
+各マクロの展開キー数は `LN`/`RN` が **5 + 6**、`LT`/`RT` が **5 + 7**
+（`D11` 読点・`D12` 濁点を含む）、`LM`/`RM` と `LB`/`RB` が各 **5 + 5** である。
+片側 5×3 などの小型分割キーボードでは、E 段や `D11`/`D12` を省略して個々の
+`&cdis_nc_*` を直接配置する。全キーの配列図と一覧は
+[NICOLA プリセット チートシート](nicola-cheatsheet.md)、プリセットの判定規則が
+NICOLA 原規格と異なる箇所は [Chordis 入力仕様](chordis-spec.md) を参照すること。
 
 ## よく使う追加設定
 

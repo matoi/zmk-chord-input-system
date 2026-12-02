@@ -123,9 +123,11 @@ for the layout diagram and full combo tables.
 
         nicola_layer {
             bindings = <
+                /* Example for a 12-column board with a number row (pad extra columns with &trans) */
+                CDIS_NICOLA_LN  CDIS_NICOLA_RN  &trans
                 CDIS_NICOLA_LT  CDIS_NICOLA_RT
-                CDIS_NICOLA_LM  CDIS_NICOLA_RM
-                CDIS_NICOLA_LB  CDIS_NICOLA_RB
+                CDIS_NICOLA_LM  CDIS_NICOLA_RM  &trans  &trans
+                CDIS_NICOLA_LB  CDIS_NICOLA_RB  &trans  &trans
                 &cdis_src 1
                 CDIS_NICOLA_LH  CDIS_NICOLA_RH
                 &cdis_src 0
@@ -135,11 +137,16 @@ for the layout diagram and full combo tables.
 };
 ```
 
-The `CDIS_NICOLA_*` macros expand to the standard layout's left/right blocks
-and thumb bindings. Rearrange the individual `&cdis_nc_*` bindings when the
-keyboard lacks positions or uses a different split matrix. Deliberate
-differences from the original NICOLA standard are recorded in the
-[Chordis Input Specification](chordis-spec.md).
+The `CDIS_NICOLA_*` macros expand to the full NICOLA layout (32 kana/punctuation
+keys on rows D/C/B with the 2018.11 errata + 11 NICOLA-J/F number/symbol keys on
+row E, totaling 43 character keys plus left/right thumbs). Block widths are
+**5 + 6** (`LN`/`RN`), **5 + 7** (`LT`/`RT`, including `D11` touten and `D12`
+dakuten), and **5 + 5** (`LM`/`RM`, `LB`/`RB`). On compact split keyboards (such
+as 5×3 per side), omit the E-row and `D11`/`D12` and place individual
+`&cdis_nc_*` bindings directly to match your matrix. See the
+[NICOLA Preset Cheatsheet](nicola-cheatsheet.md) (Japanese) for the layout
+diagram and full key table; deliberate differences from the original NICOLA
+standard are recorded in the [Chordis Input Specification](chordis-spec.md).
 
 ## Common Additions
 

@@ -3,8 +3,9 @@
  *
  * SPDX-License-Identifier: MIT
  *
- * NICOLA layout → kana mapping macro.
- * Used in nicola.dtsi to define all 30 character key behavior instances.
+ * Chordis layout → kana mapping macro.
+ * Used in layout presets (cdis-nicola.dtsi, cdis-naginata.dtsi) to define
+ * character key behavior instances.
  */
 
 #pragma once

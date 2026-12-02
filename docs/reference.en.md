@@ -24,14 +24,16 @@ The Naginata preset includes character behaviors (`&cdis_ng_*`), center-shift
 thumb behaviors (`&cdis_ng_thumb_l` / `&cdis_ng_thumb_r`), the
 `cdis_layout_naginata` layout node, and `zmk,chord-input-combo-set` nodes for
 yōon, dakuten, handakuten, small-kana, gairaion, and special 2-key combos. The
-NICOLA preset includes the standard layout's character behaviors (`&cdis_nc_*`),
-left/right thumb behaviors (`&cdis_nc_thumb_l` / `&cdis_nc_thumb_r`), and the
-`cdis_layout_nicola` layout node (`thumb-shift-mode = "oneshot"`, combos
+NICOLA preset includes all 43 character behaviors of the standard layout (32
+kana/punctuation keys on rows D/C/B + 11 NICOLA-J/F number/symbol keys on row E,
+`&cdis_nc_*`), left/right thumb behaviors (`&cdis_nc_thumb_l` / `&cdis_nc_thumb_r`),
+and the `cdis_layout_nicola` layout node (`thumb-shift-mode = "oneshot"`, combos
 disabled).
 
 See [Getting Started](getting-started.en.md) for layout macros and minimal
-keymaps, and the [Naginata Preset Cheatsheet](naginata-cheatsheet.md)
-(Japanese) for the Naginata layout diagram and full combo tables.
+keymaps, and the [Naginata Preset Cheatsheet](naginata-cheatsheet.md) /
+[NICOLA Preset Cheatsheet](nicola-cheatsheet.md) (Japanese) for layout diagrams
+and complete key tables.
 
 ## Core Behaviors
 
@@ -558,4 +560,5 @@ details.
 - [Host IME Sync Specification](host-ime-sync-spec.md) (Japanese)
 - [Getting Started](getting-started.en.md)
 - [Naginata Preset Cheatsheet](naginata-cheatsheet.md) (Japanese)
+- [NICOLA Preset Cheatsheet](nicola-cheatsheet.md) (Japanese)
 - [Design and Architecture](design.md) (Japanese)

@@ -34,6 +34,15 @@ OS やアプリケーション側の IME 変化を検出できませんが、オ
 濁音・半濁音（異手同時押し）、拗音、小書き、外来音（全 35 種）、特殊 2 キーコンボの詳しい一覧と同時押しマップは、
 [薙刀式プリセット チートシート](docs/naginata-cheatsheet.md)を参照してください。
 
+## NICOLA プリセット配列（標準配列＋NICOLA-J／F 型 E 段）
+
+[NICOLA 配列規格書](http://nicola.sunicom.co.jp/spec/kikaku.htm)（2018年11月正誤表反映）および JIS 規格提案（NICOLA-J／F 型）に基づく、付属プリセット（`cdis-nicola.dtsi`）の全 43 文字キー＋左右親指配列です。
+
+![NICOLA プリセット配列](docs/images/nicola-layout.svg)
+
+E・D・C・B・A 段の全キー表、ローマ字 IME 上の制約、小型キーボード向けの抜粋配置・カスタマイズ例は、
+[NICOLA プリセット チートシート](docs/nicola-cheatsheet.md)を参照してください。
+
 ## インストール
 
 ZMK の設定リポジトリにある `west.yml` へ、次のようにモジュールを追加します。
@@ -113,6 +122,7 @@ manifest:
 - [ホスト IME 同期 設計仕様書](docs/host-ime-sync-spec.md): ベンダー Raw HID プロトコルとホスト連携仕様
 - [導入ガイド](docs/getting-started.md): プリセットの導入方法
 - [薙刀式プリセット チートシート](docs/naginata-cheatsheet.md): 単打・シフト・濁音・拗音・小書き・外来音・特殊コンボ一覧
+- [NICOLA プリセット チートシート](docs/nicola-cheatsheet.md): E・D・C・B 段の全 43 キー配列図と一覧
 - [リファレンス](docs/reference.md): behavior、マクロ、プロパティの一覧
 - [設計とアーキテクチャ](docs/design.md): 実装の構造と設計上の判断
 - [英語版の導入ガイド](docs/getting-started.en.md)

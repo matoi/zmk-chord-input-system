@@ -5,9 +5,16 @@
  *
  * zmk-chord-input-system: Pre-built NICOLA behavior instances and layout config.
  * Include this file from your keymap and bind `cdis_layout_nicola` to your
- * NICOLA layer(s):
+ * NICOLA layer(s).
  *
- * Usage:
+ * Full-spec key counts per block macro (43 character keys + 2 thumb keys):
+ *   CDIS_NICOLA_LN (5) + CDIS_NICOLA_RN (6) = 11 keys (E01-E11, NICOLA-J/F)
+ *   CDIS_NICOLA_LT (5) + CDIS_NICOLA_RT (7) = 12 keys (D01-D12, incl. D11/D12)
+ *   CDIS_NICOLA_LM (5) + CDIS_NICOLA_RM (5) = 10 keys (C01-C10)
+ *   CDIS_NICOLA_LB (5) + CDIS_NICOLA_RB (5) = 10 keys (B01-B10)
+ *   CDIS_NICOLA_LH (1) + CDIS_NICOLA_RH (1) =  2 keys (A01-A02)
+ *
+ * Usage (example on a 12-column keyboard with a number row):
  *   #include <behaviors/cdis-nicola.dtsi>
  *   #define LY_NICOLA 1
  *
@@ -17,12 +24,16 @@
  *
  *   nicola_layer {
  *       bindings = <
+ *           CDIS_NICOLA_LN  CDIS_NICOLA_RN  &trans
  *           CDIS_NICOLA_LT  CDIS_NICOLA_RT
- *           CDIS_NICOLA_LM  CDIS_NICOLA_RM
- *           CDIS_NICOLA_LB  CDIS_NICOLA_RB
- *                          CDIS_NICOLA_LH  CDIS_NICOLA_RH
+ *           CDIS_NICOLA_LM  CDIS_NICOLA_RM  &trans  &trans
+ *           CDIS_NICOLA_LB  CDIS_NICOLA_RB  &trans  &trans
+ *                           CDIS_NICOLA_LH  CDIS_NICOLA_RH
  *       >;
  *   };
+ *
+ * On compact split keyboards (e.g. 5x3 per side), omit the E-row and place
+ * individual `&cdis_nc_*` bindings directly to fit the physical matrix.
  */
 
 #include <behaviors/cdis-common.dtsi>
@@ -40,23 +51,41 @@
 
     behaviors {
         /*
-         * Character keys (31 positions including D12)
+         * Character keys (43 positions: E01-E11 + D01-D12 + C01-C10 + B01-B10)
          * CHORD_INPUT_BEHAVIOR(name, unshifted, left_shifted, right_shifted)
          *
-         * Layout reference: NICOLA spec figures 1-2, with 2018.11 errata applied.
-         * Left column = same-side shift, right column = cross shift (and vice versa).
+         * Layout reference:
+         *   - D/C/B rows (32 keys): NICOLA standard specification (with 2018.11
+         *     errata applied). Strict left/right region assignment: small-kana-only
+         *     keys (D01 ぁ, B01 ぅ, C10 っ, B10 ぉ) use same-side thumb only, with
+         *     KANA_NONE on the opposite-thumb face.
+         *   - E row (11 keys): NICOLA-J/F (JIS proposal) number/symbol row.
+         *     Either thumb shifts to the NICOLA symbol face; regular Shift falls
+         *     through to the default layer via modifier passthrough.
          *
-         * D12 (standalone dakuten / handakuten key) is part of the layout
-         * definition here so the preset matches the standard arrangement even
-         * on keyboards that do not physically have that position.
-         *
-         * Note: the current romaji backend does not emit standalone ゛ / ゜
-         * cleanly in the same way it emits ordinary kana, so this key is
-         * included as a semantic layout definition first.
+         * Romaji backend notes:
+         *   - D12 (standalone dakuten / handakuten) is defined semantically but
+         *     emits nothing in the current romaji backend.
+         *   - E02 (／ → "/"), E06/E07 (［/］ → "["/"]"), and E10/E11 (『/』 →
+         *     "{"/"}") emit ASCII punctuation whose final fullwidth glyph depends
+         *     on the host Japanese IME configuration.
          */
 
-        /* === D段 (top row) === */
-        /* D01 */ CHORD_INPUT_BEHAVIOR(nc_kuten,   KANA_KUTEN,    KANA_SMALL_A,    KANA_SMALL_A)
+        /* === E段 (number / symbol row, NICOLA-J/F: 11 keys) === */
+        /* E01 */ CHORD_INPUT_BEHAVIOR(nc_1,     KEY_1,     KEY_QUESTION, KEY_QUESTION)
+        /* E02 */ CHORD_INPUT_BEHAVIOR(nc_2,     KEY_2,     KEY_SLASH,    KEY_SLASH)
+        /* E03 */ CHORD_INPUT_BEHAVIOR(nc_3,     KEY_3,     KEY_TILDE,    KEY_TILDE)
+        /* E04 */ CHORD_INPUT_BEHAVIOR(nc_4,     KEY_4,     KEY_LBKT,     KEY_LBKT)
+        /* E05 */ CHORD_INPUT_BEHAVIOR(nc_5,     KEY_5,     KEY_RBKT,     KEY_RBKT)
+        /* E06 */ CHORD_INPUT_BEHAVIOR(nc_6,     KEY_6,     KEY_LBKT,     KEY_LBKT)
+        /* E07 */ CHORD_INPUT_BEHAVIOR(nc_7,     KEY_7,     KEY_RBKT,     KEY_RBKT)
+        /* E08 */ CHORD_INPUT_BEHAVIOR(nc_8,     KEY_8,     KEY_LPAREN,   KEY_LPAREN)
+        /* E09 */ CHORD_INPUT_BEHAVIOR(nc_9,     KEY_9,     KEY_RPAREN,   KEY_RPAREN)
+        /* E10 */ CHORD_INPUT_BEHAVIOR(nc_0,     KEY_0,     KEY_LBRACE,   KEY_LBRACE)
+        /* E11 */ CHORD_INPUT_BEHAVIOR(nc_minus, KEY_MINUS, KEY_RBRACE,   KEY_RBRACE)
+
+        /* === D段 (top row: 12 keys) === */
+        /* D01 */ CHORD_INPUT_BEHAVIOR(nc_kuten,   KANA_KUTEN,    KANA_SMALL_A,    KANA_NONE)
         /* D02 */ CHORD_INPUT_BEHAVIOR(nc_ka,      KANA_KA,       KANA_E,          KANA_GA)
         /* D03 */ CHORD_INPUT_BEHAVIOR(nc_ta,      KANA_TA,       KANA_RI,         KANA_DA)
         /* D04 */ CHORD_INPUT_BEHAVIOR(nc_ko,      KANA_KO,       KANA_SMALL_YA,   KANA_GO)
@@ -69,7 +98,7 @@
         /* D11 */ CHORD_INPUT_BEHAVIOR(nc_touten,  KANA_TOUTEN,   KANA_NONE,       KANA_NONE)
         /* D12 */ CHORD_INPUT_BEHAVIOR(nc_dakuten, KANA_DAKUTEN,  KANA_HANDAKUTEN, KANA_HANDAKUTEN)
 
-        /* === C段 (home row) === */
+        /* === C段 (home row: 10 keys) === */
         /* C01 */ CHORD_INPUT_BEHAVIOR(nc_u,       KANA_U,        KANA_WO,         KANA_VU)
         /* C02 */ CHORD_INPUT_BEHAVIOR(nc_si,      KANA_SI,       KANA_A,          KANA_ZI)
         /* C03 */ CHORD_INPUT_BEHAVIOR(nc_te,      KANA_TE,       KANA_NA,         KANA_DE)
@@ -81,8 +110,8 @@
         /* C09 */ CHORD_INPUT_BEHAVIOR(nc_i,       KANA_I,        KANA_PO,         KANA_SMALL_YO)
         /* C10 */ CHORD_INPUT_BEHAVIOR(nc_nn,      KANA_NN,       KANA_NONE,       KANA_SMALL_TU)
 
-        /* === B段 (bottom row) === */
-        /* B01 */ CHORD_INPUT_BEHAVIOR(nc_period,   KANA_PERIOD,   KANA_SMALL_U,   KANA_SMALL_U)
+        /* === B段 (bottom row: 10 keys) === */
+        /* B01 */ CHORD_INPUT_BEHAVIOR(nc_period,   KANA_PERIOD,   KANA_SMALL_U,   KANA_NONE)
         /* B02 */ CHORD_INPUT_BEHAVIOR(nc_hi,       KANA_HI,       KANA_CHOUON,    KANA_BI)
         /* B03 */ CHORD_INPUT_BEHAVIOR(nc_su,       KANA_SU,       KANA_RO,        KANA_ZU)
         /* B04 */ CHORD_INPUT_BEHAVIOR(nc_hu,       KANA_HU,       KANA_YA,        KANA_BU)
@@ -111,24 +140,30 @@
 
 /* === NICOLA standard keymap layout macros === */
 
-/* Top row */
+/* Number / symbol row (E段: 5 + 6 = 11 keys, NICOLA-J/F) */
+#define CDIS_NICOLA_LN \
+    &cdis_nc_1 &cdis_nc_2 &cdis_nc_3 &cdis_nc_4 &cdis_nc_5
+#define CDIS_NICOLA_RN \
+    &cdis_nc_6 &cdis_nc_7 &cdis_nc_8 &cdis_nc_9 &cdis_nc_0 &cdis_nc_minus
+
+/* Top row (D段: 5 + 7 = 12 keys) */
 #define CDIS_NICOLA_LT \
     &cdis_nc_kuten &cdis_nc_ka &cdis_nc_ta &cdis_nc_ko &cdis_nc_sa
 #define CDIS_NICOLA_RT \
     &cdis_nc_ra &cdis_nc_ti &cdis_nc_ku &cdis_nc_tu &cdis_nc_comma &cdis_nc_touten &cdis_nc_dakuten
 
-/* Home row */
+/* Home row (C段: 5 + 5 = 10 keys) */
 #define CDIS_NICOLA_LM \
     &cdis_nc_u &cdis_nc_si &cdis_nc_te &cdis_nc_ke &cdis_nc_se
 #define CDIS_NICOLA_RM \
     &cdis_nc_ha &cdis_nc_to &cdis_nc_ki &cdis_nc_i &cdis_nc_nn
 
-/* Bottom row */
+/* Bottom row (B段: 5 + 5 = 10 keys) */
 #define CDIS_NICOLA_LB \
     &cdis_nc_period &cdis_nc_hi &cdis_nc_su &cdis_nc_hu &cdis_nc_he
 #define CDIS_NICOLA_RB \
     &cdis_nc_me &cdis_nc_so &cdis_nc_ne &cdis_nc_ho &cdis_nc_nakaguro
 
-/* Thumbs */
+/* Thumbs (A段: 1 + 1 = 2 keys) */
 #define CDIS_NICOLA_LH  &cdis_nc_thumb_l SPACE
 #define CDIS_NICOLA_RH  &cdis_nc_thumb_r SPACE
