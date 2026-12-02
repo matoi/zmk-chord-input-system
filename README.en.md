@@ -62,11 +62,14 @@ manifest:
   projects:
     - name: zmk-chord-input-system
       remote: matoi
-      revision: "REPLACE_WITH_RELEASE_TAG_OR_COMMIT_SHA"
+      revision: v0.4.0
 ```
 
-Pin a release tag or commit SHA for reproducible builds. The module can also be
-supplied through `ZMK_EXTRA_MODULES`.
+Pin a release tag (e.g., `v0.4.0`) or commit SHA for reproducible builds. When
+using Host IME Sync, match the minor version between `zmk-chord-input-system`
+and [chordis-bridge](https://github.com/matoi/chordis-bridge) (`v0.X.*` tracks
+Host Sync protocol `vX`, while patch versions evolve independently). The module
+can also be supplied through `ZMK_EXTRA_MODULES`.
 
 ## Minimal Setup
 

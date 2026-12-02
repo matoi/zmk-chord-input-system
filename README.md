@@ -55,10 +55,11 @@ manifest:
   projects:
     - name: zmk-chord-input-system
       remote: matoi
-      revision: "REPLACE_WITH_RELEASE_TAG_OR_COMMIT_SHA"
+      revision: v0.4.0
 ```
 
-再現性のあるビルドにするには、リリースタグまたはコミット SHA を指定してください。
+再現性のあるビルドにするには、リリースタグ（例: `v0.4.0`）またはコミット SHA を指定してください。
+Host IME 同期を使う場合、`zmk-chord-input-system` と [chordis-bridge](https://github.com/matoi/chordis-bridge) はマイナーバージョン（`v0.X.*` ↔ プロトコル `vX`）を揃えて使用します（パッチバージョンは各リポジトリ独立で更新されます）。
 環境に応じて、`ZMK_EXTRA_MODULES` 経由でモジュールを追加することもできます。
 
 ## 最小構成
