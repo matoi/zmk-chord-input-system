@@ -4,6 +4,7 @@ set(CHORDIS_GUARDED_SOURCES
   behaviors/chordis_passthrough_state.c
   behaviors/chordis_release_retry.c
   behaviors/chordis_sources.c
+  behaviors/chordis_state.c
   behaviors/chordis_engine.c
   behaviors/behavior_cdis.c
   behaviors/behavior_cdis_kana.c
@@ -44,6 +45,7 @@ if ((NOT CONFIG_ZMK_SPLIT) OR CONFIG_ZMK_SPLIT_ROLE_CENTRAL)
     behaviors/chordis_passthrough_state.c
     behaviors/chordis_release_retry.c
     behaviors/chordis_sources.c
+    behaviors/chordis_state.c
     behaviors/chordis_engine.c
   )
   target_sources_ifdef(

@@ -43,6 +43,7 @@
 #include <zmk-chordis/passthrough_word_defaults.h>
 #include <zmk-chordis/release_retry.h>
 #include <zmk-chordis/sources.h>
+#include <zmk-chordis/state.h>
 
 LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 
@@ -271,6 +272,7 @@ static void deactivate(struct behavior_cdis_pt_word_data *data,
         raise_zmk_keycode_state_changed_from_encoded(restore_kc, true, timestamp);
         raise_zmk_keycode_state_changed_from_encoded(restore_kc, false, timestamp);
     }
+    chordis_state_publish();
 }
 
 static int pt_word_keycode_state_changed_listener(const zmk_event_t *eh) {
@@ -362,6 +364,7 @@ static int pt_word_binding_pressed(struct zmk_behavior_binding *binding,
         data->active = true;
         chordis_passthrough_state_acquire();
         chordis_pt_word_state_acquire();
+        chordis_state_publish();
         LOG_DBG("passthrough-word activated");
     }
 

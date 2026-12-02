@@ -21,6 +21,7 @@ compile_runner() {
         "$repo_root/behaviors/chordis_passthrough_state.c" \
         "$repo_root/behaviors/chordis_release_retry.c" \
         "$repo_root/behaviors/chordis_sources.c" \
+        "$repo_root/behaviors/chordis_state.c" \
         "$repo_root/tests/host/mock_runtime.c" \
         "$repo_root/tests/host/test_runner.c"
 }
@@ -58,6 +59,7 @@ compile_runner "$test_tmp/test_tracker_overflow" \
     "$repo_root/behaviors/chordis_passthrough_state.c" \
     "$repo_root/behaviors/chordis_release_retry.c" \
     "$repo_root/behaviors/chordis_sources.c" \
+    "$repo_root/behaviors/chordis_state.c" \
     "$repo_root/tests/host/mock_runtime.c" \
     "$repo_root/tests/host/test_adapters.c"
 "$test_tmp/test_adapters"
@@ -79,7 +81,8 @@ for src in \
     "$repo_root/behaviors/chordis_host_sync.c" \
     "$repo_root/behaviors/chordis_passthrough_state.c" \
     "$repo_root/behaviors/chordis_release_retry.c" \
-    "$repo_root/behaviors/chordis_sources.c"
+    "$repo_root/behaviors/chordis_sources.c" \
+    "$repo_root/behaviors/chordis_state.c"
 do
     "$test_cc" -std=c11 -O2 -Wall -Wextra -Werror -Wvla \
         -Wframe-larger-than=384 -Wno-unused-parameter \

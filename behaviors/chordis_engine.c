@@ -48,6 +48,7 @@
 #include <zmk-chordis/passthrough_state.h>
 #include <zmk-chordis/release_retry.h>
 #include <zmk-chordis/sources.h>
+#include <zmk-chordis/state.h>
 
 LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 
@@ -417,6 +418,7 @@ void chordis_notify_local_source_change(uint8_t source_id) {
     if (cb != NULL) {
         cb(source_id);
     }
+    chordis_state_publish();
 }
 
 void chordis_register_local_src_pressed_cb(chordis_local_src_pressed_cb_t cb) {
@@ -424,11 +426,15 @@ void chordis_register_local_src_pressed_cb(chordis_local_src_pressed_cb_t cb) {
 }
 
 void chordis_notify_local_src_pressed(uint8_t source_id, int64_t timestamp) {
-    chordis_notify_local_source_change(source_id);
+    chordis_local_source_change_cb_t src_cb = chordis_local_source_change_cb;
+    if (src_cb != NULL) {
+        src_cb(source_id);
+    }
     chordis_local_src_pressed_cb_t cb = chordis_local_src_pressed_cb;
     if (cb != NULL) {
         cb(source_id, timestamp);
     }
+    chordis_state_publish();
 }
 
 void chordis_register_local_layer_change_cb(chordis_local_layer_change_cb_t cb) {
@@ -440,6 +446,7 @@ void chordis_notify_local_layer_change(bool suppress_layer, int64_t timestamp) {
     if (cb != NULL) {
         cb(suppress_layer, timestamp);
     }
+    chordis_state_publish();
 }
 
 #if DT_HAS_COMPAT_STATUS_OKAY(zmk_chord_input_config)
@@ -6132,11 +6139,13 @@ static void chordis_pending_off_work_handler(struct k_work *work) {
     (void)work;
     bool notify_auto_off = false;
     ENGINE_LOCK();
-    (void)try_complete_pending_off_locked(chordis_pending_off_timestamp,
-                                          &notify_auto_off);
+    int target_layer = try_complete_pending_off_locked(chordis_pending_off_timestamp,
+                                                       &notify_auto_off);
     engine_unlock_and_dispatch();
     if (notify_auto_off) {
         chordis_notify_local_source_change(0);
+    } else if (target_layer >= 0) {
+        chordis_state_publish();
     }
 }
 
@@ -6147,6 +6156,8 @@ int chordis_engine_complete_pending_off_if_ready(int64_t timestamp) {
     engine_unlock_and_dispatch();
     if (notify_auto_off) {
         chordis_notify_local_source_change(0);
+    } else if (target_layer >= 0) {
+        chordis_state_publish();
     }
     return target_layer;
 }
@@ -6245,6 +6256,7 @@ void chordis_engine_arm_auto_off_for_test(int layer, int64_t timestamp) {
     chordis_pending_off_cause = CHORDIS_PENDING_OFF_AUTO_OFF;
     schedule_pending_off_locked(timestamp);
     ENGINE_UNLOCK();
+    chordis_state_publish();
 }
 
 void chordis_engine_set_combo_timeout_for_test(uint32_t combo_timeout_ms) {
@@ -6386,7 +6398,7 @@ static bool chordis_is_modifier_keycode(uint16_t usage_page, uint32_t keycode) {
            keycode <= HID_USAGE_KEY_KEYBOARD_RIGHT_GUI;
 }
 
-static int chordis_keycode_listener_locked(const zmk_event_t *eh) {
+static int chordis_keycode_listener_locked(const zmk_event_t *eh, bool *publish_state_out) {
     const struct zmk_keycode_state_changed *ev = as_zmk_keycode_state_changed(eh);
     if (ev == NULL) {
         return ZMK_EV_EVENT_BUBBLE;
@@ -6429,18 +6441,25 @@ static int chordis_keycode_listener_locked(const zmk_event_t *eh) {
 
             chordis_pending_off_layer = armed_layer;
             chordis_pending_off_cause = CHORDIS_PENDING_OFF_AUTO_OFF;
+            *publish_state_out = true;
             return ZMK_EV_EVENT_BUBBLE;
         }
     }
+#else
+    (void)publish_state_out;
 #endif /* CHORDIS_AUTO_OFF_ENABLED */
 
     return ZMK_EV_EVENT_BUBBLE;
 }
 
 static int chordis_keycode_listener(const zmk_event_t *eh) {
+    bool publish_state = false;
     ENGINE_LOCK();
-    int ret = chordis_keycode_listener_locked(eh);
+    int ret = chordis_keycode_listener_locked(eh, &publish_state);
     ENGINE_UNLOCK();
+    if (publish_state) {
+        chordis_state_publish();
+    }
     return ret;
 }
 

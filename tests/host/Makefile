@@ -22,6 +22,7 @@ SRCS := \
   $(ROOT)/behaviors/chordis_passthrough_state.c \
   $(ROOT)/behaviors/chordis_release_retry.c \
   $(ROOT)/behaviors/chordis_sources.c \
+  $(ROOT)/behaviors/chordis_state.c \
   mock_runtime.c \
   test_runner.c
 
@@ -40,6 +41,7 @@ ADAPTER_SRCS := \
   $(ROOT)/behaviors/chordis_passthrough_state.c \
   $(ROOT)/behaviors/chordis_release_retry.c \
   $(ROOT)/behaviors/chordis_sources.c \
+  $(ROOT)/behaviors/chordis_state.c \
   mock_runtime.c \
   test_adapters.c
 

@@ -1085,7 +1085,7 @@ Chordis は OS の入力ソース（英数、日本語、韓国語等）とキ�
 4. 現在接続先の `suppress_layer` を新値へ更新する（OS 切替 `keycode` は送信せず、論理 `current_source_id` は維持する）。
    - `suppress_layer == true` になった場合：開いているソースレイヤーがあれば deactivate する。
    - `suppress_layer == false` になった場合：アクティブプロファイルに `layer > 0` の定義があり、かつ現在の `current_source_id` が `layer > 0` へマップされていれば、そのレイヤーを即座に activate する。
-5. 論理状態変化があれば `zmk_chordis_ime_state_changed` を発行する。
+5. 状態変化があれば 7.5 の `zmk_chordis_state_changed` を発行する。
 6. 外部ホスト同期が有効かつ現在スロットが `helper_known == true` の場合、7.4 に従いホストへ `EVT(SYNC_REQ | LAYER_MODE_CHANGED)` を送信して bridge 側 UI へ即時反映させ、オンデマンド未到達タイマーを開始する。
 
 ### 7.4 IME同期の限界と外部ホスト同期
@@ -1117,7 +1117,30 @@ Chordis は OS の入力ソース（英数、日本語、韓国語等）とキ�
      - **`&cdis_layer` 起点**: `helper_known = false` へ移行し、ユーザーが `&cdis_layer` で指定した新しい `suppress_layer` は巻き戻さずそのまま維持する。
      - **エンドポイント切替起点**: `source_id = 0`、`suppress_layer = profile.suppress_layer_default` へリセットし、開いているソースレイヤーを閉じる（上記 4 の保護規則を適用）。
    - 外部ヘルパーが存在しないホストや停止時でもそのまま手動切替で動作する。
-6. **複数ホストの状態管理と状態公開**: USB および各 BLE プロファイルごとに `{ helper_known, source_id, suppress_layer }`（`suppress_layer` 初期値は該当接続先プロファイルの `suppress-layer-default`）を RAM 上に保持する。`helper_known` は有効な外部ソース通知（`CMD_SOURCE`）の受信で有効になり、状態照会（`CMD_QUERY`）のみでは変化しない。非アクティブホストからの通知は記憶更新のみを行い現在のレイヤーおよびアクティブ状態は変えない。未特定送信元からの通知はスロットもレイヤーも変更しない。アクティブエンドポイント切替時は、アクティブプロファイルを切替先へ更新し、待機中の未到達タイマーおよび `pending_off` をクリアし、`pt_word` をサイレント解除したうえで、切替先が `helper_known` なら記憶していた `{ source_id, suppress_layer }` を 0 ms で反映しつつ `EVT(SYNC_REQ)` を送信し、未導入ホストなら安全のため開いているソースレイヤーを閉じて `source_id = 0` へリセットし、切替先スロットのローカル `suppress_layer` を反映する（保留入力は破棄、`keycode` は送らない）。USB 切断・BLE 切断・終了通知（`CMD_BYE`）の受信時は、待機中の未到達タイマーを解除し、該当スロットを `helper_known = false, source_id = 0, suppress_layer = profile.suppress_layer_default` へリセットする。アクティブエンドポイントの論理 `(source_id, ime_on, layer_suppressed)` が変化した場合は、ZMK イベント（`zmk_chordis_ime_state_changed`）を発行する。
+6. **複数ホストの状態管理と状態公開**: USB および各 BLE プロファイルごとに `{ helper_known, source_id, suppress_layer }`（`suppress_layer` 初期値は該当接続先プロファイルの `suppress-layer-default`）を RAM 上に保持する。`helper_known` は有効な外部ソース通知（`CMD_SOURCE`）の受信で有効になり、状態照会（`CMD_QUERY`）のみでは変化しない。非アクティブホストからの通知は記憶更新のみを行い現在のレイヤーおよびアクティブ状態は変えない。未特定送信元からの通知はスロットもレイヤーも変更しない。アクティブエンドポイント切替時は、アクティブプロファイルを切替先へ更新し、待機中の未到達タイマーおよび `pending_off` をクリアし、`pt_word` をサイレント解除したうえで、切替先が `helper_known` なら記憶していた `{ source_id, suppress_layer }` を 0 ms で反映しつつ `EVT(SYNC_REQ)` を送信し、未導入ホストなら安全のため開いているソースレイヤーを閉じて `source_id = 0` へリセットし、切替先スロットのローカル `suppress_layer` を反映する（保留入力は破棄、`keycode` は送らない）。USB 切断・BLE 切断・終了通知（`CMD_BYE`）の受信時は、待機中の未到達タイマーを解除し、該当スロットを `helper_known = false, source_id = 0, suppress_layer = profile.suppress_layer_default` へリセットする。アクティブエンドポイントの状態が変化した場合は、7.5 に従い ZMK イベント（`zmk_chordis_state_changed`）を発行する。
+
+### 7.5 状態公開と ZMK 状態変化イベント（`chordis_get_state()` / `zmk_chordis_state_changed`）
+
+Chordis コア（`CONFIG_ZMK_CHORDIS_CORE`）は、LED・OLED・Prospector・外部モジュール等から現在の動作状態を観測できるよう、外部ホスト同期（`CONFIG_ZMK_CHORDIS_HOST_SYNC`）の有無にかかわらず統一状態スナップショット `struct chordis_state`（`<zmk-chordis/state.h>`）と ZMK イベント `zmk_chordis_state_changed`（`<zmk-chordis/events/state_changed.h>`）を公開する。
+
+`struct chordis_state` は現在アクティブなエンドポイントに関する次の項目を保持する。
+
+- `source_id`（`uint8_t`）: アクティブな論理入力ソース ID（`0..=254`、または未マップ `0xFF`）
+- `active_layer`（`uint8_t`）: 現在有効な非デフォルトソースレイヤー番号（`0` = default layer、`1..=254` = アクティブなソースレイヤー）
+- `endpoint`（`uint8_t`）: 現在のアクティブエンドポイント ID（`CDIS_EP_USB` = `0x00`、`CDIS_EP_BLE(0..15)` = `0x10..0x1F`、`CDIS_EP_UNKNOWN` = `0xFF`）
+- `ime_on`（`bool`）: `source_id != 0 && source_id != 0xFF`
+- `layer_suppressed`（`bool`）: 実効レイヤー抑止中（スロットの `suppress_layer` または `no_source_layers`）
+- `helper_known`（`bool`）: アクティブエンドポイントで外部ホスト同期ヘルパーが到達確認済みか（`CONFIG_ZMK_CHORDIS_HOST_SYNC` 無効時は常に `false`）
+- `pt_word`（`bool`）: `&cdis_pt_word` がアクティブか
+- `pending_off`（`bool`）: 修飾キー／hold-tap／release-retry 解放待ちの遅延切替または `auto-off` が待機中か
+- `source_registered`（`bool`）: 現在の `source_id` が現在プロファイルに登録済みか（`0` は常に `true`、`0xFF` は常に `false`）
+- `no_source_layers`（`bool`）: 現在プロファイルに `layer > 0` のソース定義が 0 件か
+
+状態取得とイベント発行の規則は次のとおりとする。
+
+1. **スナップショット取得**: `chordis_get_state(struct chordis_state *out)` は現在の統一状態スナップショットを返す。ウィジェット等の初期描画はこれを使用する。
+2. **差分イベント発行**: `zmk_chordis_state_changed` は新しいスナップショット `state` と前回発行からの変化項目を示すビットマスク `changed`（`CHORDIS_STATE_CHANGED_SOURCE_ID` / `ACTIVE_LAYER` / `LAYER_SUPPRESSED` / `HELPER_KNOWN` / `PT_WORD` / `PENDING_OFF` / `ENDPOINT`）を運ぶ。
+3. **トランザクション単位・同値抑止・ロック外発行**: `&cdis_src`・`&cdis_layer`・`&cdis_pt_word`・`auto-off`・遅延レイヤー遷移完了・エンドポイント切替・外部ホスト同期（`CMD_SOURCE` / `CMD_BYE` / 切断 / 未到達タイムアウト）の各遷移完了後にエンジンロックおよび同期ロックを解放してから差分を評価し、`changed != 0` の場合のみ 1 回発行する。前回発行と同一状態であれば再発行しない。起動初期化時のベースライン確定ではイベントを発行しない。
 
 ## 8. Modifier passthrough
 

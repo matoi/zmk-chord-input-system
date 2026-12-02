@@ -18,6 +18,7 @@
 #include <zmk-chordis/chordis_engine.h>
 #include <zmk-chordis/passthrough_state.h>
 #include <zmk-chordis/sources.h>
+#include <zmk-chordis/state.h>
 
 #if !defined(CHORDIS_HOST_TEST) || defined(CHORDIS_ADAPTER_HOST_TEST)
 #include <zephyr/devicetree.h>
@@ -52,6 +53,16 @@ int chordis_endpoint_id_to_slot(uint8_t ep_id) {
         return CDIS_EP_SLOT_BLE((int)(ep_id - CDIS_EP_BLE_BASE));
     }
     return -1;
+}
+
+uint8_t chordis_endpoint_slot_to_id(int slot_idx) {
+    if (slot_idx == CDIS_EP_SLOT_USB) {
+        return CDIS_EP_USB;
+    }
+    if (slot_idx > CDIS_EP_SLOT_USB && slot_idx < CDIS_EP_SLOT_COUNT) {
+        return (uint8_t)CDIS_EP_BLE(slot_idx - 1);
+    }
+    return CDIS_EP_UNKNOWN;
 }
 
 static void init_all_slot_defaults(void) {
@@ -503,6 +514,7 @@ static int chordis_sources_dt_init(void) {
 #endif
     init_all_slot_defaults();
     chordis_engine_set_sync_state(false, chordis_active_is_layer_suppressed());
+    chordis_state_seed();
     return 0;
 }
 
@@ -544,6 +556,7 @@ static void standalone_endpoint_work_handler(struct k_work *work) {
     (void)chordis_engine_sync_switch_layer(0, k_uptime_get());
     chordis_set_current_source_id(0);
     chordis_engine_set_sync_state(false, chordis_active_is_layer_suppressed());
+    chordis_state_publish();
 }
 static K_WORK_DEFINE(standalone_endpoint_work, standalone_endpoint_work_handler);
 
@@ -559,6 +572,7 @@ ZMK_SUBSCRIPTION(cdis_sources_endpoint, zmk_endpoint_changed);
 static int standalone_endpoint_init(void) {
     chordis_sources_set_active_endpoint_slot(standalone_selected_slot());
     chordis_engine_set_sync_state(false, chordis_active_is_layer_suppressed());
+    chordis_state_seed();
     return 0;
 }
 

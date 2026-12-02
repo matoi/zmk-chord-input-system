@@ -518,9 +518,10 @@ keymap には `&cdis_src 0`（英数）、`&cdis_src 1`（日本語）、およ�
   この場合 `zmk,chord-input-source` を定義しなくてもビルドでき、数値 `source_id` /
   `ime_on` 同期・default layer 上での `auto-off-keys`・ZMK イベント通知（および任意で
   定義した `zmk,chord-input-source` によるレイヤー連動）が動作する。
-- **公開 C API / ZMK イベント**:
-  - `chordis_host_sync_get_source_id()` / `chordis_host_sync_is_ime_on()` / `chordis_host_sync_is_layer_suppressed()`（`<zmk-chordis/host_sync.h>`）
-  - `zmk_chordis_ime_state_changed` イベント（`<zmk-chordis/events/ime_state_changed.h>`、`uint8_t source_id` / `bool ime_on` / `bool layer_suppressed`）
+- **公開 C API / ZMK イベント**（`CONFIG_ZMK_CHORDIS_HOST_SYNC` の有無にかかわらずコア側で利用可能）:
+  - `chordis_get_state(struct chordis_state *out)` / `chordis_state_pack_flags()`（`<zmk-chordis/state.h>`）：アクティブエンドポイントの統一状態スナップショット（`source_id`, `active_layer`, `endpoint`, `ime_on`, `layer_suppressed`, `helper_known`, `pt_word`, `pending_off`, `source_registered`, `no_source_layers`）を取得
+  - `zmk_chordis_state_changed` イベント（`<zmk-chordis/events/state_changed.h>`、`struct chordis_state state` と変化項目ビットマスク `uint16_t changed`）
+  - Host Sync 個別ヘルパー：`chordis_host_sync_is_helper_known(ep)` / `chordis_host_sync_get_source_id()` / `chordis_host_sync_is_ime_on()` / `chordis_host_sync_is_layer_suppressed()`（`<zmk-chordis/host_sync.h>`）
 - BLE 専用ボード（`CONFIG_ZMK_USB=n`）では、snippet を使わず `.conf` に
   `CONFIG_ZMK_CHORDIS_HOST_SYNC=y` を直接指定する。
 - `zmk-raw-hid` や `zmk-gaze-switch` など `HID_1` を使う別モジュールと併用する

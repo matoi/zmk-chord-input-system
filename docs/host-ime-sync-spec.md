@@ -182,7 +182,7 @@ flowchart LR
 - `zmk,chord-input-source` ノードが未定義、または non-default layer（`> 0`）へマップされたノードが 0 件の場合（モジュール導入直後の未設定ビルドや、通常配列のみの単体利用構成を含む）はビルドエラーにせず、**レイヤー自動連動を自動で無効**（`layer_suppressed = true`, `no_source_layers = true`）とし、真の `source_id` / `ime_on` 同期・`auto-off-keys`・ZMK イベント通知のみ機能させる。
 - 一方、記述した定義に明確な矛盾がある場合（`source-id == 0xFF`・重複 `source-id`・レイヤー数超過・16 件超過・必須 `keycode` の欠落）は **ビルドエラー** にする（[chordis-spec.md 解説 §3（9）](chordis-spec.md#L682) の原則に準拠）。
 - ホスト同期由来のソース切替および `suppress_layer` 切替では **OS 切替キーコード（`LANG1`/`LANG2` 等）を絶対に送り返さない**。
-- アクティブホストの真の入力ソース ID・論理 IME 状態・レイヤー抑止状態は `chordis_host_sync_get_source_id()` / `chordis_host_sync_is_ime_on()` / `chordis_host_sync_is_layer_suppressed()` および ZMK イベント `zmk_chordis_ime_state_changed`（`<zmk-chordis/events/ime_state_changed.h>`）として公開し、LED・OLED 等の他モジュールから購読できるようにする。
+- アクティブホストの統一状態スナップショット（`source_id`, `active_layer`, `endpoint`, `ime_on`, `layer_suppressed`, `helper_known`, `pt_word`, `pending_off`, `source_registered`, `no_source_layers`）は、コア側の `chordis_get_state()`（`<zmk-chordis/state.h>`）および ZMK イベント `zmk_chordis_state_changed`（`<zmk-chordis/events/state_changed.h>`、`state` + `changed` ビットマスク）として公開し、LED・OLED・Prospector 等の他モジュールから購読できるようにする（`chordis_host_sync_get_source_id()` / `chordis_host_sync_is_ime_on()` / `chordis_host_sync_is_layer_suppressed()` / `chordis_host_sync_is_helper_known()` も引き続き利用可能）。
 - 同期コアは HID/BLE から分離し、`tests/host/run_isolated.sh` で単体テスト可能にする。
 
 #### 2. ローカル切替（`&cdis_src <source_id>`）とホスト通知の関係
@@ -282,7 +282,7 @@ chordis-bridge/
   2. スプリットキーボードの peripheral 側と central 側で体感差があるか確認する。
   3. `chordis-bridge --debug` を一時起動し、`IME changed → tx → rx ACK` の実測ミリ秒を確認する。
 - **将来の予防的改善案（返信送信のワークキュー分離）**:
-  - **方針**: 状態更新・レイヤー切替・`zmk_chordis_ime_state_changed` 発行（`chordis_host_sync_handle_packet()`）は 0 ms 反映・イベント順序・スタック余裕（2048 B）を維持するためシステムワークキューに残し、ブロックし得る **返信送信（`ble_reply` / `usb_reply`）のみ** を別ワークキューへ逃がす（ZMK 本体 `app/src/hog.c` の `hog_work_q` と同じ設計方針）。プロトコルおよびホスト側変更は不要。
+  - **方針**: 状態更新・レイヤー切替・`zmk_chordis_state_changed` 発行（`chordis_host_sync_handle_packet()`）は 0 ms 反映・イベント順序・スタック余裕（2048 B）を維持するためシステムワークキューに残し、ブロックし得る **返信送信（`ble_reply` / `usb_reply`）のみ** を別ワークキューへ逃がす（ZMK 本体 `app/src/hog.c` の `hog_work_q` と同じ設計方針）。プロトコルおよびホスト側変更は不要。
   - **逃がし先の選択肢**:
     - **案 A: `zmk_workqueue_lowprio_work_q()` 流用**（優先度 10, スタック 768 B）— バッテリー報告や RGB が有効な構成では RAM 増がほぼゼロ（返信 `k_msgq` 数十バイトのみ）。バッテリー取得等と重なった瞬間だけ ACK 返信が数十 ms 遅れ得るが、レイヤー切替は先に完了済みで bridge 側 ACK timeout も 1500 ms のため実用影響は極小。低優先度キュー未使用構成では `select ZMK_LOW_PRIORITY_WORK_QUEUE` により約 900 B 増。
     - **案 B: 専用ワークキュー追加**（優先度 5〜6, スタック 768 B）— 他機能の影響を受けない代わり、スレッド＋スタックで約 900〜1024 B の RAM を消費。

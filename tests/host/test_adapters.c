@@ -39,6 +39,7 @@
 #include <zmk-chordis/passthrough_state.h>
 #include <zmk-chordis/release_retry.h>
 #include <zmk-chordis/sources.h>
+#include <zmk-chordis/state.h>
 
 #define CHORDIS_TEST_LAYER 2
 #define CHORDIS_TEST_LAYER_ALT 3
@@ -2186,6 +2187,130 @@ static void test_dt_multi_layout_and_deferred_thumb_switch(void) {
     TEST_END();
 }
 
+static int adapter_state_event_count;
+static struct chordis_state adapter_state_event_last;
+static uint16_t adapter_state_event_last_changed;
+
+static void adapter_state_event_recorder(const struct chordis_state *state,
+                                         uint16_t changed) {
+    adapter_state_event_count++;
+    adapter_state_event_last = *state;
+    adapter_state_event_last_changed = changed;
+}
+
+static void test_adapter_state_events_standalone_and_pt_word(void) {
+    TEST_BEGIN("adapter state events: standalone &cdis_src, &cdis_layer, &cdis_pt_word, auto-off");
+
+    /* Simulate CONFIG_ZMK_CHORDIS_HOST_SYNC=n by clearing all host_sync hooks. */
+    chordis_register_local_source_change_cb(NULL);
+    chordis_register_local_src_pressed_cb(NULL);
+    chordis_register_local_layer_change_cb(NULL);
+    chordis_state_set_active_helper_known(false);
+    chordis_state_seed();
+
+    adapter_state_event_count = 0;
+    chordis_state_register_event_cb_for_test(adapter_state_event_recorder);
+
+    /* 1. &cdis_src 1 -> source_id=1, active_layer=2, ime_on=true, helper_known=false */
+    CHECK(invoke_behavior("cdis_src", 1, 40, 0, 10, true) ==
+          ZMK_BEHAVIOR_OPAQUE, "cdis_src 1 press");
+    CHECK(adapter_state_event_count == 1 &&
+              adapter_state_event_last.source_id == 1 &&
+              adapter_state_event_last.active_layer == CHORDIS_TEST_LAYER &&
+              adapter_state_event_last.ime_on &&
+              !adapter_state_event_last.layer_suppressed &&
+              !adapter_state_event_last.helper_known &&
+              !adapter_state_event_last.pt_word &&
+              adapter_state_event_last_changed ==
+                  (CHORDIS_STATE_CHANGED_SOURCE_ID | CHORDIS_STATE_CHANGED_ACTIVE_LAYER),
+          "cdis_src 1 raises SOURCE_ID | ACTIVE_LAYER");
+
+    /* 2. &cdis_pt_word activate -> PT_WORD only */
+    CHECK(invoke_behavior("cdis_pt_word", 0, 42, CHORDIS_TEST_LAYER, 20, true) ==
+          ZMK_BEHAVIOR_OPAQUE, "pt_word activate");
+    CHECK(adapter_state_event_count == 2 &&
+              adapter_state_event_last.pt_word &&
+              adapter_state_event_last_changed == CHORDIS_STATE_CHANGED_PT_WORD,
+          "pt_word activate raises PT_WORD");
+
+    /* 3. Replacing with another pt_word instance must not flicker pt_word false->true */
+    CHECK(invoke_behavior("cdis_pt_word_strict", 0, 43, CHORDIS_TEST_LAYER, 25, true) ==
+          ZMK_BEHAVIOR_OPAQUE, "pt_word replace");
+    CHECK(adapter_state_event_count == 2, "pt_word replacement does not flicker state_changed");
+
+    /* 4. Non-continuation key (SPACE) deactivates pt_word -> PT_WORD=false */
+    mock_dispatch_keycode_event(HID_USAGE_KEY, HID_USAGE_KEY_KEYBOARD_SPACEBAR, 0, true, 30);
+    CHECK(adapter_state_event_count == 3 &&
+              !adapter_state_event_last.pt_word &&
+              adapter_state_event_last_changed == CHORDIS_STATE_CHANGED_PT_WORD,
+          "pt_word deactivate raises PT_WORD=false");
+
+    /* 5. pt_word active + &cdis_src 0 -> single coalesced event (SOURCE_ID | ACTIVE_LAYER | PT_WORD) */
+    CHECK(invoke_behavior("cdis_pt_word", 0, 42, CHORDIS_TEST_LAYER, 40, true) ==
+          ZMK_BEHAVIOR_OPAQUE, "pt_word re-activate");
+    CHECK(adapter_state_event_count == 4 && adapter_state_event_last.pt_word, "pt_word active");
+    CHECK(invoke_behavior("cdis_src", 0, 40, CHORDIS_TEST_LAYER, 50, true) ==
+          ZMK_BEHAVIOR_OPAQUE, "cdis_src 0 while pt_word active");
+    CHECK(adapter_state_event_count == 5 &&
+              adapter_state_event_last.source_id == 0 &&
+              adapter_state_event_last.active_layer == 0 &&
+              !adapter_state_event_last.ime_on &&
+              !adapter_state_event_last.pt_word &&
+              adapter_state_event_last_changed ==
+                  (CHORDIS_STATE_CHANGED_SOURCE_ID |
+                   CHORDIS_STATE_CHANGED_ACTIVE_LAYER |
+                   CHORDIS_STATE_CHANGED_PT_WORD),
+          "cdis_src 0 during pt_word coalesces SOURCE_ID | ACTIVE_LAYER | PT_WORD into 1 event");
+
+    /* 6. &cdis_src 1 then &cdis_layer DISABLE / ENABLE */
+    CHECK(invoke_behavior("cdis_src", 1, 40, 0, 60, true) ==
+          ZMK_BEHAVIOR_OPAQUE, "cdis_src 1 re-enable");
+    CHECK(adapter_state_event_count == 6, "event 6 on cdis_src 1");
+    CHECK(invoke_behavior("cdis_layer", CDIS_LAYER_DISABLE, 44, CHORDIS_TEST_LAYER, 70, true) ==
+          ZMK_BEHAVIOR_OPAQUE, "cdis_layer DISABLE");
+    CHECK(adapter_state_event_count == 7 &&
+              adapter_state_event_last.source_id == 1 &&
+              adapter_state_event_last.active_layer == 0 &&
+              adapter_state_event_last.layer_suppressed &&
+              adapter_state_event_last_changed ==
+                  (CHORDIS_STATE_CHANGED_ACTIVE_LAYER | CHORDIS_STATE_CHANGED_LAYER_SUPPRESSED),
+          "cdis_layer DISABLE raises ACTIVE_LAYER | LAYER_SUPPRESSED");
+
+    CHECK(invoke_behavior("cdis_layer", CDIS_LAYER_ENABLE, 44, 0, 80, true) ==
+          ZMK_BEHAVIOR_OPAQUE, "cdis_layer ENABLE");
+    CHECK(adapter_state_event_count == 8 &&
+              adapter_state_event_last.source_id == 1 &&
+              adapter_state_event_last.active_layer == CHORDIS_TEST_LAYER &&
+              !adapter_state_event_last.layer_suppressed &&
+              adapter_state_event_last_changed ==
+                  (CHORDIS_STATE_CHANGED_ACTIVE_LAYER | CHORDIS_STATE_CHANGED_LAYER_SUPPRESSED),
+          "cdis_layer ENABLE restores layer and raises ACTIVE_LAYER | LAYER_SUPPRESSED");
+
+    /* 7. Auto-off keycode listener: Cmd+Space arms pending_off (event 9), mod release completes (event 10) */
+    mock_explicit_mods = MOD_LGUI;
+    mock_dispatch_keycode_event(HID_USAGE_KEY, HID_USAGE_KEY_KEYBOARD_SPACEBAR, 0, true, 90);
+    CHECK(adapter_state_event_count == 9 &&
+              adapter_state_event_last.pending_off &&
+              adapter_state_event_last_changed == CHORDIS_STATE_CHANGED_PENDING_OFF,
+          "auto-off arm raises PENDING_OFF=true");
+    mock_explicit_mods = 0;
+    mock_dispatch_keycode_event(HID_USAGE_KEY, HID_USAGE_KEY_KEYBOARD_RIGHT_GUI, 0, false, 100);
+    mock_advance_time(105);
+    CHECK(adapter_state_event_count == 10 &&
+              adapter_state_event_last.source_id == 0 &&
+              adapter_state_event_last.active_layer == 0 &&
+              !adapter_state_event_last.ime_on &&
+              !adapter_state_event_last.pending_off &&
+              adapter_state_event_last_changed ==
+                  (CHORDIS_STATE_CHANGED_SOURCE_ID |
+                   CHORDIS_STATE_CHANGED_ACTIVE_LAYER |
+                   CHORDIS_STATE_CHANGED_PENDING_OFF),
+          "auto-off completion raises SOURCE_ID | ACTIVE_LAYER | PENDING_OFF");
+
+    chordis_state_register_event_cb_for_test(NULL);
+    TEST_END();
+}
+
 int main(void) {
     test_cdis_char_normal_and_ht();
     test_cdis_char_passthrough_and_errors();
@@ -2203,6 +2328,7 @@ int main(void) {
     test_keycode_press_listener_prior_idle();
     test_dt_char_combo_2key_and_3key();
     test_dt_multi_layout_and_deferred_thumb_switch();
+    test_adapter_state_events_standalone_and_pt_word();
 
     /* E2E Hold-Tap Redesign tests (full position_state_changed capture/replay) */
     test_e2e_ht_flavors_balanced_and_tap_preferred();

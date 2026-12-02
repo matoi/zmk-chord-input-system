@@ -27,8 +27,10 @@ chordis は、ZMK 上で親指シフト系・同時打鍵系の日本語入力�
 | `behaviors/behavior_cdis.c` | 文字 behavior と engine の接続 |
 | `behaviors/behavior_cdis_thumb.c` | 親指 behavior と engine の接続 |
 | `behaviors/chordis_char_combo.c` | Devicetree の文字コンボセット（`zmk,chord-input-combo-set`）および配列設定（`zmk,chord-input-layout`）の静的 Flash テーブル生成・登録 |
-| `behaviors/chordis_sources.c` | 統一入力ソース定義（`zmk,chord-input-source`）の登録と参照 |
+| `behaviors/chordis_sources.c` | 統一入力ソース定義（`zmk,chord-input-source`）と接続先プロファイル（`zmk,chord-input-profile`）の登録と参照 |
+| `behaviors/chordis_state.c` | 統一状態スナップショット（`chordis_get_state()`）と ZMK イベント `zmk_chordis_state_changed` の差分発行 |
 | `behaviors/behavior_cdis_source.c` | 入力ソース（layer と OS 切替キー）の切替（`&cdis_src`） |
+| `behaviors/behavior_cdis_layer.c` | 接続先ごとのソースレイヤー有効／抑止切替（`&cdis_layer`） |
 | `behaviors/behavior_cdis_passthrough.c` | modifier 等を包む passthrough adapter |
 | `behaviors/behavior_cdis_passthrough_hold.c` | 押下中のみの default layer passthrough |
 | `behaviors/behavior_cdis_passthrough_word.c` | 一時的な ASCII passthrough |

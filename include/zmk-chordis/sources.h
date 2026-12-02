@@ -50,6 +50,12 @@ struct chordis_input_profile {
  */
 int chordis_endpoint_id_to_slot(uint8_t ep_id);
 
+/**
+ * Convert a dense slot index (0 = USB, 1..16 = BLE#0..15) back to an endpoint
+ * ID (CDIS_EP_USB / CDIS_EP_BLE(n)), or CDIS_EP_UNKNOWN if out of range.
+ */
+uint8_t chordis_endpoint_slot_to_id(int slot_idx);
+
 #ifdef CHORDIS_HOST_TEST
 /**
  * Replace the active input source registry with a single default (fallback)

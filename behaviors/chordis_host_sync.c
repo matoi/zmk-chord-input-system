@@ -18,15 +18,9 @@
 #include <zmk-chordis/host_sync.h>
 #include <zmk-chordis/passthrough_state.h>
 #include <zmk-chordis/sources.h>
-#ifndef CHORDIS_HOST_TEST
-#include <zmk-chordis/events/ime_state_changed.h>
-#endif
+#include <zmk-chordis/state.h>
 
 LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
-
-#ifndef CHORDIS_HOST_TEST
-ZMK_EVENT_IMPL(zmk_chordis_ime_state_changed);
-#endif
 
 #define CHORDIS_SYNC_SLOT_USB      CDIS_EP_SLOT_USB
 #define CHORDIS_SYNC_SLOT_BLE(idx) CDIS_EP_SLOT_BLE(idx)
@@ -60,20 +54,6 @@ static int probe_slot = -1;
 static enum chordis_probe_origin probe_origin = CHORDIS_PROBE_NONE;
 static uint8_t probe_source_id;
 static bool probe_layer_suppress;
-
-static bool last_emitted_valid;
-static uint8_t last_emitted_source_id;
-static bool last_emitted_ime_on;
-static bool last_emitted_layer_suppressed;
-
-#ifdef CHORDIS_HOST_TEST
-static chordis_ime_state_event_cb_t test_ime_event_cb;
-
-void chordis_host_sync_register_ime_event_cb_for_test(
-    chordis_ime_state_event_cb_t cb) {
-    test_ime_event_cb = cb;
-}
-#endif
 
 void chordis_host_sync_register_send_evt_cb(chordis_host_sync_send_evt_cb_t cb) {
     SYNC_LOCK();
@@ -193,50 +173,18 @@ static void active_effective_state_locked(uint8_t *source_id_out,
     *suppressed_out = suppressed;
 }
 
-static void sync_engine_and_prepare_event_locked(bool *emit_out,
-                                                 uint8_t *source_id_out,
-                                                 bool *ime_on_out,
-                                                 bool *suppressed_out) {
+static uint8_t sync_engine_state_locked(void) {
     uint8_t source_id = 0;
     bool ime_on = false;
     bool suppressed = false;
+    int slot_idx = endpoint_to_slot(sync_active_ep);
+    bool helper_known = (slot_idx >= 0) && sync_slots[slot_idx].helper_known;
+
     active_effective_state_locked(&source_id, &ime_on, &suppressed);
     chordis_set_current_source_id(source_id);
     chordis_engine_set_sync_state(ime_on, suppressed);
-
-    bool changed = !last_emitted_valid ||
-                   last_emitted_source_id != source_id ||
-                   last_emitted_ime_on != ime_on ||
-                   last_emitted_layer_suppressed != suppressed;
-    if (changed) {
-        last_emitted_valid = true;
-        last_emitted_source_id = source_id;
-        last_emitted_ime_on = ime_on;
-        last_emitted_layer_suppressed = suppressed;
-    }
-    *emit_out = changed;
-    *source_id_out = source_id;
-    *ime_on_out = ime_on;
-    *suppressed_out = suppressed;
-}
-
-static void emit_ime_state_changed_unlocked(bool emit, uint8_t source_id,
-                                            bool ime_on,
-                                            bool layer_suppressed) {
-    if (!emit) {
-        return;
-    }
-#ifdef CHORDIS_HOST_TEST
-    if (test_ime_event_cb != NULL) {
-        test_ime_event_cb(source_id, ime_on, layer_suppressed);
-    }
-#else
-    raise_zmk_chordis_ime_state_changed((struct zmk_chordis_ime_state_changed){
-        .source_id = source_id,
-        .ime_on = ime_on,
-        .layer_suppressed = layer_suppressed,
-    });
-#endif
+    chordis_state_set_active_helper_known(helper_known);
+    return source_id;
 }
 
 static void format_report_locked(uint8_t rsp_type,
@@ -293,8 +241,6 @@ static void format_ack_locked(struct chordis_sync_endpoint sender,
 
 static void probe_timeout_work_handler(struct k_work *work) {
     (void)work;
-    bool emit = false, ime_on = false, suppressed = false;
-    uint8_t source_id = 0;
 
     SYNC_LOCK();
     if (probe_origin == CHORDIS_PROBE_NONE || probe_slot < 0 ||
@@ -349,10 +295,10 @@ static void probe_timeout_work_handler(struct k_work *work) {
         break;
     }
 
-    sync_engine_and_prepare_event_locked(&emit, &source_id, &ime_on, &suppressed);
+    (void)sync_engine_state_locked();
     SYNC_UNLOCK();
 
-    emit_ime_state_changed_unlocked(emit, source_id, ime_on, suppressed);
+    chordis_state_publish();
 }
 
 static void arm_probe_locked(int slot_idx, enum chordis_probe_origin origin,
@@ -399,18 +345,13 @@ void chordis_host_sync_format_err(
 }
 
 static void on_local_source_change(uint8_t new_source_id) {
-    bool emit = false, ime_on = false, suppressed = false;
-    uint8_t source_id = 0;
-
     SYNC_LOCK();
     int slot_idx = endpoint_to_slot(sync_active_ep);
     if (slot_idx >= 0 && sync_slots[slot_idx].helper_known) {
         sync_slots[slot_idx].source_id = new_source_id;
     }
-    sync_engine_and_prepare_event_locked(&emit, &source_id, &ime_on, &suppressed);
+    (void)sync_engine_state_locked();
     SYNC_UNLOCK();
-
-    emit_ime_state_changed_unlocked(emit, source_id, ime_on, suppressed);
 }
 
 static void on_local_src_pressed(uint8_t new_source_id, int64_t timestamp) {
@@ -437,8 +378,6 @@ static void on_local_src_pressed(uint8_t new_source_id, int64_t timestamp) {
 
 static void on_local_layer_change(bool new_suppress_layer, int64_t timestamp) {
     (void)timestamp;
-    bool emit = false, ime_on = false, suppressed = false;
-    uint8_t source_id = 0;
     bool send_evt = false;
     struct chordis_sync_endpoint target = sync_active_ep;
     uint8_t evt[CHORDIS_HOST_SYNC_REPORT_SIZE];
@@ -449,7 +388,7 @@ static void on_local_layer_change(bool new_suppress_layer, int64_t timestamp) {
     if (slot_idx >= 0) {
         chordis_slot_set_suppress_layer(slot_idx, new_suppress_layer);
     }
-    sync_engine_and_prepare_event_locked(&emit, &source_id, &ime_on, &suppressed);
+    uint8_t source_id = sync_engine_state_locked();
     if (slot_idx >= 0 && sync_slots[slot_idx].helper_known) {
         arm_probe_locked(slot_idx, CHORDIS_PROBE_LOCAL_LAYER, source_id,
                          new_suppress_layer,
@@ -462,7 +401,6 @@ static void on_local_layer_change(bool new_suppress_layer, int64_t timestamp) {
     if (send_evt) {
         dispatch_evt_unlocked(target, evt);
     }
-    emit_ime_state_changed_unlocked(emit, source_id, ime_on, suppressed);
 }
 
 void chordis_host_sync_init(void) {
@@ -478,19 +416,10 @@ void chordis_host_sync_init(void) {
         chordis_slot_reset_suppress_layer(i);
     }
     chordis_sources_set_active_endpoint_slot(endpoint_to_slot(sync_active_ep));
-
-    uint8_t initial_source = 0;
-    bool initial_ime_on = false;
-    bool initial_suppressed = false;
-    active_effective_state_locked(&initial_source, &initial_ime_on, &initial_suppressed);
-    last_emitted_valid = true;
-    last_emitted_source_id = initial_source;
-    last_emitted_ime_on = initial_ime_on;
-    last_emitted_layer_suppressed = initial_suppressed;
-    chordis_set_current_source_id(initial_source);
-    chordis_engine_set_sync_state(initial_ime_on, initial_suppressed);
+    (void)sync_engine_state_locked();
     SYNC_UNLOCK();
 
+    chordis_state_seed();
     chordis_register_local_source_change_cb(on_local_source_change);
     chordis_register_local_src_pressed_cb(on_local_src_pressed);
     chordis_register_local_layer_change_cb(on_local_layer_change);
@@ -500,23 +429,14 @@ void chordis_host_sync_set_initial_endpoint(struct chordis_sync_endpoint ep) {
     SYNC_LOCK();
     sync_active_ep = ep;
     chordis_sources_set_active_endpoint_slot(endpoint_to_slot(ep));
-    uint8_t source_id = 0;
-    bool ime_on = false;
-    bool suppressed = false;
-    active_effective_state_locked(&source_id, &ime_on, &suppressed);
-    last_emitted_valid = true;
-    last_emitted_source_id = source_id;
-    last_emitted_ime_on = ime_on;
-    last_emitted_layer_suppressed = suppressed;
-    chordis_set_current_source_id(source_id);
-    chordis_engine_set_sync_state(ime_on, suppressed);
+    (void)sync_engine_state_locked();
     SYNC_UNLOCK();
+
+    chordis_state_seed();
 }
 
 void chordis_host_sync_set_active_endpoint(struct chordis_sync_endpoint ep,
                                            int64_t timestamp) {
-    bool emit = false, ime_on = false, suppressed = false;
-    uint8_t source_id = 0;
     bool send_evt = false;
     uint8_t evt[CHORDIS_HOST_SYNC_REPORT_SIZE];
 
@@ -533,7 +453,7 @@ void chordis_host_sync_set_active_endpoint(struct chordis_sync_endpoint ep,
     if (slot_idx >= 0 && sync_slots[slot_idx].helper_known) {
         bool slot_sup = chordis_slot_get_suppress_layer(slot_idx);
         apply_source_layer_locked(sync_slots[slot_idx].source_id, slot_sup, timestamp);
-        sync_engine_and_prepare_event_locked(&emit, &source_id, &ime_on, &suppressed);
+        (void)sync_engine_state_locked();
         arm_probe_locked(slot_idx, CHORDIS_PROBE_ENDPOINT,
                          sync_slots[slot_idx].source_id, slot_sup,
                          CHORDIS_SYNC_FLAG_SYNC_REQ, evt);
@@ -541,20 +461,17 @@ void chordis_host_sync_set_active_endpoint(struct chordis_sync_endpoint ep,
     } else {
         chordis_set_current_source_id(0);
         apply_source_layer_locked(0, false, timestamp);
-        sync_engine_and_prepare_event_locked(&emit, &source_id, &ime_on, &suppressed);
+        (void)sync_engine_state_locked();
     }
     SYNC_UNLOCK();
 
     if (send_evt) {
         dispatch_evt_unlocked(ep, evt);
     }
-    emit_ime_state_changed_unlocked(emit, source_id, ime_on, suppressed);
+    chordis_state_publish();
 }
 
 void chordis_host_sync_on_disconnect(struct chordis_sync_endpoint ep) {
-    bool emit = false, ime_on = false, suppressed = false;
-    uint8_t source_id = 0;
-
     SYNC_LOCK();
     int slot_idx = endpoint_to_slot(ep);
     if (slot_idx >= 0) {
@@ -570,10 +487,10 @@ void chordis_host_sync_on_disconnect(struct chordis_sync_endpoint ep) {
             apply_source_layer_locked(0, true, k_uptime_get());
         }
     }
-    sync_engine_and_prepare_event_locked(&emit, &source_id, &ime_on, &suppressed);
+    (void)sync_engine_state_locked();
     SYNC_UNLOCK();
 
-    emit_ime_state_changed_unlocked(emit, source_id, ime_on, suppressed);
+    chordis_state_publish();
 }
 
 void chordis_host_sync_handle_packet(
@@ -591,8 +508,7 @@ void chordis_host_sync_handle_packet(
     uint8_t cmd = req[3];
     uint8_t source_id = req[4];
     uint8_t req_flags = req[5];
-    bool emit = false, emit_ime_on = false, emit_suppressed = false;
-    uint8_t emit_source_id = 0;
+    bool should_publish = false;
 
     SYNC_LOCK();
 
@@ -616,9 +532,8 @@ void chordis_host_sync_handle_packet(
 
             if (endpoints_equal(sender, sync_active_ep)) {
                 apply_source_layer_locked(source_id, suppress_layer, timestamp);
-                sync_engine_and_prepare_event_locked(&emit, &emit_source_id,
-                                                     &emit_ime_on,
-                                                     &emit_suppressed);
+                (void)sync_engine_state_locked();
+                should_publish = true;
             }
         }
         format_ack_locked(sender, rsp);
@@ -640,8 +555,10 @@ void chordis_host_sync_handle_packet(
                 apply_source_layer_locked(0, true, timestamp);
             }
         }
-        sync_engine_and_prepare_event_locked(&emit, &emit_source_id,
-                                             &emit_ime_on, &emit_suppressed);
+        if (endpoints_equal(sender, sync_active_ep)) {
+            (void)sync_engine_state_locked();
+            should_publish = true;
+        }
         format_ack_locked(sender, rsp);
         break;
     }
@@ -654,8 +571,9 @@ void chordis_host_sync_handle_packet(
 
     SYNC_UNLOCK();
 
-    emit_ime_state_changed_unlocked(emit, emit_source_id, emit_ime_on,
-                                    emit_suppressed);
+    if (should_publish) {
+        chordis_state_publish();
+    }
 }
 
 bool chordis_host_sync_is_helper_known(struct chordis_sync_endpoint ep) {

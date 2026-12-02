@@ -541,9 +541,10 @@ switching is safely disabled (source ID sync only). Hosts without
   without defining any `zmk,chord-input-source` nodes; numeric `source_id` /
   `ime_on` sync, default-layer `auto-off-keys`, ZMK events, and any optional
   `zmk,chord-input-source` layer mappings still operate.
-- **Public C API & ZMK Event**:
-  - `chordis_host_sync_get_source_id()` / `chordis_host_sync_is_ime_on()` / `chordis_host_sync_is_layer_suppressed()` (`<zmk-chordis/host_sync.h>`)
-  - `zmk_chordis_ime_state_changed` event (`<zmk-chordis/events/ime_state_changed.h>`, fields `uint8_t source_id`, `bool ime_on`, `bool layer_suppressed`)
+- **Public C API & ZMK Event** (available from core regardless of `CONFIG_ZMK_CHORDIS_HOST_SYNC`):
+  - `chordis_get_state(struct chordis_state *out)` / `chordis_state_pack_flags()` (`<zmk-chordis/state.h>`): unified state snapshot for the active endpoint (`source_id`, `active_layer`, `endpoint`, `ime_on`, `layer_suppressed`, `helper_known`, `pt_word`, `pending_off`, `source_registered`, `no_source_layers`)
+  - `zmk_chordis_state_changed` event (`<zmk-chordis/events/state_changed.h>`, carrying `struct chordis_state state` and changed-field bitmask `uint16_t changed`)
+  - Host Sync helpers: `chordis_host_sync_is_helper_known(ep)` / `chordis_host_sync_get_source_id()` / `chordis_host_sync_is_ime_on()` / `chordis_host_sync_is_layer_suppressed()` (`<zmk-chordis/host_sync.h>`)
 - On BLE-only boards (`CONFIG_ZMK_USB=n`), set `CONFIG_ZMK_CHORDIS_HOST_SYNC=y`
   directly in your `.conf` instead of using the USB-counting snippet.
 - When combining with another module that claims `HID_1` (such as `zmk-raw-hid`

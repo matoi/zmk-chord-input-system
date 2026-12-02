@@ -168,10 +168,3 @@ bool chordis_host_sync_is_ime_on(void);
  * endpoint (either via slot suppress_layer or a profile with no mapped layers).
  */
 bool chordis_host_sync_is_layer_suppressed(void);
-
-#ifdef CHORDIS_HOST_TEST
-typedef void (*chordis_ime_state_event_cb_t)(uint8_t source_id, bool ime_on,
-                                             bool layer_suppressed);
-void chordis_host_sync_register_ime_event_cb_for_test(
-    chordis_ime_state_event_cb_t cb);
-#endif
