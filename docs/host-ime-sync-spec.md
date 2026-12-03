@@ -115,7 +115,7 @@ flowchart LR
 - **BLE GATT HIDS**:
   - ZMK 標準のキーボード用 HIDS とは別に、第 2 の `BT_UUID_HIDS` サービスを `BT_GATT_SERVICE_DEFINE` で定義。
   - 送信元は `conn == NULL`（USB）または `zmk_ble_profile_index(bt_conn_get_dst(conn))`（BLE プロファイル）で識別し、応答は必ず送信元接続へ返す。
-  - ※既ペアリング済み端末は、本機能を有効化したファーム書込後に一度 Bluetooth を OFF/ON（または再ペアリング）して GATT キャッシュを更新する必要がある。
+  - ※既ペアリング済み端末（特に macOS）は BLE GATT サービスだけでなく HID Report Map の中身も永続キャッシュするため、本機能を初めて有効化したときや旧 v1〜v3（8 byte）から v4（20 byte）へ更新したときは、Bluetooth OFF/ON だけでは更新されずレポートが 8 byte に切り詰められる場合がある。システム設定 → Bluetooth で「このデバイスの登録を解除」し、キーボード側ボンド消去（`&bt BT_CLR`）のうえ再ペアリングする必要がある。
 - **HID レポートディスクリプタ**:
   - Usage Page: `0xFF9C`（`zmk-raw-hid`=`0xFF60`、`zmk-gaze-switch`=`0xFF9A` と非重複）
   - Usage: `0x01`
@@ -222,7 +222,7 @@ flowchart LR
 - **`suppress_layer`・`profile` のセッション単位管理と畳み込み**:
   - セッションごとに独立した `suppress_layer`（初期値は `config.disable_chord_layer`）とキャッシュ済みプロファイル一覧を保持する。
   - `ACK` 待ち中に連続して `source_id` または `suppress_layer` が変わった場合は最新 1 件に畳み込み、ユーザー操作の `SET_PROFILE` は別スロット（`pending_profile`）で優先送信してから最新 `SOURCE` を送る。
-- **一時停止（Pause）とバージョン不一致**: メニューバーで一時停止した際は全セッションへ `BYE` を送ってキーボードを手動モード（`helper_known = false`、プロファイル・`suppress_layer` 既定復帰）へ退避させ、再開時に `QUERY` → `SOURCE` → `GET_PROFILE` からやり直す。`ERR(bad header/ver)` を受けたデバイス（v1〜v3 ファームウェア含む）はバージョン不一致として UI 通知し、無限リトライしない。
+- **一時停止（Pause）・バージョン不一致・レポート長不一致**: メニューバーで一時停止した際は全セッションへ `BYE` を送ってキーボードを手動モード（`helper_known = false`、プロファイル・`suppress_layer` 既定復帰）へ退避させ、再開時に `QUERY` → `SOURCE` → `GET_PROFILE` からやり直す。`ERR(bad header/ver)`（旧 v1〜v3 ファームウェア）または OS 側 BLE HID キャッシュ不整合による v4 レポート切り詰め（8 byte 受信等）を検知したデバイスは `C!` として UI 通知・初回ログ出力を行い、無限リトライしない。
 
 ### 3.3 複数キーボード同時接続の仕様
 
